@@ -22,7 +22,7 @@ export const HistoryHeader: FC<HistoryHeaderProps> = (props) => {
         <IconButton
           accessibilityLabel="Search feed"
           onPress={() =>
-            router.push(
+            router.navigate(
               spinPreview
                 ? { pathname: "/search", params: { spinPreview: "1" } }
                 : "/search",
