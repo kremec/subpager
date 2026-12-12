@@ -4,14 +4,14 @@ import { HistoryScreen } from "@/screens/history/history-screen";
 import { OnboardingScreen } from "@/screens/onboarding/onboarding-screen";
 import { useConnectionStore } from "@/stores/connection-store";
 
-const HistoryRoute: FC = () => {
-  const approved = useConnectionStore((state) => state.approved);
+const FeedRoute: FC = () => {
+  const onboarded = useConnectionStore((state) => state.approved);
 
-  if (!approved) {
+  if (!onboarded) {
     return <OnboardingScreen />;
   }
 
   return <HistoryScreen />;
 };
 
-export default HistoryRoute;
+export default FeedRoute;

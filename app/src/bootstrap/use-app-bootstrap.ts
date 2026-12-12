@@ -46,5 +46,5 @@ export function useAppBootstrap() {
     return () => listener.remove();
   }, [error, retry]);
 
-  return { ready, uid, error, retry };
+  return { ready, uid, approved, error, retry };
 }

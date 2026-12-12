@@ -14,7 +14,7 @@ import { useTheme } from "@/theme/use-theme";
 import { t } from "@/translation/use-translation";
 
 export const AppRoot: FC = () => {
-  const { ready, uid, error, retry } = useAppBootstrap();
+  const { ready, uid, approved, error, retry } = useAppBootstrap();
   const { colors, themeName } = useTheme();
   useNotifications();
 
@@ -37,7 +37,9 @@ export const AppRoot: FC = () => {
           }}
         >
           <Stack.Screen name="index" />
-          <Stack.Screen name="search" />
+          <Stack.Protected guard={approved}>
+            <Stack.Screen name="search" />
+          </Stack.Protected>
         </Stack>
       )}
       <Toast />
