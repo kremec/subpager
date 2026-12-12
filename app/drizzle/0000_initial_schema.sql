@@ -1,11 +1,11 @@
-CREATE TABLE `approval` (
+CREATE TABLE IF NOT EXISTS `approval` (
 	`uid` text PRIMARY KEY NOT NULL,
 	`showTestMessages` integer DEFAULT true NOT NULL,
 	`showVajaMessages` integer DEFAULT true NOT NULL,
 	`disabledRegions` text DEFAULT '[]' NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE `messages` (
+CREATE TABLE IF NOT EXISTS `messages` (
 	`id` text PRIMARY KEY NOT NULL,
 	`receptions` text NOT NULL,
 	`function` integer NOT NULL,
@@ -16,7 +16,7 @@ CREATE TABLE `messages` (
 	`spinMatchStatus` text
 );
 --> statement-breakpoint
-CREATE TABLE `spin_events` (
+CREATE TABLE IF NOT EXISTS `spin_events` (
 	`id` text PRIMARY KEY NOT NULL,
 	`title` text NOT NULL,
 	`description` text NOT NULL,
@@ -28,7 +28,7 @@ CREATE TABLE `spin_events` (
 	`longitude` real
 );
 --> statement-breakpoint
-CREATE TABLE `sync_state` (
+CREATE TABLE IF NOT EXISTS `sync_state` (
 	`slot` integer PRIMARY KEY NOT NULL,
 	`seconds` integer DEFAULT 0 NOT NULL,
 	`nanoseconds` integer DEFAULT 0 NOT NULL,
