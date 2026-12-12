@@ -1,4 +1,4 @@
-import type { Region } from "../../shared/message-filters";
+import { showsContent, type Region } from "../../shared/message-filters";
 import type { PushSession } from "./pager-notification";
 import {
   FieldValue,
@@ -170,7 +170,11 @@ export class PushDelivery {
             pagerRevision: job.session?.revision ?? revision,
           }
         : undefined;
-    const disabled = this.users.disabledRegions(recipient);
+    const {
+      disabledRegions: disabled,
+      androidPagerRows,
+      iosPagerAlerts,
+    } = this.users.pagerSettings(recipient);
     const rows = job.session ?? job;
     const title = rows.title
       .split("\n")
@@ -183,12 +187,21 @@ export class PushDelivery {
     const visibleRevision =
       job.rowRegions?.filter((region) => !disabled.includes(region)).length ??
       revision;
-    if (pager && visibleRevision > 1 && this.users.androidPagerRows(recipient))
+    if (pager && visibleRevision > 1 && androidPagerRows)
       return {
         ...base,
         data: { ...pager, pagerTitle: title, pagerBody: job.body },
       };
 
+    const interruptionLevel =
+      pager &&
+      iosPagerAlerts &&
+      showsContent(job.body, {
+        showTestMessages: false,
+        showVajaMessages: false,
+      })
+        ? iosPagerAlerts
+        : null;
     return {
       ...base,
       title,
@@ -198,7 +211,9 @@ export class PushDelivery {
         (job.kind === "downtime"
           ? { kind: "downtime" }
           : { messageId: job.messageId }),
-      sound: "default",
+      // iOS supplies the default critical sound when none is specified.
+      ...(interruptionLevel !== "critical" && { sound: "default" }),
+      ...(interruptionLevel && { interruptionLevel, relevanceScore: 1 }),
       channelId: "pager-alerts",
       ...(pager && {
         tag: pager.pagerSessionId,

@@ -50,6 +50,16 @@ export default {
   userInterfaceStyle: "automatic",
   ios: {
     bundleIdentifier: appId,
+    entitlements: {
+      "com.apple.developer.usernotifications.time-sensitive": true,
+      ...(process.env.IOS_CRITICAL_ALERTS === "1" && {
+        "com.apple.developer.usernotifications.critical-alerts": true,
+      }),
+    },
+    infoPlist: {
+      NSUserNotificationUsageDescription:
+        "Subpager sends pager alerts for your selected dispatch regions.",
+    },
   },
   android: {
     package: appId,
@@ -63,7 +73,6 @@ export default {
   plugins: [
     "expo-router",
     "expo-notifications",
-    "./plugins/with-android-pager-notifications",
     "./plugins/with-ios-pager-notifications",
     "expo-sqlite",
     ["expo-localization", { supportedLocales }],

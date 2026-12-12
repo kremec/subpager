@@ -887,6 +887,54 @@ describe("durable Expo batches", () => {
     users.stop();
   });
 
+  test("iOS urgency follows the current device permission only for real pager calls", async () => {
+    setSystemTime(now);
+    const store = new TestFirestore();
+    const ids = ["critical", "time-sensitive", "standard"];
+    for (const id of ids) {
+      pushFixture(store, id, {
+        pagerSessionId: "session",
+        pagerRevision: 2,
+        title: "First\nSecond",
+        body: "POŽAR",
+      });
+      if (id !== "standard")
+        store.put(`users/${id}`, {
+          approved: true,
+          expoPushToken: `token-${id}`,
+          iosPagerAlerts: id,
+        });
+    }
+    mergePushes(store, ids);
+    const users = usersFixture(store);
+    let sent: Record<string, unknown>[] = [];
+    const delivery = new PushDelivery(
+      store.db,
+      async (_url, options) => {
+        sent = JSON.parse(options.body as string);
+        return Response.json({
+          data: sent.map((_, i) => ({ status: "ok", id: String(i) })),
+        });
+      },
+      undefined,
+      users,
+    );
+    await delivery.run(["critical"]);
+    expect(sent[0]).toMatchObject({
+      interruptionLevel: "critical",
+      relevanceScore: 1,
+      collapseId: "session",
+      categoryId: "pager-units",
+    });
+    expect(sent[0]).not.toHaveProperty("sound");
+    expect(sent[1]).toMatchObject({
+      interruptionLevel: "time-sensitive",
+      sound: "default",
+    });
+    expect(sent[2]).not.toHaveProperty("interruptionLevel");
+    users.stop();
+  });
+
   test("pager replacements keep the full latest title and use data delivery only for capable Android", async () => {
     setSystemTime(now);
     const store = new TestFirestore();
@@ -910,6 +958,7 @@ describe("durable Expo batches", () => {
       approved: true,
       expoPushToken: "token-rolled-back",
       androidPagerRows: false,
+      iosPagerAlerts: "critical",
     });
     store.put("pushSessions/message", {
       id: "pager-session",

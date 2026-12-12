@@ -77,6 +77,7 @@ export function startConnection() {
               registration: {
                 expoPushToken: typeof token === "string" ? token : null,
                 androidPagerRows: data?.androidPagerRows === true,
+                iosPagerAlerts: data?.iosPagerAlerts ?? null,
               },
               error: null,
             });

@@ -3,7 +3,12 @@ import { Pressable, View } from "react-native";
 
 import { openURL } from "expo-linking";
 
-import { Icon, IconName } from "@/components/ui/icon";
+import {
+  IconChevronDown,
+  IconChevronUp,
+  IconMapPin,
+} from "@tabler/icons-react-native";
+
 import { showErrorToast } from "@/components/ui/toast";
 import { Typography } from "@/components/ui/typography";
 import {
@@ -29,6 +34,7 @@ export const SpinReport: FC<SpinReportProps> = (props) => {
   const hasDescription = !!description;
   const mapUrl = spinMapUrl(event);
   const Header = hasDescription ? Pressable : View;
+  const Chevron = expanded ? IconChevronUp : IconChevronDown;
   const open = (url: string) => {
     void openURL(url).catch(() => showErrorToast(t("openLinkFailed")));
   };
@@ -60,8 +66,7 @@ export const SpinReport: FC<SpinReportProps> = (props) => {
         }}
       >
         {hasDescription && (
-          <Icon
-            name={expanded ? IconName.CHEVRON_UP : IconName.CHEVRON_DOWN}
+          <Chevron
             size={14}
             color={theme.colors.textSecondary}
             strokeWidth={2}
@@ -128,8 +133,8 @@ export const SpinReport: FC<SpinReportProps> = (props) => {
                 opacity: pressed ? 0.55 : 1,
               })}
             >
-              <Icon
-                name={IconName.MAP_PIN}
+              <IconMapPin
+                strokeWidth={1.8}
                 size={18}
                 color={theme.colors.text}
               />

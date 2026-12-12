@@ -21,7 +21,7 @@ Do not start another Metro server if one is running. Native dependency and permi
 
 EAS uses the uploaded `google-services.json` when present so local and cloud builds use the same Firebase client file for fingerprinting.
 
-Bun patches LegendList 3.9.4 to anchor the first partly visible row, so expanding its SPIN report grows downward instead of keeping the following row in place. Fabric content sizing is now handled upstream. Check expansion, scrolling and scrolled filter toggles before removing the anchor patch.
+The UI components and Expo UI slider patch match Subcycle and Subsocial. LegendList uses its default scroll anchoring.
 
 ## Firebase setup
 
@@ -33,7 +33,7 @@ Deploy rules and indexes from the repository root after signing into the Firebas
 bunx firebase-tools deploy --only firestore --project subpager-subbyte
 ```
 
-`firestore.rules` permits a device to read its own approval. Only approved devices can read messages and linked reports or register their own Expo token. Clients can update their own push token, the `androidPagerRows` capability, `disabledRegions` and the boolean `showTestMessages` and `showVajaMessages` preferences; they cannot change approval or labels, write messages or access the private RIC catalog or jobs. All dispatch regions (ReCO) are enabled by default, including Unassigned for units without a known region. Disabling a region hides its unit rows in the feed, search, shared text and notification titles. Calls with no selected units disappear. The two content switches apply across all selected regions and default to enabled. Disabling one hides events whose message content contains `test` or `vaja`, respectively, without regard to case, and excludes the device from matching push notifications, including queued sends. Confirmed preferences are cached for offline history. The receiver uses the official Firebase Admin SDK with a private service account. See the receiver README for configuration.
+`firestore.rules` permits a device to read its own approval. Only approved devices can read messages and linked reports or register their own Expo token. Clients can update their own push token, the `androidPagerRows` and `iosPagerAlerts` capabilities, `disabledRegions` and the boolean `showTestMessages` and `showVajaMessages` preferences; they cannot change approval or labels, write messages or access the private RIC catalog or jobs. All dispatch regions (ReCO) are enabled by default, including Unassigned for units without a known region. Disabling a region hides its unit rows in the feed, search, shared text and notification titles. Calls with no selected units disappear. The two content switches apply across all selected regions and default to enabled. Disabling one hides events whose message content contains `test` or `vaja`, respectively, without regard to case, and excludes the device from matching push notifications, including queued sends. Confirmed preferences are cached for offline history. The receiver uses the official Firebase Admin SDK with a private service account. See the receiver README for configuration.
 
 The app creates an anonymous account and displays its ID in onboarding and settings. Run these commands from `../server/`:
 
@@ -66,6 +66,10 @@ Underlined location text opens Google Maps with Slovenia as context. Extraction 
 The receiver sends through Expo, stores tickets, checks delayed receipts and conditionally clears invalid tokens. It retries transient errors and expires stale sends. Importing history creates no push or model jobs. A process crash between provider acceptance and the first database acknowledgement can repeat a request. Provider receipts do not prove that a phone displayed or sounded an alert.
 
 Firebase Cloud Messaging remains the Android push transport. Keep `google-services.json` and the EAS FCM v1 credential. Android packages remain `com.subbyte.subpager` and `com.subbyte.subpager.dev`. iOS needs Apple signing and APNs credentials. Notification taps open the feed.
+
+iOS pager calls use Time Sensitive notifications. To enable Critical Alerts, first obtain [Apple’s entitlement](https://developer.apple.com/documentation/usernotifications/unauthorizationoptions/criticalalert) for the app ID, then set `IOS_CRITICAL_ALERTS=1` in the build environment and rebuild with the updated signing profile. The app asks for standard notification permission first. Declining Critical Alerts keeps Time Sensitive delivery. TEST, VAJA and receiver status notifications use ordinary alerts.
+
+Deploy the updated Firestore rules before releasing the app. Each device registers its supported delivery mode with its Expo token and refreshes it when the app returns to the foreground. The iOS content extension displays one heading per unit when a grouped notification is expanded; it requires its own provisioning profile.
 
 ## Migration and rollback
 

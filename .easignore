@@ -4,6 +4,7 @@ dist/
 expo-env.d.ts
 /app/ios
 /app/android
+/app/modules/*/android/build/
 .kotlin/
 .metro-health-check*
 *.orig.*

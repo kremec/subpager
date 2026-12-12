@@ -72,6 +72,9 @@ module.exports = function withIosPagerNotifications(config) {
         INFOPLIST_FILE: `${targetName}/${plist}`,
         IPHONEOS_DEPLOYMENT_TARGET: host.IPHONEOS_DEPLOYMENT_TARGET,
         MARKETING_VERSION: config.version ?? "1.0.0",
+        // iOS loads the extension context dynamically, so Swift can strip the framework.
+        OTHER_LDFLAGS:
+          '"$(inherited) -Wl,-needed_framework,UserNotificationsUI"',
         PRODUCT_BUNDLE_IDENTIFIER: bundleIdentifier,
         SWIFT_VERSION: "5.0",
         TARGETED_DEVICE_FAMILY: host.TARGETED_DEVICE_FAMILY,

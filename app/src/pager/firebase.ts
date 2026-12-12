@@ -160,23 +160,16 @@ export function watchMessages(
 export interface PushRegistration {
   expoPushToken: string | null;
   androidPagerRows: boolean;
+  iosPagerAlerts: "critical" | "time-sensitive" | null;
 }
 
 export async function registerDevice(
   uid: string,
-  expoPushToken: string | null,
-  androidPagerRows?: boolean,
+  registration: PushRegistration,
 ) {
   const { database } = getFirebase();
   // setDoc resolves after server acknowledgement, including when a write starts offline.
-  await setDoc(
-    doc(database, "users", uid),
-    {
-      expoPushToken,
-      ...(androidPagerRows === undefined ? {} : { androidPagerRows }),
-    },
-    { merge: true },
-  );
+  await setDoc(doc(database, "users", uid), registration, { merge: true });
 }
 
 export type MessagePreference =

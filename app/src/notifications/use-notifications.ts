@@ -7,7 +7,7 @@ import * as Notifications from "expo-notifications";
 import { useRouter } from "expo-router";
 
 import { showErrorToast } from "@/components/ui/toast";
-import { registerDevice } from "@/pager/firebase";
+import { type PushRegistration, registerDevice } from "@/pager/firebase";
 import { useConnectionStore } from "@/stores/connection-store";
 import { t } from "@/translation/use-translation";
 
@@ -49,20 +49,25 @@ export function useNotifications() {
     let cancelled = false;
     let running = false;
     let pending = false;
+    let requestedCriticalAlerts = false;
     let categoryRegistered = false;
     let pendingDeviceToken: Notifications.DevicePushToken | undefined;
-    async function saveToken(expoPushToken: string | null) {
+    async function saveToken(expoPushToken: string | null, critical = false) {
       const current = getPushRegistration(activeUid);
       if (!current) return;
       const androidPagerRows = !!expoPushToken && supportsAndroidRows;
-      const capabilityChanged = current.androidPagerRows !== androidPagerRows;
-      if (!capabilityChanged && current.expoPushToken === expoPushToken) return;
-      await registerDevice(
-        activeUid,
-        expoPushToken,
-        capabilityChanged ? androidPagerRows : undefined,
-      );
-      confirmPushRegistration(activeUid, { expoPushToken, androidPagerRows });
+      let iosPagerAlerts: PushRegistration["iosPagerAlerts"] = null;
+      if (expoPushToken && Platform.OS === "ios")
+        iosPagerAlerts = critical ? "critical" : "time-sensitive";
+      if (
+        current.expoPushToken === expoPushToken &&
+        current.androidPagerRows === androidPagerRows &&
+        current.iosPagerAlerts === iosPagerAlerts
+      )
+        return;
+      const registration = { expoPushToken, androidPagerRows, iosPagerAlerts };
+      await registerDevice(activeUid, registration);
+      confirmPushRegistration(activeUid, registration);
     }
     async function updateRegistration(
       devicePushToken?: Notifications.DevicePushToken,
@@ -78,6 +83,21 @@ export function useNotifications() {
         permission = await Notifications.requestPermissionsAsync();
       if (cancelled) return;
       if (!permission.granted) return saveToken(null);
+      // Request the optional entitlement separately so ordinary alerts still work.
+      if (
+        Platform.OS === "ios" &&
+        !requestedCriticalAlerts &&
+        !permission.ios?.allowsCriticalAlerts &&
+        Constants.expoConfig?.ios?.entitlements?.[
+          "com.apple.developer.usernotifications.critical-alerts"
+        ]
+      ) {
+        requestedCriticalAlerts = true;
+        permission = await Notifications.requestPermissionsAsync({
+          ios: { allowCriticalAlerts: true },
+        }).catch(() => permission);
+        if (cancelled) return;
+      }
       if (Platform.OS === "ios" && !categoryRegistered) {
         try {
           await Notifications.setNotificationCategoryAsync("pager-units", []);
@@ -98,7 +118,10 @@ export function useNotifications() {
         })
       ).data;
       if (cancelled) return;
-      await saveToken(expoPushToken);
+      await saveToken(
+        expoPushToken,
+        permission.ios?.allowsCriticalAlerts === true,
+      );
     }
     function register(devicePushToken?: Notifications.DevicePushToken) {
       if (cancelled) return;

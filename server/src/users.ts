@@ -115,16 +115,16 @@ export class FirestoreUsers {
     return !!token && token === recipient.expoPushToken;
   }
 
-  disabledRegions(recipient: PushRecipient): Region[] {
-    return this.documents.get(recipient.deviceId)?.get("disabledRegions") ?? [];
-  }
-
-  androidPagerRows(recipient: PushRecipient): boolean {
-    const device = this.documents.get(recipient.deviceId);
-    return (
-      device?.get("expoPushToken") === recipient.expoPushToken &&
-      device.get("androidPagerRows") === true
-    );
+  pagerSettings(recipient: PushRecipient) {
+    const device = this.documents.get(recipient.deviceId)!;
+    const disabledRegions: Region[] = device.get("disabledRegions") ?? [];
+    const level: unknown = device.get("iosPagerAlerts");
+    return {
+      disabledRegions,
+      androidPagerRows: device.get("androidPagerRows") === true,
+      iosPagerAlerts:
+        level === "critical" || level === "time-sensitive" ? level : null,
+    };
   }
 
   stop() {

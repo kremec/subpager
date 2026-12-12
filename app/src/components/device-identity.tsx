@@ -3,7 +3,8 @@ import { Pressable } from "react-native";
 
 import { setStringAsync } from "expo-clipboard";
 
-import { Icon, IconName } from "@/components/ui/icon";
+import { IconCheck, IconCopy } from "@tabler/icons-react-native";
+
 import { showErrorToast } from "@/components/ui/toast";
 import { Typography } from "@/components/ui/typography";
 import { useConnectionStore } from "@/stores/connection-store";
@@ -14,6 +15,7 @@ export const DeviceIdentity: FC = () => {
   const uid = useConnectionStore((state) => state.uid);
   const theme = useTheme();
   const [copied, setCopied] = useState(false);
+  const CopyIcon = copied ? IconCheck : IconCopy;
 
   async function copy() {
     if (!uid) return;
@@ -66,8 +68,8 @@ export const DeviceIdentity: FC = () => {
       >
         {uid ?? t("deviceIdCreating")}
       </Typography>
-      <Icon
-        name={copied ? IconName.CHECK : IconName.COPY}
+      <CopyIcon
+        strokeWidth={1.8}
         color={copied ? theme.colors.success : theme.colors.textSecondary}
         size={20}
       />
