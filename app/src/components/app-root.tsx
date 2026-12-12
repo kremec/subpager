@@ -13,8 +13,8 @@ import { useTheme } from "@/theme/use-theme";
 
 export const AppRoot: FC = () => {
   const { ready } = useAppBootstrap();
-  const { colors, themeName } = useTheme();
   const onboarded = useConnectionStore((state) => state.approved);
+  const { colors, themeName } = useTheme();
   useNotifications();
 
   if (!ready) {
