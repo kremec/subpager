@@ -43,13 +43,16 @@ doas rc-service subpager start
 doas rc-service subpager status
 `;
 
-console.log("Deploying server to subpager-server...");
+const host = process.env.SUBPAGER_DEPLOY_HOST ?? "subpager-server";
+if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(host))
+  throw new Error("SUBPAGER_DEPLOY_HOST must be an SSH host name or alias");
+console.log(`Deploying server to ${host}...`);
 const temporary = await mkdtemp(join(tmpdir(), "subpager-deploy-"));
 try {
   const archive = join(temporary, "server.tar.gz");
   await $`tar -czf ${archive} --exclude='*.test.ts' -C ${root} ${files}`;
-  await $`ssh -T -o BatchMode=yes -o ConnectTimeout=10 subpager-server ${deploy} < ${archive}`;
+  await $`ssh -T -o BatchMode=yes -o ConnectTimeout=10 ${host} ${deploy} < ${archive}`;
 } finally {
   await rm(temporary, { recursive: true });
 }
-console.log("Deployed. Run ssh subpager-server to view startup logs.");
+console.log(`Deployed. Run ssh ${host} to view startup logs.`);

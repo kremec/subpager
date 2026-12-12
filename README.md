@@ -10,11 +10,11 @@ One repository for the Expo mobile app, Bun radio receiver and Firebase configur
 
 ```sh
 bun install
-bun run check
-bun run lint
-bun run test
-bun run format:check
+sh .githooks/pre-commit
+bun run test          # server tests
 ```
+
+`bun install` registers the pre-commit checks for both workspaces. Run it in the main checkout, since Git resolves the included config relative to `.git/config`. If this clone previously used `core.hooksPath = .githooks`, remove that old registration once with `git config --local --unset core.hooksPath '^\.githooks$'` after `git hook list pre-commit` shows `subpager-quality`.
 
 Bun workspaces share one lockfile. Dependencies use a hoisted install so native Expo modules have one installation. Each workspace keeps its own dependencies and TypeScript configuration. The receiver can install only its production dependencies with `bun install --filter subpager-server --production --frozen-lockfile` from a clean checkout.
 
@@ -26,7 +26,7 @@ bun run server:start  # radio receiver and background workers
 bun run server:deploy # deploy server changes to the TV box
 ```
 
-Do not start a second Metro server or receiver. Server commands run from `server/`, so its ignored `.env`, `config.json`, `bin/` and `data/` remain local to that directory. See the workspace READMEs for configuration and hardware commands.
+Use one Metro server and one receiver process per local outbox. See [multiple receivers](server/README.md#multiple-receivers) for regional hosts. Server commands run from `server/`, so its ignored `.env`, `config.json`, `bin/` and `data/` remain local to that directory. See the workspace READMEs for configuration and hardware commands.
 
 ## Firebase
 
@@ -48,7 +48,8 @@ Run manual EAS commands from `app/`:
 
 ```sh
 cd app
-bun run eas:deploy
+bun run eas:build
+bun run eas:submit
 ```
 
 The root `.easignore` excludes the receiver directory from build uploads except for its workspace manifest. The public Firebase client configuration comes from the existing EAS file variable or ignored `app/google-services.json` for local uploads.

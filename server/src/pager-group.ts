@@ -1,6 +1,37 @@
+import type { Region } from "../../shared/message-filters";
 import type { Page } from "./radio/decoder";
 
-export { isEcho } from "../../shared/pager-receptions";
+export interface PagerReception {
+  ric: number;
+  time: string;
+  unitName?: string;
+  region?: Region;
+}
+
+export const echoWindowMs = 60_000;
+
+// Callers already matched the message text, type and function.
+export function isEcho(
+  receptions: PagerReception[],
+  reception: PagerReception,
+) {
+  const time = Date.parse(reception.time);
+  return receptions.some(
+    (item) =>
+      item.ric === reception.ric &&
+      Math.abs(Date.parse(item.time) - time) <= echoWindowMs,
+  );
+}
+
+export function withoutEchoes(receptions: PagerReception[]) {
+  const retained: PagerReception[] = [];
+  for (const reception of [...receptions].sort((a, b) =>
+    a.time.localeCompare(b.time),
+  )) {
+    if (!isEcho(retained, reception)) retained.push(reception);
+  }
+  return retained;
+}
 
 const dayFormatter = new Intl.DateTimeFormat("en-CA", {
   timeZone: "Europe/Ljubljana",
@@ -9,7 +40,7 @@ const dayFormatter = new Intl.DateTimeFormat("en-CA", {
   day: "2-digit",
 });
 
-export function pagerDay(time: string) {
+export function pagerDay(time: string | number) {
   return dayFormatter.format(new Date(time));
 }
 

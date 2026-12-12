@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FirebaseWorker } from "./firebase";
+import { FirebaseInputError, FirebaseWorker } from "./firebase";
 import { Outbox } from "./outbox";
 import type { Reception } from "./outbox";
 import type { Page } from "./radio/decoder";
@@ -80,6 +80,30 @@ test("outbox write failure is reported before a reception can be marked stored",
   expect(() => outbox.save(page(), receptionId())).toThrow();
 });
 
+test("bad JSON and a conflicting source are retained without blocking later pages", async () => {
+  const directory = temporary();
+  const outbox = new Outbox(directory);
+  writeFileSync(join(directory, "0.json"), "{");
+  const conflict = outbox.save(page(1), receptionId());
+  const valid = outbox.save(page(2), receptionId());
+  const uploaded: Reception[] = [];
+  const worker = new FirebaseWorker(outbox, {
+    async ingest(items) {
+      for (const item of items) {
+        if (item.sourceId === conflict.sourceId)
+          throw new FirebaseInputError("conflicting content");
+        uploaded.push(item);
+      }
+    },
+  });
+  await worker.tick();
+  expect(uploaded).toEqual([valid]);
+  expect(outbox.pending()).toHaveLength(0);
+  expect(
+    readdirSync(directory).filter((name) => name.endsWith(".rejected")),
+  ).toHaveLength(2);
+});
+
 test("lost acknowledgements retry the persisted ID after restart and only then delete files", async () => {
   const directory = temporary();
   let outbox = new Outbox(directory);
@@ -106,6 +130,26 @@ test("lost acknowledgements retry the persisted ID after restart and only then d
   ]);
   expect(outbox.pending()).toHaveLength(0);
   expect(worker.lastError).toBeNull();
+});
+
+test("a failed upload leaves only the unacknowledged pages for retry", async () => {
+  const box = new Outbox(temporary());
+  const first = box.save(page(), receptionId());
+  const second = box.save(page(1), receptionId());
+  const third = box.save(page(2), receptionId());
+  const uploaded: Reception[] = [];
+  const worker = new FirebaseWorker(box, {
+    async ingest(items) {
+      uploaded.push(...items);
+      if (uploaded.length === 2) throw new Error("offline");
+    },
+  });
+  await worker.tick(0);
+  expect(
+    new Outbox(box.directory).pending().map((item) => item.reception),
+  ).toEqual([second, third]);
+  await worker.tick(16_000);
+  expect(uploaded).toEqual([first, second, second, third]);
 });
 
 test("singleflight upload preserves pages received while a batch is in flight", async () => {
@@ -154,12 +198,15 @@ test("upload batches preserve reception order and retries back off without delet
   expect(outbox.pending()).toHaveLength(100);
   fail = false;
   await worker.tick(16_000);
-  expect(calls[1]).toHaveLength(100);
-  expect(calls[1]![0]!.receivedAt).toBe(page(0).receivedAt);
-  expect(calls[1]!.at(-1)!.receivedAt).toBe(page(99).receivedAt);
   expect(calls[1]).toEqual(calls[0]!);
+  expect(
+    calls
+      .slice(1)
+      .flat()
+      .map((item) => item.receivedAt),
+  ).toEqual(Array.from({ length: 100 }, (_, index) => page(index).receivedAt));
+  expect(outbox.pending()).toHaveLength(20);
   await worker.tick(20_000);
-  expect(calls[2]).toHaveLength(20);
   expect(outbox.pending()).toHaveLength(0);
 });
 

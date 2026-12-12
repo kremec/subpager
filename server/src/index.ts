@@ -11,6 +11,7 @@ import { promisify } from "node:util";
 
 async function main() {
   const config = await loadConfig();
+  const { receiverId = "main" } = config;
   const noRadio = process.env.SUBPAGER_NO_RADIO === "1";
   const client = await FirebaseBackend.open(config.firebase);
   const outbox = new Outbox(config.outbox);
@@ -31,7 +32,11 @@ async function main() {
     client.users,
   );
   let receiver: RadioReceiver | undefined;
-  const receptionMonitor = new ReceptionMonitor(client.db, client.users);
+  const receptionMonitor = new ReceptionMonitor(
+    client.db,
+    client.users,
+    receiverId,
+  );
   const reportDowntime = createErrorReporter("Reception monitoring");
   let monitorTimer: ReturnType<typeof setInterval> | undefined;
   let monitoring = Promise.resolve();
@@ -46,7 +51,7 @@ async function main() {
   };
   const timer = setInterval(tick, 1000);
   logInfo(
-    `Subpager Firestore: ${config.firebase.projectId}. Radio: ${noRadio ? "disabled" : config.radio.frequencyHz}; outbox=${config.outbox}`,
+    `Subpager Firestore: ${config.firebase.projectId}. Receiver: ${receiverId}; radio=${noRadio ? "disabled" : config.radio.frequencyHz}; outbox=${config.outbox}`,
   );
   const cleanup = async () => {
     clearInterval(timer);
@@ -135,24 +140,22 @@ async function main() {
     });
     try {
       await receiver.start();
-      const checkReception = () => {
-        if (stopping || !receiver) return;
-        monitoring = receptionMonitor.check(receiver.status()).then(
-          () => reportDowntime(null),
-          (error) =>
-            reportDowntime(
-              error instanceof Error ? error.message : String(error),
-            ),
-        );
-      };
-      monitorTimer = setInterval(checkReception, 30_000);
-      checkReception();
     } catch (error) {
       stopping = true;
       await cleanup();
       throw error;
     }
   }
+  const checkReception = () => {
+    if (stopping) return;
+    monitoring = receptionMonitor.check(receiver?.status()).then(
+      () => reportDowntime(null),
+      (error) =>
+        reportDowntime(error instanceof Error ? error.message : String(error)),
+    );
+  };
+  monitorTimer = setInterval(checkReception, 60_000);
+  checkReception();
 }
 
 main().catch((error) => {

@@ -48,7 +48,6 @@ export const syncStateTable = sqliteTable(
   "sync_state",
   {
     slot: integer().primaryKey(),
-    initialized: integer({ mode: "boolean" }).notNull().default(false),
     seconds: integer().notNull().default(0),
     nanoseconds: integer().notNull().default(0),
   },

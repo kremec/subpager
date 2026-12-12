@@ -43,8 +43,3 @@ export interface MessageChanges {
   cursor: SyncTimestamp;
   reset: boolean;
 }
-
-export interface CachedSync {
-  initialized: boolean;
-  cursor: SyncTimestamp;
-}

@@ -15,14 +15,13 @@ import { useTheme } from "@/theme/use-theme";
 import { t } from "@/translation/use-translation";
 
 interface MessageListProps extends MessageListOptions {
-  loading?: boolean;
+  loading: boolean;
 }
 
 export const MessageList: FC<MessageListProps> = (props) => {
-  const { loading = false, query } = props;
+  const { loading, query, spinEvents } = props;
   const theme = useTheme();
-  const { listProps, spinEvents, showBackToTop, scrollToTop } =
-    useMessageList(props);
+  const { listProps, showBackToTop, scrollToTop } = useMessageList(props);
   let emptyMessage = loading ? t("feedLoading") : t("feedNoMessages");
   if (query?.trim()) emptyMessage = t("feedNoMatches");
 

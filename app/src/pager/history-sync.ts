@@ -2,14 +2,12 @@ import { AppState } from "react-native";
 
 import { showErrorToast } from "@/components/ui/toast";
 import {
-  cachedMessages,
-  cachedSpinEvents,
-  cachedSync,
+  cachedHistory,
   cacheMessages,
   cacheSpinEvent,
 } from "@/db/repositories/pager-repository";
 import { watchMessages, watchSpinEvent } from "@/pager/firebase";
-import type { CachedSync, PagerMessage, SpinEvent } from "@/pager/types";
+import type { PagerMessage } from "@/pager/types";
 import { useConnectionStore } from "@/stores/connection-store";
 import { useHistoryStore } from "@/stores/history-store";
 import { t } from "@/translation/use-translation";
@@ -19,37 +17,30 @@ export function startHistory(uid: string | null) {
   const set = useHistoryStore.setState;
   let cancelled = false;
   const allowed = () => !cancelled && !!uid && hasAccess(uid);
-  let saved: PagerMessage[] | null = null;
-  let savedSpinEvents: SpinEvent[] = [];
-  let sync: CachedSync = {
-    initialized: false,
-    cursor: { seconds: 0, nanoseconds: 0 },
-  };
+  let saved;
   if (uid && hasAccess(uid)) {
     try {
-      saved = cachedMessages(uid);
-      savedSpinEvents = cachedSpinEvents(uid);
-      sync = cachedSync(uid);
+      saved = cachedHistory(uid);
     } catch {
       showErrorToast(t("historyReadFailed"));
     }
   }
+  const messages = saved?.messages ?? [];
+  let cursor = saved?.cursor;
   set({
     uid,
-    messages: saved ?? [],
-    spinEvents: new Map(savedSpinEvents.map((event) => [event.id, event])),
-    loading: !!uid && !saved?.length,
+    messages,
+    spinEvents: new Map(saved?.spinEvents.map((event) => [event.id, event])),
+    loading: !!uid && !cursor,
     syncVersion: 0,
   });
   if (!uid) return;
 
-  let messagesFailed = false;
-  let unsubscribeMessages = () => {};
-  let messagesAttached = false;
+  let unsubscribeMessages: (() => void) | undefined;
   let messageGeneration = 0;
   let active = AppState.currentState === "active";
-  const currentMessages = new Map(
-    saved?.map((message) => [message.id, message]),
+  const currentMessages = new Map<string, PagerMessage>(
+    messages.map((message) => [message.id, message]),
   );
   const spinSubscriptions = new Map<
     string,
@@ -107,13 +98,10 @@ export function startHistory(uid: string | null) {
     spinSubscriptions.clear();
   };
   const attachMessages = () => {
-    messagesFailed = false;
-    unsubscribeMessages();
     const generation = ++messageGeneration;
-    messagesAttached = true;
     let first = true;
     unsubscribeMessages = watchMessages(
-      sync,
+      cursor,
       (next) => {
         if (!allowed() || generation !== messageGeneration) return false;
         if (next.reset) currentMessages.clear();
@@ -128,8 +116,8 @@ export function startHistory(uid: string | null) {
         first = false;
         attachSpinEvents();
         try {
-          if (!cacheMessages(uid, next.messages, next)) return false;
-          sync = { ...sync, initialized: true, cursor: next.cursor };
+          if (!cacheMessages(uid, next)) return false;
+          cursor = next.cursor;
           return true;
         } catch {
           showErrorToast(t("historySaveFailed"));
@@ -138,7 +126,7 @@ export function startHistory(uid: string | null) {
       },
       (error) => {
         if (cancelled || generation !== messageGeneration) return;
-        messagesFailed = true;
+        unsubscribeMessages = undefined;
         if (!allowed()) return;
         showErrorToast(error.message);
         set({ loading: false });
@@ -153,19 +141,18 @@ export function startHistory(uid: string | null) {
     active = state === "active";
     if (state !== "active") {
       ++messageGeneration;
-      if (messagesAttached) unsubscribeMessages();
-      messagesAttached = false;
-      unsubscribeMessages = () => {};
+      unsubscribeMessages?.();
+      unsubscribeMessages = undefined;
       detachSpinEvents();
       return;
     }
     if (!allowed()) return;
-    if (!messagesAttached || messagesFailed) attachMessages();
+    if (!unsubscribeMessages) attachMessages();
     attachSpinEvents();
   });
   return () => {
     cancelled = true;
-    unsubscribeMessages();
+    unsubscribeMessages?.();
     detachSpinEvents();
     appState.remove();
   };

@@ -2,6 +2,7 @@ import {
   afterEach,
   describe,
   expect,
+  mock,
   setSystemTime,
   spyOn,
   test,
@@ -21,11 +22,10 @@ import type { RadioState } from "./radio";
 import { FirestoreJobsProcessor } from "./processor";
 import {
   LocationExtraction,
-  locationRetry,
-  parseLocation,
-  readLocationResponse,
+  parseLocationResult,
   type LocationJob,
 } from "./location";
+import { openAIRetry, readOpenAIResponse } from "./openai";
 import {
   SPIN_MATCHING_HORIZON,
   SpinMatching,
@@ -179,9 +179,13 @@ class TestFirestore {
             const field = data[target.field];
             return (
               path.startsWith(`${target.collection}/`) &&
-              (target.operator === "array-contains"
-                ? Array.isArray(field) && field.includes(target.value)
-                : field === target.value)
+              (target.operator === "<="
+                ? field instanceof Timestamp &&
+                  target.value instanceof Timestamp &&
+                  field.toMillis() <= target.value.toMillis()
+                : target.operator === "array-contains"
+                  ? Array.isArray(field) && field.includes(target.value)
+                  : field === target.value)
             );
           })
           .map(([path]) => this.snapshot({ path, id: path.split("/")[1]! }));
@@ -216,6 +220,12 @@ class TestFirestore {
       for (const [key, value] of Object.entries(patch)) {
         if (value instanceof FieldValue && value.isEqual(FieldValue.delete()))
           delete data[key];
+        else if (
+          key === "lastSeen" &&
+          value instanceof FieldValue &&
+          value.isEqual(FieldValue.serverTimestamp())
+        )
+          data[key] = Timestamp.now();
         else data[key] = value;
       }
       this.put(reference.path, data);
@@ -330,6 +340,130 @@ describe("reception downtime", () => {
     restartCount: 1,
   };
 
+  test("a peer or radio-free worker alerts maintainers once after five missed minutes and recovery rearms it", async () => {
+    setSystemTime(now);
+    const store = new TestFirestore();
+    for (const id of ["owner", "second", "regular"])
+      store.put(`users/${id}`, {
+        approved: true,
+        expoPushToken: id,
+        maintainer: id !== "regular",
+        disabledRegions: ["unknown"],
+      });
+    const users = usersFixture(store);
+    const east = new ReceptionMonitor(store.db, users, "east");
+    const west = new ReceptionMonitor(store.db, users, "west");
+    const observer = new ReceptionMonitor(store.db, users);
+    const audio = () => ({
+      ...down,
+      state: "running" as const,
+      error: null,
+      lastAudioAt: new Date().toISOString(),
+    });
+    const alerts = () =>
+      [...store.docs].filter(([key]) => key.startsWith("pushJobs/"));
+    await east.check(audio());
+    setSystemTime(now + 60_000);
+    await east.check(audio());
+    setSystemTime(now + 359_999);
+    await west.check(audio());
+    expect(alerts()).toHaveLength(0);
+    setSystemTime(now + 360_000);
+    await observer.check(undefined);
+    expect(store.docs.has("receiverHealth/main")).toBe(false);
+    expect(alerts()).toHaveLength(1);
+    const [key, alert] = alerts()[0]!;
+    expect(alert.title).toContain("east");
+    expect(alert.recipients).toMatchObject([
+      { deviceId: "owner" },
+      { deviceId: "second" },
+    ]);
+    setSystemTime(now + 420_000);
+    await west.check(audio());
+    expect(alerts()).toHaveLength(1);
+    await east.check(down);
+    expect(alerts()).toHaveLength(1);
+    await east.check(audio());
+    expect(store.docs.get(key)?.expiresAt).toBe(Date.now());
+    await new ReceptionMonitor(store.db, users, "east").check(audio());
+    expect(alerts()).toHaveLength(2);
+    expect(alerts()[1]![1]).toMatchObject({
+      kind: "downtime",
+      title: "Subpager reception restored: east",
+      recipients: [{ deviceId: "owner" }, { deviceId: "second" }],
+    });
+    setSystemTime(now + 720_000);
+    await west.check(audio());
+    expect(alerts()).toHaveLength(3);
+    users.stop();
+  });
+
+  test("a receiver that loses audio then power escalates once and recovers once", async () => {
+    setSystemTime(now);
+    const store = new TestFirestore();
+    store.put("users/owner", {
+      approved: true,
+      expoPushToken: "owner",
+      maintainer: true,
+    });
+    const users = usersFixture(store);
+    const monitor = new ReceptionMonitor(store.db, users, "east");
+    const peer = new ReceptionMonitor(store.db, users);
+    await monitor.check(down);
+    setSystemTime(now + 120_000);
+    await monitor.check(down);
+    setSystemTime(now + 420_000);
+    await peer.check();
+    await peer.check();
+    await monitor.check({
+      ...down,
+      state: "running",
+      lastAudioAt: new Date().toISOString(),
+      error: null,
+    });
+    expect(
+      [...store.docs.values()].flatMap((job) => (job.title ? [job.title] : [])),
+    ).toEqual([
+      "Subpager reception is down: east",
+      "Subpager receiver offline: east",
+      "Subpager reception restored: east",
+    ]);
+    users.stop();
+  });
+
+  test("a disconnected user listener does not stop heartbeats or discard recovery", async () => {
+    setSystemTime(now);
+    const store = new TestFirestore();
+    store.put("users/owner", {
+      approved: true,
+      expoPushToken: "owner",
+      maintainer: true,
+    });
+    const users = usersFixture(store);
+    const monitor = new ReceptionMonitor(store.db, users);
+    await monitor.check(down);
+    setSystemTime(now + 120_000);
+    await monitor.check(down);
+    store.listeners[0]!.error(new Error("lost roster"));
+    setSystemTime(now + 180_000);
+    const radio = {
+      ...down,
+      state: "running" as const,
+      lastAudioAt: new Date().toISOString(),
+      error: null,
+    };
+    await monitor.check(radio);
+    expect(store.docs.get("receiverHealth/main")?.lastSeen).toEqual(
+      Timestamp.now(),
+    );
+    expect(store.docs.has(`pushJobs/reception-up-${now}-0`)).toBe(false);
+    users.stop();
+    const restored = usersFixture(store);
+    await new ReceptionMonitor(store.db, restored).check(radio);
+    expect(store.docs.has(`pushJobs/reception-up-${now}-0`)).toBe(true);
+    restored.stop();
+  });
+
   test("waits two minutes, targets opt-ins, and deduplicates across restarts and completed jobs", async () => {
     setSystemTime(now);
     const store = new TestFirestore();
@@ -355,6 +489,17 @@ describe("reception downtime", () => {
     store.docs.delete(id);
     await new ReceptionMonitor(store.db, users).check(down, now + 180_000);
     expect(store.docs.has(id)).toBe(false);
+    setSystemTime(now + 240_000);
+    await monitor.check({
+      ...down,
+      state: "running",
+      lastAudioAt: new Date().toISOString(),
+      error: null,
+    });
+    expect(store.docs.get(`pushJobs/reception-up-${now}-0`)).toMatchObject({
+      title: "Subpager reception restored: main",
+      recipients: [{ deviceId: "owner" }],
+    });
     users.stop();
   });
 
@@ -395,6 +540,41 @@ describe("reception downtime", () => {
     expect(store.docs.has(`pushJobs/reception-down-${now + 250_000}-0`)).toBe(
       true,
     );
+    users.stop();
+  });
+
+  test("simultaneous receiver outages and recovery are independent", async () => {
+    setSystemTime(now);
+    const store = new TestFirestore();
+    store.put("users/owner", {
+      approved: true,
+      expoPushToken: "token",
+      notifyDowntime: true,
+    });
+    const users = usersFixture(store);
+    const main = new ReceptionMonitor(store.db, users);
+    const east = new ReceptionMonitor(store.db, users, "east");
+    for (const time of [now, now + 120_000]) {
+      await main.check(down, time);
+      await east.check(down, time);
+    }
+    const mainAlert = `pushJobs/reception-down-${now}-0`;
+    const eastAlert = `pushJobs/reception-down-east-${now}-0`;
+    expect(store.docs.get(eastAlert)?.title).toContain("east");
+    const recovery = now + 150_000;
+    await east.check(
+      {
+        ...down,
+        state: "running",
+        lastAudioAt: new Date(recovery).toISOString(),
+        error: null,
+      },
+      recovery,
+    );
+    expect(store.docs.get(eastAlert)?.expiresAt).toBe(recovery);
+    expect(store.docs.get(mainAlert)?.expiresAt).toBeGreaterThan(recovery);
+    expect(store.docs.get("receiverHealth/east")?.notified).toBe(false);
+    expect(store.docs.get("receiverHealth/main")?.notified).toBe("audio");
     users.stop();
   });
 
@@ -498,7 +678,7 @@ describe("durable Expo batches", () => {
     delete store.docs.get("pushJobs/enabled")!.messageId;
     const users = usersFixture(store);
     for (const [id, changes] of [
-      ["disabled", { notifyDowntime: false }],
+      ["disabled", { maintainer: false }],
       ["revoked", { approved: false }],
       ["rotated", { expoPushToken: "new-token" }],
     ] as const)
@@ -707,6 +887,174 @@ describe("durable Expo batches", () => {
     users.stop();
   });
 
+  test("pager replacements keep the full latest title and use data delivery only for capable Android", async () => {
+    setSystemTime(now);
+    const store = new TestFirestore();
+    const oldTitle =
+      "123 · 08/10/2026, 08:57\nPGD Druga enota · 08/10/2026, 08:58";
+    const title = `${oldTitle}\n456 · 08/10/2026, 08:59`;
+    const body = "VAJA GORI V ŠOLI GOLO.";
+    for (const id of ["android", "standard", "rolled-back"])
+      pushFixture(store, id, {
+        pagerSessionId: "pager-session",
+        pagerRevision: 2,
+        title: oldTitle,
+        body,
+      });
+    store.put("users/android", {
+      approved: true,
+      expoPushToken: "token-android",
+      androidPagerRows: true,
+    });
+    store.put("users/rolled-back", {
+      approved: true,
+      expoPushToken: "token-rolled-back",
+      androidPagerRows: false,
+    });
+    store.put("pushSessions/message", {
+      id: "pager-session",
+      start: now,
+      title,
+      revision: 3,
+    });
+    mergePushes(store, ["android", "standard", "rolled-back"]);
+    const users = usersFixture(store);
+    const sent = mock(async (_url: string, options: RequestInit) => {
+      const data = {
+        messageId: "message",
+        pagerSessionId: "pager-session",
+        pagerRevision: 3,
+      };
+      const base = { priority: "high", ttl: 300 };
+      const standard = {
+        ...base,
+        title,
+        body,
+        data,
+        sound: "default",
+        channelId: "pager-alerts",
+        tag: "pager-session",
+        collapseId: "pager-session",
+        categoryId: "pager-units",
+      };
+      expect(JSON.parse(options.body as string)).toEqual([
+        {
+          ...base,
+          to: "token-android",
+          data: { ...data, pagerTitle: title, pagerBody: body },
+        },
+        { ...standard, to: "token-standard" },
+        { ...standard, to: "token-rolled-back" },
+      ]);
+      return Response.json({
+        data: ["android", "standard", "rolled-back"].map((id) => ({
+          status: "ok",
+          id,
+        })),
+      });
+    });
+    await new PushDelivery(store.db, sent, undefined, users).run(["android"]);
+    expect(sent).toHaveBeenCalledTimes(1);
+    users.stop();
+  });
+
+  test("mixed sessions filter even the latest retry title and alert the first visible Android unit", async () => {
+    setSystemTime(now);
+    const store = new TestFirestore();
+    const ids = ["all", "only-kranj", "ios", "muted"];
+    for (const id of ids) {
+      pushFixture(store, id, {
+        pagerSessionId: "session",
+        pagerRevision: 2,
+        region: "Kranj",
+        title: "First\nSecond",
+        rowRegions: ["Ljubljana", "Kranj"],
+      });
+      store.put(`users/${id}`, {
+        approved: true,
+        expoPushToken: `token-${id}`,
+        androidPagerRows: id !== "ios",
+        disabledRegions:
+          id === "muted" ? ["Kranj"] : id === "all" ? [] : ["Ljubljana"],
+      });
+    }
+    store.put("pushSessions/message", {
+      id: "session",
+      start: now,
+      revision: 3,
+      title: "First\nSecond\nThird",
+      rowRegions: ["Ljubljana", "Kranj", "Ljubljana"],
+    });
+    mergePushes(store, ids);
+    const users = usersFixture(store);
+    const sent: unknown[] = [];
+    await new PushDelivery(
+      store.db,
+      async (_url, options) => {
+        sent.push(...JSON.parse(options.body as string));
+        return Response.json({
+          data: ids.slice(0, 3).map((id) => ({ status: "ok", id })),
+        });
+      },
+      undefined,
+      users,
+    ).run(["all"]);
+    expect(sent).toMatchObject([
+      {
+        to: "token-all",
+        data: { pagerTitle: "First\nSecond\nThird", pagerRevision: 3 },
+      },
+      { to: "token-only-kranj", title: "Second", sound: "default" },
+      { to: "token-ios", title: "Second", sound: "default" },
+    ]);
+    expect(sent[1]).not.toHaveProperty("categoryId");
+    expect(recipients(store, "all")[3]?.state).toBe("failed");
+    users.stop();
+  });
+
+  test("the initial pager push remains a standard alert on capable Android even when more units have arrived", async () => {
+    setSystemTime(now);
+    const store = new TestFirestore();
+    pushFixture(store, "android", {
+      pagerSessionId: "pager-session",
+      pagerRevision: 1,
+    });
+    store.put("users/android", {
+      approved: true,
+      expoPushToken: "token-android",
+      androidPagerRows: true,
+    });
+    const title =
+      "123 · 08/10/2026, 08:57\nPGD Druga enota · 08/10/2026, 08:58";
+    store.put("pushSessions/message", {
+      id: "pager-session",
+      start: now,
+      title,
+      revision: 2,
+    });
+    const users = usersFixture(store);
+    const sent = mock(async (_url: string, options: RequestInit) => {
+      expect(JSON.parse(options.body as string)).toMatchObject([
+        {
+          to: "token-android",
+          title,
+          body: "VAJA GORI V ŠOLI GOLO.",
+          sound: "default",
+          tag: "pager-session",
+          data: {
+            messageId: "message",
+            pagerSessionId: "pager-session",
+            pagerRevision: 2,
+          },
+        },
+      ]);
+      return Response.json({ data: [{ status: "ok", id: "ticket" }] });
+    });
+    await new PushDelivery(store.db, sent, undefined, users).run(["android"]);
+    expect(sent).toHaveBeenCalledTimes(1);
+    users.stop();
+  });
+
   test("message preference changes suppress queued recipients and later send retries", async () => {
     setSystemTime(now);
     const store = new TestFirestore();
@@ -870,24 +1218,34 @@ describe("durable Expo batches", () => {
     },
   );
 
-  test("a stale attempt cannot finish a batch claimed by another worker", async () => {
+  test("a peer skips a live push claim and takes over after the receiver stops responding", async () => {
     setSystemTime(now);
     const store = new TestFirestore();
     pushFixture(store);
     const users = usersFixture(store);
+    const sends: number[] = [];
+    const peer = new PushDelivery(
+      store.db,
+      async () => {
+        sends.push(Date.now());
+        return Response.json({ data: [{ status: "ok", id: "peer" }] });
+      },
+      undefined,
+      users,
+    );
     await new PushDelivery(
       store.db,
       async () => {
-        store.put("pushJobs/push", {
-          ...store.docs.get("pushJobs/push"),
-          attempts: 2,
-        });
-        return Response.json({ data: [{ status: "ok", id: "stale-ticket" }] });
+        await peer.run(["push"]);
+        setSystemTime(now + 31_000);
+        await peer.run(["push"]);
+        return Response.json({ data: [{ status: "ok", id: "late" }] });
       },
       undefined,
       users,
     ).run(["push"]);
-    expect(recipients(store)[0]?.ticketId).toBeUndefined();
+    expect(sends).toEqual([now + 31_000]);
+    expect(recipients(store)[0]?.ticketId).toBe("peer");
     users.stop();
   });
 
@@ -1122,18 +1480,29 @@ describe("durable location jobs", () => {
   });
   test("requires exact source substrings and a completed single response", () => {
     expect(
-      parseLocation('{"location":"PODREČJE 8B"}', "DOMŽALE, PODREČJE 8B."),
+      parseLocationResult(
+        '{"location":"PODREČJE 8B","address":null}',
+        "DOMŽALE, PODREČJE 8B.",
+      ).location,
     ).toBe("PODREČJE 8B");
-    expect(parseLocation('{"location":null}', "KANAL 15")).toBeNull();
+    expect(
+      parseLocationResult('{"location":null,"address":null}', "KANAL 15")
+        .location,
+    ).toBeNull();
     expect(() =>
-      parseLocation('{"location":"OŠ Golo"}', "GORI V ŠOLI GOLO."),
+      parseLocationResult(
+        '{"location":"OŠ Golo","address":null}',
+        "GORI V ŠOLI GOLO.",
+      ),
     ).toThrow();
-    expect(() => parseLocation('{"location":" GOLO "}', " GOLO ")).toThrow();
     expect(() =>
-      readLocationResponse({ status: "incomplete", output: [] }),
+      parseLocationResult('{"location":" GOLO ","address":null}', " GOLO "),
     ).toThrow();
     expect(() =>
-      readLocationResponse({
+      readOpenAIResponse({ status: "incomplete", output: [] }),
+    ).toThrow();
+    expect(() =>
+      readOpenAIResponse({
         status: "completed",
         output: [{ content: [{ type: "refusal" }] }],
       }),
@@ -1254,8 +1623,8 @@ describe("durable location jobs", () => {
       lastError: "OpenAI HTTP 429",
     });
     expect(worker.pausedUntil).toBe(now + 3_600_000);
-    expect(locationRetry(4, 429, now).active).toBe(true);
-    expect(locationRetry(4, undefined, now).active).toBe(false);
+    expect(openAIRetry(4, 429, now).active).toBe(true);
+    expect(openAIRetry(4, undefined, now).active).toBe(false);
   });
 
   test("expired inference lease counts as failure instead of repeatedly billing", async () => {
@@ -1390,9 +1759,11 @@ describe("durable SPIN matching", () => {
     expect(queries).toEqual(["LJUBLJANSKA CESTA 15C"]);
     expect(requests).toBe(1);
     catalog.revision = "r2";
+    catalog.events[0]!.title += " updated";
     await worker.run(["spin"]);
     expect(queries).toEqual(["LJUBLJANSKA CESTA 15C", "LJUBLJANSKA CESTA 15C"]);
     catalog.revision = "r3";
+    catalog.events[0]!.title += " updated";
     await worker.run(["spin"]);
     expect(queries).toHaveLength(2);
     expect(requests).toBe(3);
@@ -1478,6 +1849,47 @@ describe("durable SPIN matching", () => {
       expect(await unlinkSpinEvent(store.db, "spin")).toBe(false);
     },
   );
+
+  test("a receiver without credentials leaves inference available for its peers", async () => {
+    setSystemTime(now);
+    const store = new TestFirestore();
+    locationFixture(store);
+    spinFixture(store);
+    await new LocationExtraction(store.db).run(["location"]);
+    await new SpinMatching(store.db, {
+      ready: true,
+      revision: "r1",
+      events: [spinEvent],
+    }).run(["spin"]);
+    expect(store.writes).toBe(0);
+  });
+
+  test("overlapping catalogs check only new evidence and a peer can publish the result", async () => {
+    setSystemTime(now);
+    const store = new TestFirestore();
+    spinFixture(store);
+    const other = { ...spinEvent, id: "472472" };
+    const east = { ready: true, revision: "both", events: [spinEvent, other] };
+    const west = { ready: true, revision: "subset", events: [other] };
+    let requests = 0;
+    const worker = (catalog: typeof east) =>
+      new SpinMatching(store.db, catalog, "test-key", undefined, async () => {
+        requests++;
+        return spinResponse(catalog.revision === "changed" ? other.id : null);
+      });
+    const a = worker(east);
+    const b = worker(west);
+    await a.run(["spin"]);
+    await b.run(["spin"]);
+    expect(requests).toBe(1);
+    west.events = [{ ...other, description: "Updated incident report." }];
+    west.revision = "changed";
+    await b.run(["spin"]);
+    await a.run(["spin"]);
+    expect(requests).toBe(2);
+    expect(store.docs.get("messages/spin")?.spinEventId).toBe(other.id);
+    expect(store.docs.has("spinJobs/spin")).toBe(false);
+  });
 
   test("unchanged waiting revisions skip inference and a changed report retries a null decision", async () => {
     setSystemTime(now);
@@ -1882,13 +2294,23 @@ describe("durable SPIN matching", () => {
     store.put("messages/spin", {
       ...store.docs.get("messages/spin"),
       receptions: [
-        { ric: 790241, time: new Date(now - 30 * 86_400_000).toISOString() },
-        { ric: 790242, time: new Date(now - 60_000).toISOString() },
-        { ric: 790241, time: new Date(now).toISOString() },
+        {
+          ric: 790241,
+          unitName: "Gasilska brigada Ljubljana",
+          time: new Date(now - 30 * 86_400_000).toISOString(),
+        },
+        {
+          ric: 790242,
+          unitName: "PGD Golo",
+          time: new Date(now - 60_000).toISOString(),
+        },
+        {
+          ric: 790241,
+          unitName: "Gasilska brigada Ljubljana",
+          time: new Date(now).toISOString(),
+        },
       ],
     });
-    store.put("ricUnits/790241", { unitName: "Gasilska brigada Ljubljana" });
-    store.put("ricUnits/790242", { unitName: "PGD Golo" });
     store.put("messages/repeat", { duplicateOf: "spin" });
     const partial = {
       ...spinEvent,
@@ -2039,6 +2461,42 @@ describe("durable SPIN matching", () => {
     });
   });
 
+  test("an in-flight review cannot restore a manually rejected SPIN link", async () => {
+    setSystemTime(now);
+    const store = new TestFirestore();
+    spinFixture(store, { reviewEventId: spinEvent.id });
+    store.put("messages/spin", {
+      ...store.docs.get("messages/spin"),
+      spinEventId: spinEvent.id,
+    });
+    store.put(`spinEvents/${spinEvent.id}`, { ...spinEvent });
+    const catalog = { ready: true, revision: "r1", events: [spinEvent] };
+    const peer = new SpinMatching(
+      store.db,
+      catalog,
+      "test-key",
+      undefined,
+      async () => spinResponse(null),
+    );
+    const worker = new SpinMatching(
+      store.db,
+      catalog,
+      "test-key",
+      undefined,
+      async () => {
+        await unlinkSpinEvent(store.db, "spin");
+        await peer.run(["spin"]);
+        return spinResponse(spinEvent.id, null, "valid");
+      },
+    );
+    await worker.run(["spin"]);
+    await worker.run(["spin"]);
+    expect(store.docs.get("messages/spin")?.spinEventId).toBeUndefined();
+    expect(store.docs.get("messages/spin")?.spinRejectedEventIds).toEqual([
+      spinEvent.id,
+    ]);
+  });
+
   test("manual unlinking an event rejects its original pair, preserves other units and excludes the rejected incident from rematching", async () => {
     setSystemTime(now);
     const store = new TestFirestore();
@@ -2136,7 +2594,7 @@ describe("durable SPIN matching", () => {
     expect(store.docs.get("spinJobs/spin")).not.toHaveProperty("reviewEventId");
   });
 
-  test("location publication wakes matching and invalidates an in-flight decision made without its address", async () => {
+  test("SPIN waits for a pending location and makes one paid call with the published address", async () => {
     setSystemTime(now);
     const store = new TestFirestore();
     spinFixture(store);
@@ -2149,54 +2607,26 @@ describe("durable SPIN matching", () => {
       address: "GOLO 40",
     });
     store.put("messages/spin", message);
-    const partial = {
-      ...spinEvent,
-      description: "Ig",
-      latitude: 45.909,
-      longitude: 14.549,
-    };
-    let started!: () => void;
-    let respond!: (response: Response) => void;
-    const startedRequest = new Promise<void>((resolve) => {
-      started = resolve;
-    });
-    const response = new Promise<Response>((resolve) => {
-      respond = resolve;
-    });
-    let requests = 0;
+    const calls: string[] = [];
     const worker = new SpinMatching(
       store.db,
-      { ready: true, revision: "r1", events: [partial] },
+      { ready: true, revision: "r1", events: [spinEvent] },
       "test-key",
       undefined,
-      async () => {
-        requests++;
-        if (requests === 1) {
-          started();
-          return response;
-        }
-        return spinResponse(partial.id, 0);
+      async (_url, options) => {
+        calls.push(
+          JSON.parse(JSON.parse(options.body as string).input[1].content).pager
+            .location,
+        );
+        return spinResponse(spinEvent.id);
       },
-      async () => [
-        { address: "Golo, 40, Ig", latitude: 45.909, longitude: 14.549 },
-      ],
     );
-    const inFlight = worker.run(["spin"]);
-    await startedRequest;
-    await new LocationExtraction(store.db).run(["spin"]);
-    expect(store.docs.get("messages/spin")?.location).toBe("GOLO 40");
-    expect(store.docs.get("messages/spin")?.locationAddress).toBe("GOLO 40");
-    expect(store.docs.get("spinJobs/spin")).toMatchObject({
-      state: "pending",
-      attempts: 2,
-      leaseUntil: 0,
-    });
-    respond(spinResponse(null));
-    await inFlight;
-    expect(store.docs.get("spinJobs/spin")?.state).toBe("pending");
     await worker.run(["spin"]);
-    expect(requests).toBe(2);
-    expect(store.docs.get("spinJobs/spin")?.result).toEqual(partial);
+    expect(calls).toEqual([]);
+    expect(store.docs.get("spinJobs/spin")!.nextAttempt).toBeGreaterThan(now);
+    await new LocationExtraction(store.db).run(["spin"]);
+    await worker.run(["spin"]);
+    expect(calls).toEqual(["GOLO 40"]);
   });
 
   test("a source revision during inference prevents publication of the stale full result", async () => {
@@ -2217,7 +2647,6 @@ describe("durable SPIN matching", () => {
         return spinResponse(spinEvent.id);
       },
     );
-    await worker.run(["spin"]);
     await worker.run(["spin"]);
     expect(store.docs.get("messages/spin")?.spinEventId).toBeUndefined();
     expect(store.docs.has(`spinEvents/${spinEvent.id}`)).toBe(false);
@@ -2270,7 +2699,6 @@ describe("durable SPIN matching", () => {
         return spinResponse(spinEvent.id, null, "valid");
       },
     );
-    await worker.run(["spin"]);
     await worker.run(["spin"]);
     for (const id of ["spin", "repeat"]) {
       expect(store.docs.get(`messages/${id}`)?.spinEventId).toBe(spinEvent.id);

@@ -46,7 +46,7 @@ export default {
   updates: { url: `https://u.expo.dev/${projectId}` },
   orientation: "portrait",
   icon: "./assets/icon.png",
-  scheme: IS_DEV ? "subpager-dev" : "subpager",
+  scheme: "subpager",
   userInterfaceStyle: "automatic",
   ios: {
     bundleIdentifier: appId,

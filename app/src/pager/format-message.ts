@@ -11,12 +11,8 @@ export function formatReceivedAt(receivedAt: string) {
   return receivedAtFormatter.format(new Date(receivedAt));
 }
 
-export function formatRic(ric: number) {
-  return String(ric);
-}
-
 export function formatRicUnit(ric: number, unitName?: string) {
-  return unitName || formatRic(ric);
+  return unitName || String(ric);
 }
 
 export function formatMessageContent(content: string) {

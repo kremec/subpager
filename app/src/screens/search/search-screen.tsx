@@ -14,12 +14,7 @@ import { MessageList } from "@/screens/history/components/message-list";
 import { useTheme } from "@/theme/use-theme";
 import { t } from "@/translation/use-translation";
 
-interface SearchScreenProps {
-  spinPreview?: boolean;
-}
-
-export const SearchScreen: FC<SearchScreenProps> = (props) => {
-  const { spinPreview } = props;
+export const SearchScreen: FC = () => {
   const theme = useTheme();
   const { messages, spinEvents, loading } = useMessageHistory();
   const [query, setQuery] = useState("");
@@ -81,7 +76,6 @@ export const SearchScreen: FC<SearchScreenProps> = (props) => {
         spinEvents={spinEvents}
         loading={loading}
         query={query}
-        spinPreview={spinPreview}
         listRef={list}
       />
     </Screen>

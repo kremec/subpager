@@ -1,21 +1,61 @@
 import {
   FieldValue,
   Timestamp,
+  type DocumentData,
+  type DocumentSnapshot,
   type Firestore,
 } from "firebase-admin/firestore";
-import type { PagerReception } from "./firebase";
-import { locationRetry } from "./location";
+import type { PagerReception } from "./pager-group";
+import {
+  defaultModel,
+  isOpenAIPaused,
+  OpenAIError,
+  openAIRetry,
+  type HttpRequest,
+} from "./openai";
 import { createErrorReporter, logInfo } from "./log";
-import { hasSpinReport, publicSpinEvent, type SpinEvent } from "./spin-feed";
+import {
+  hasSpinReport,
+  publicSpinEvent,
+  spinRevision,
+  type SpinEvent,
+} from "./spin-feed";
 
 import { geocodeSpinAddress, type SpinAddress } from "./spin-geocode";
-import {
-  requestSpinMatch,
-  SpinMatchError,
-  type SpinDecision,
-} from "./spin-match";
+import { requestSpinMatch, type SpinDecision } from "./spin-match";
 
 export const SPIN_MATCHING_HORIZON = 3 * 86_400_000;
+
+// A replacement must invalidate every outstanding claim on the old job.
+export function pendingSpinJob(
+  expiresAt: number,
+  previous?: DocumentSnapshot,
+  now = Date.now(),
+): SpinJob {
+  return {
+    active: true,
+    state: "pending",
+    expiresAt,
+    nextAttempt: now,
+    attempts: previous ? (previous.get("attempts") ?? 0) + 1 : 0,
+    failures: 0,
+    leaseUntil: 0,
+  };
+}
+
+function matchingDeadline(data: DocumentData) {
+  return Date.parse(data.receptions?.at(-1)?.time) + SPIN_MATCHING_HORIZON;
+}
+
+function canSeed(data: DocumentData) {
+  return (
+    data.deleted !== true &&
+    (!data.spinEventId || data.spinMatchStatus === "provisional") &&
+    data.type !== "tone" &&
+    !!data.content &&
+    matchingDeadline(data) > Date.now()
+  );
+}
 
 export async function unlinkSpinEvent(db: Firestore, messageId: string) {
   return db.runTransaction(async (tx) => {
@@ -28,6 +68,9 @@ export async function unlinkSpinEvent(db: Firestore, messageId: string) {
     const links = await tx.get(
       db.collection("messages").where("spinEventId", "==", eventId),
     );
+    const expiresAt = matchingDeadline(root.data()!);
+    const jobRef = db.collection("spinJobs").doc(messageId);
+    const job = await tx.get(jobRef);
     const rejected = root.get("spinRejectedEventIds");
     tx.update(rootRef, {
       spinEventId: FieldValue.delete(),
@@ -43,19 +86,7 @@ export async function unlinkSpinEvent(db: Firestore, messageId: string) {
       )
     )
       tx.delete(db.collection("spinEvents").doc(eventId));
-    const expiresAt =
-      Date.parse(root.get("receptions")?.at(-1)?.time) + SPIN_MATCHING_HORIZON;
-    const jobRef = db.collection("spinJobs").doc(messageId);
-    if (expiresAt > Date.now())
-      tx.set(jobRef, {
-        active: true,
-        state: "pending",
-        expiresAt,
-        nextAttempt: Date.now(),
-        attempts: 0,
-        failures: 0,
-        leaseUntil: 0,
-      });
+    if (expiresAt > Date.now()) tx.set(jobRef, pendingSpinJob(expiresAt, job));
     else tx.delete(jobRef);
     return true;
   });
@@ -70,6 +101,7 @@ export interface SpinJob {
   failures: number;
   leaseUntil: number;
   checkedRevision?: string;
+  checkedReports?: string[];
   result?: SpinEvent;
   reviewEventId?: string;
   reviewStatus?: SpinDecision["currentLinkStatus"];
@@ -84,7 +116,7 @@ interface ClaimedSpin extends SpinJob {
   locationAddress?: string;
   currentLinkId?: string;
   rejectedEventIds: string[];
-  rics: number[];
+  unitName: string;
 }
 interface Catalog {
   ready: boolean;
@@ -94,37 +126,42 @@ interface Catalog {
 
 export class SpinMatching {
   pausedUntil = 0;
-  private results = new Map<
-    string,
-    {
-      job: ClaimedSpin;
-      result: SpinEvent | null;
-      revision: string;
-      decision: SpinDecision;
-    }
-  >();
+  private pendingResult?: {
+    job: ClaimedSpin;
+    result: SpinEvent | null;
+    revision: string;
+    reports: string[];
+    reviewStatus: SpinDecision["currentLinkStatus"];
+  };
   private report = createErrorReporter("SPIN matching");
   private addresses = new Map<string, SpinAddress[]>();
   constructor(
     private db: Firestore,
     private catalog: Catalog,
-    private key?: string,
-    private model = "gpt-6-luna",
-    private request: (
-      url: string,
-      options: RequestInit,
-    ) => Promise<Response> = fetch,
+    private key = "",
+    private model = defaultModel,
+    private request: HttpRequest = fetch,
     private geocode = geocodeSpinAddress,
   ) {}
 
-  canRun(job: { state: string; checkedRevision?: string; expiresAt?: number }) {
-    return (
+  canRun(job: {
+    state: string;
+    checkedRevision?: string;
+    checkedReports?: string[];
+    expiresAt?: number;
+  }) {
+    if (
       job.state === "ready" ||
-      (job.expiresAt !== undefined && job.expiresAt <= Date.now()) ||
-      (this.catalog.ready &&
-        this.catalog.events.length > 0 &&
-        (job.state !== "waiting" ||
-          job.checkedRevision !== this.catalog.revision))
+      (job.expiresAt !== undefined && job.expiresAt <= Date.now())
+    )
+      return true;
+    if (!this.key || !this.catalog.ready || !this.catalog.events.length)
+      return false;
+    if (job.state !== "waiting") return true;
+    if (job.checkedRevision === this.catalog.revision) return false;
+    const checked = new Set(job.checkedReports);
+    return this.catalog.events.some(
+      (event) => !checked.has(spinRevision(event)),
     );
   }
 
@@ -136,18 +173,7 @@ export class SpinMatching {
       .where("updatedAt", ">=", Timestamp.fromMillis(cutoff))
       .get();
     for (const message of messages.docs) {
-      const data = message.data();
-      if (
-        data.deleted === true ||
-        (data.spinEventId && data.spinMatchStatus !== "provisional") ||
-        data.type === "tone" ||
-        !data.content ||
-        !(
-          Date.parse(data.receptions?.at(-1)?.time) + SPIN_MATCHING_HORIZON >
-          Date.now()
-        )
-      )
-        continue;
+      if (!canSeed(message.data())) continue;
       const ref = this.db.collection("spinJobs").doc(message.id);
       await this.db.runTransaction(async (tx) => {
         const [job, current] = await Promise.all([
@@ -155,26 +181,9 @@ export class SpinMatching {
           tx.get(message.ref),
         ]);
         const data = current.data();
-        const expiresAt =
-          Date.parse(data?.receptions?.at(-1)?.time) + SPIN_MATCHING_HORIZON;
-        if (
-          job.exists ||
-          !data ||
-          (data.spinEventId && data.spinMatchStatus !== "provisional") ||
-          data.deleted === true ||
-          data.type === "tone" ||
-          !data.content ||
-          !(expiresAt > Date.now())
-        )
-          return;
+        if (job.exists || !data || !canSeed(data)) return;
         tx.create(ref, {
-          active: true,
-          state: "pending",
-          expiresAt,
-          nextAttempt: Date.now(),
-          attempts: 0,
-          failures: 0,
-          leaseUntil: 0,
+          ...pendingSpinJob(matchingDeadline(data)),
           ...(data.spinEventId ? { reviewEventId: data.spinEventId } : {}),
         });
       });
@@ -188,13 +197,7 @@ export class SpinMatching {
       .get();
     for (const message of messages.docs) {
       const data = message.data();
-      if (
-        data.deleted === true ||
-        !(
-          Date.parse(data.receptions?.at(-1)?.time) + SPIN_MATCHING_HORIZON >
-          Date.now()
-        )
-      )
+      if (data.deleted === true || !(matchingDeadline(data) > Date.now()))
         continue;
       const ref = this.db.collection("spinJobs").doc(message.id);
       await this.db.runTransaction(async (tx) => {
@@ -202,25 +205,16 @@ export class SpinMatching {
           tx.get(ref),
           tx.get(message.ref),
         ]);
-        const expiresAt =
-          Date.parse(current.get("receptions")?.at(-1)?.time) +
-          SPIN_MATCHING_HORIZON;
-        if (
-          current.get("spinEventId") !== eventId ||
-          current.get("deleted") === true ||
-          !(expiresAt > Date.now())
-        )
+        const data = current.data();
+        if (!data || data.spinEventId !== eventId || data.deleted === true)
           return;
+        const expiresAt = matchingDeadline(data);
+        if (!(expiresAt > Date.now())) return;
         tx.set(ref, {
-          active: true,
+          ...pendingSpinJob(expiresAt, job),
           state: "waiting",
           reviewEventId: eventId,
           checkedRevision: this.catalog.revision,
-          expiresAt,
-          nextAttempt: Date.now(),
-          attempts: (job.get("attempts") ?? 0) + 1,
-          failures: 0,
-          leaseUntil: 0,
         });
       });
     }
@@ -237,22 +231,28 @@ export class SpinMatching {
         return null;
       }
       if (
-        !job.active ||
         job.nextAttempt > now ||
-        job.leaseUntil > now ||
         !this.canRun(job) ||
         (job.state !== "ready" && this.pausedUntil > now)
       )
         return null;
       if (job.state !== "ready" && job.leaseUntil > 0) {
-        const retry = locationRetry(job.failures);
         tx.update(ref, {
-          ...retry,
-          state: retry.active ? "pending" : "failed",
-          leaseUntil: 0,
+          ...openAIRetry(job.failures),
           lastError: "SPIN worker did not finish before its lease expired",
         });
         return null;
+      }
+      // Wait for the initial extraction. During a retry outage, match without
+      // the address and keep any paid result that is already ready to publish.
+      if (job.state !== "ready") {
+        const location = await tx.get(
+          this.db.collection("locationJobs").doc(id),
+        );
+        if (location.get("active") && location.get("nextAttempt") <= now) {
+          tx.update(ref, { nextAttempt: now + 60_000 });
+          return null;
+        }
       }
       const message = await tx.get(this.db.collection("messages").doc(id));
       const data = message.data();
@@ -267,20 +267,15 @@ export class SpinMatching {
       const receivedAt = receptions.at(-1)?.time;
       if (
         !data ||
-        (data.spinEventId && data.spinEventId !== job.reviewEventId) ||
-        (job.reviewEventId && data.spinEventId !== job.reviewEventId) ||
+        ((data.spinEventId || job.reviewEventId) &&
+          data.spinEventId !== job.reviewEventId) ||
         data.deleted === true ||
         data.type === "tone" ||
         typeof data.content !== "string" ||
         !data.content ||
-        !receivedAt
-      ) {
-        tx.delete(ref);
-        return null;
-      }
-      if (
-        job.state !== "ready" &&
-        Date.parse(receivedAt) + SPIN_MATCHING_HORIZON <= now
+        !receivedAt ||
+        (job.state !== "ready" &&
+          Date.parse(receivedAt) + SPIN_MATCHING_HORIZON <= now)
       ) {
         tx.delete(ref);
         return null;
@@ -298,7 +293,9 @@ export class SpinMatching {
               (id): id is string => typeof id === "string",
             )
           : [],
-        rics: [...new Set(receptions.map((reception) => reception.ric))],
+        unitName: [
+          ...new Set(receptions.map((row) => row.unitName).filter(Boolean)),
+        ].join(", "),
         attempts: job.attempts + 1,
         leaseUntil: now + 60_000,
         ...(typeof data.location === "string"
@@ -318,50 +315,46 @@ export class SpinMatching {
 
   private async fail(job: ClaimedSpin, error: string, status?: number) {
     this.report(error);
-    const retry = locationRetry(job.failures, status);
-    if (status !== undefined && [401, 403, 429].includes(status))
-      this.pausedUntil = retry.nextAttempt;
+    const retry = openAIRetry(job.failures, status);
+    if (isOpenAIPaused(error)) this.pausedUntil = retry.nextAttempt;
     const ref = this.db.collection("spinJobs").doc(job.id);
     await this.db.runTransaction(async (tx) => {
       const current = (await tx.get(ref)).data() as SpinJob | undefined;
       if (!current?.active || current.attempts !== job.attempts) return;
-      tx.update(ref, {
-        ...retry,
-        state: retry.active ? "pending" : "failed",
-        leaseUntil: 0,
-        lastError: error,
-      });
+      tx.update(ref, { ...retry, lastError: error });
     });
   }
 
-  private async saveResults() {
-    for (const [id, cached] of this.results) {
-      const ref = this.db.collection("spinJobs").doc(id);
-      await this.db.runTransaction(async (tx) => {
-        const current = (await tx.get(ref)).data() as SpinJob | undefined;
-        if (!current?.active || current.attempts !== cached.job.attempts)
-          return;
-        tx.update(ref, {
-          state:
-            cached.result !== null ||
-            cached.decision.currentLinkStatus === "invalid"
-              ? "ready"
-              : "waiting",
-          result: cached.result ?? FieldValue.delete(),
-          checkedRevision: cached.revision,
-          reviewStatus: cached.decision.currentLinkStatus,
-          reviewAfterPublish:
-            current.state === "ready" && current.reviewAfterPublish
-              ? true
-              : FieldValue.delete(),
-          failures: 0,
-          leaseUntil: 0,
-          nextAttempt: Date.now(),
-          lastError: FieldValue.delete(),
-        });
+  private async saveResult() {
+    if (!this.pendingResult) return;
+    const { job, result, revision, reports, reviewStatus } = this.pendingResult;
+    const ref = this.db.collection("spinJobs").doc(job.id);
+    await this.db.runTransaction(async (tx) => {
+      const current = (await tx.get(ref)).data() as SpinJob | undefined;
+      if (!current?.active || current.attempts !== job.attempts) return;
+      // Only the matching receiver can tell whether its catalog changed mid-request.
+      const stale =
+        current.expiresAt > Date.now() && revision !== this.catalog.revision;
+      const ready = !stale && (result !== null || reviewStatus === "invalid");
+      tx.update(ref, {
+        state: ready ? "ready" : "waiting",
+        result: ready && result ? result : FieldValue.delete(),
+        checkedRevision: revision,
+        checkedReports: stale
+          ? FieldValue.delete()
+          : [...new Set([...(current.checkedReports ?? []), ...reports])],
+        reviewStatus: stale ? FieldValue.delete() : reviewStatus,
+        reviewAfterPublish:
+          current.state === "ready" && current.reviewAfterPublish
+            ? true
+            : FieldValue.delete(),
+        failures: 0,
+        leaseUntil: 0,
+        nextAttempt: Date.now(),
+        lastError: FieldValue.delete(),
       });
-      this.results.delete(id);
-    }
+    });
+    this.pendingResult = undefined;
   }
 
   private async publish(job: ClaimedSpin) {
@@ -379,6 +372,24 @@ export class SpinMatching {
         !(job.currentLinkId && current.reviewStatus === "invalid")
       )
         throw new Error("Missing SPIN match report");
+      // A full report may arrive after we saved a provisional decision.
+      if (
+        current.result &&
+        !hasSpinReport(current.result) &&
+        current.expiresAt > Date.now() &&
+        this.catalog.events.some(
+          (event) => event.id === current.result!.id && hasSpinReport(event),
+        )
+      ) {
+        tx.update(ref, {
+          state: "waiting",
+          result: FieldValue.delete(),
+          reviewStatus: FieldValue.delete(),
+          leaseUntil: 0,
+          nextAttempt: Date.now(),
+        });
+        return;
+      }
       const messageRef = this.db.collection("messages").doc(job.id);
       const message = await tx.get(messageRef);
       if (
@@ -401,38 +412,18 @@ export class SpinMatching {
               this.db.collection("messages").where("spinEventId", "==", oldId),
             )
           : undefined;
-      if (
-        current.expiresAt > Date.now() &&
-        current.checkedRevision !== undefined &&
-        this.catalog.ready &&
-        this.catalog.revision &&
-        current.checkedRevision !== this.catalog.revision
-      ) {
-        tx.update(ref, {
-          state: "waiting",
-          result: FieldValue.delete(),
-          reviewStatus: FieldValue.delete(),
-          leaseUntil: 0,
-          nextAttempt: Date.now(),
-        });
-        return;
+      if (eventRef && current.result) {
+        const report = {
+          ...publicSpinEvent(current.result),
+          updatedAt: FieldValue.serverTimestamp(),
+        };
+        if (!event?.exists) tx.create(eventRef, report);
+        else if (
+          hasSpinReport(current.result) &&
+          !hasSpinReport({ ...event.data(), id: event.id } as SpinEvent)
+        )
+          tx.update(eventRef, report);
       }
-      if (eventRef && current.result && !event?.exists)
-        tx.create(eventRef, {
-          ...publicSpinEvent(current.result),
-          updatedAt: FieldValue.serverTimestamp(),
-        });
-      else if (
-        eventRef &&
-        event?.exists &&
-        current.result &&
-        hasSpinReport(current.result) &&
-        !hasSpinReport({ ...event.data(), id: event.id } as SpinEvent)
-      )
-        tx.update(eventRef, {
-          ...publicSpinEvent(current.result),
-          updatedAt: FieldValue.serverTimestamp(),
-        });
       const status =
         current.result && !hasSpinReport(current.result)
           ? "provisional"
@@ -460,13 +451,17 @@ export class SpinMatching {
         )
       )
         tx.delete(this.db.collection("spinEvents").doc(oldId!));
-      if (current.reviewAfterPublish && current.expiresAt > Date.now())
+      const reviewNewPaging =
+        current.reviewAfterPublish && current.expiresAt > Date.now();
+      const removedLink = !current.result && oldId;
+      if (reviewNewPaging || removedLink)
         tx.update(ref, {
           state: "pending",
           reviewEventId: current.result?.id ?? FieldValue.delete(),
           result: FieldValue.delete(),
           reviewStatus: FieldValue.delete(),
           checkedRevision: FieldValue.delete(),
+          checkedReports: FieldValue.delete(),
           reviewAfterPublish: FieldValue.delete(),
           leaseUntil: 0,
           nextAttempt: Date.now(),
@@ -474,9 +469,7 @@ export class SpinMatching {
       else if (
         current.result &&
         current.expiresAt > Date.now() &&
-        (status === "provisional" ||
-          (current.checkedRevision !== undefined &&
-            current.checkedRevision !== this.catalog.revision))
+        status === "provisional"
       )
         tx.update(ref, {
           state: "waiting",
@@ -486,25 +479,13 @@ export class SpinMatching {
           reviewStatus: FieldValue.delete(),
           leaseUntil: 0,
         });
-      else if (!current.result && oldId) {
-        tx.update(ref, {
-          state: "pending",
-          reviewEventId: FieldValue.delete(),
-          result: FieldValue.delete(),
-          reviewStatus: FieldValue.delete(),
-          leaseUntil: 0,
-          nextAttempt: Date.now(),
-        });
-      } else tx.delete(ref);
+      else tx.delete(ref);
     });
   }
 
   private async match(job: ClaimedSpin) {
-    if (!this.key) {
-      await this.fail(job, "OpenAI API key is not configured", 401);
-      return;
-    }
     const revision = this.catalog.revision;
+    const reports = this.catalog.events.map(spinRevision);
     const events = this.catalog.events.filter(
       (event) => !job.rejectedEventIds.includes(event.id),
     );
@@ -522,21 +503,8 @@ export class SpinMatching {
           this.addresses.set(addressLocation, addresses);
         }
       }
-      const units = await Promise.all(
-        job.rics.map((ric) =>
-          this.db.collection("ricUnits").doc(String(ric)).get(),
-        ),
-      );
-      const unitName = [
-        ...new Set(
-          units.flatMap((unit) => {
-            const name = unit.get("unitName");
-            return typeof name === "string" ? [name] : [];
-          }),
-        ),
-      ].join(", ");
       decision = await requestSpinMatch(
-        { ...job, ...(unitName ? { unitName } : {}) },
+        job,
         events,
         addresses,
         this.key,
@@ -550,11 +518,11 @@ export class SpinMatching {
       await this.fail(
         job,
         error instanceof Error ? error.message : "SPIN matching failed",
-        error instanceof SpinMatchError ? error.status : undefined,
+        error instanceof OpenAIError ? error.status : undefined,
       );
       return;
     }
-    this.results.set(job.id, {
+    this.pendingResult = {
       job,
       result:
         decision.incidentId === null
@@ -563,14 +531,15 @@ export class SpinMatching {
               events.find((event) => event.id === decision.incidentId)!,
             ),
       revision,
-      decision,
-    });
-    await this.saveResults();
+      reports,
+      reviewStatus: decision.currentLinkStatus,
+    };
+    await this.saveResult();
     this.report(null);
   }
 
   async run(ids: string[]) {
-    await this.saveResults();
+    await this.saveResult();
     for (const id of ids) {
       const job = await this.claim(id);
       if (!job) continue;

@@ -11,10 +11,9 @@ bun --check
 bunx --no-install oxlint src
 bunx --no-install oxfmt --check
 bunx expo-doctor@latest
-bun test --isolate
 ```
 
-App routes in `src/app/` delegate to screens in `src/screens/`. Shared UI lives in `src/components/ui/`, Zustand stores in `src/stores/`, and push registration in `src/notifications/`. Firebase Auth persists the anonymous account in AsyncStorage. The stores keep live state in memory; Drizzle stores offline history, approval and confirmed preferences in `subpager-cache.db`.
+App routes in `src/app/` delegate to screens in `src/screens/`. Shared UI lives in `src/components/ui/`, Zustand stores in `src/stores/`, and push registration in `src/notifications/`. Firebase Auth persists the anonymous account in AsyncStorage. The stores keep live state in memory; Drizzle stores offline history, approval and confirmed preferences in `subpager-history.db`.
 
 After changing `src/db/schema.ts`, run `bunx --no-install drizzle-kit generate --name <name>` from `app/` and check in the generated files under `drizzle/`. The bootstrap hook runs migrations before reading cached approval. Bun applies the same Drizzle patch as Subcycle and Subsocial to release one-time SQLite statements.
 
@@ -50,9 +49,9 @@ Online, the app waits for server-confirmed approval before syncing history. Offl
 
 ## History and locations
 
-The app saves complete history in the SQLite `messages` table with a JSON `receptions` array; `approval` identifies the cache owner. Existing caches migrate automatically, retaining each original known RIC/time pair and SPIN links offline. The first launch of the reception-history schema reloads complete event history once. The first connection loads full message history, including legacy documents. Later connections query `updatedAt` at or after the saved Firestore timestamp, then save changed rows and the cursor in one transaction. Later location updates use the same server timestamp field, so they reach cached older messages. History stays unlimited without a full archive download at every open. Listeners pause in the background and resume from the saved cursor. New messages and location updates require internet and arrive automatically without manual refresh. Search matches text, RIC and unit names without case or accent differences. The receiver stores one event for matching content, including minor decoding differences, with a `receptions` array of `{ric, time, unitName?}` entries. Matching content groups within one Europe/Ljubljana calendar day. Same-RIC repeats within 60 seconds of a retained paging are ignored as echoes; later repeats keep their separate times. Monthly tests appear as daily events and follow the existing test-message preferences. Tone-only calls are discarded by the receiver. The app also hides echoes already present in saved history using the same rule, retaining the earliest timing. It renders the remaining receptions oldest to newest above one message body, with its RIC/unit label on the left and date/time on the right. Events are ordered newest first by their latest reception. Search includes every reception RIC and mapped unit. Legacy Firestore documents remain readable through their original RIC/time pair during rollout. New messages use Firestore automatic document IDs; historical groups retain one original ID. Firebase identities keep their UIDs. Manual deletions use the receiver's `message:delete` command, which publishes a permanent deletion marker with a fresh `updatedAt`. The app saves cached row removals and their cursor atomically, so offline phones catch up on their next connection. The first launch supporting deletion markers reloads history once to remove any markers saved by an older bundle. Hard-deleting documents directly bypasses this protocol. Later receptions update the stored event directly.
+The app saves complete history in the SQLite `messages` table with a JSON `receptions` array; `approval` identifies the cache owner. The first online connection loads full message history into a new database. The app ignores the old cache. To remove the old file, clear app data or reinstall; a new anonymous account will need approval. Later connections query `updatedAt` at or after the saved Firestore timestamp, then save changed rows and the cursor in one transaction. Later location updates use the same server timestamp field, so they reach cached older messages. History stays unlimited without a full archive download at every open. Listeners pause in the background and resume from the saved cursor. New messages and location updates require internet and arrive automatically without manual refresh. Search matches text, RIC and unit names without case or accent differences. The receiver stores one event for matching content, including minor decoding differences, with a `receptions` array of `{ric, time, unitName?, region?}` entries. Matching content groups within one Europe/Ljubljana calendar day. Same-RIC repeats within 60 seconds of a retained paging are ignored as echoes; later repeats keep their separate times. Monthly tests appear as daily events and follow the existing test-message preferences. Tone-only calls are discarded by the receiver. The app renders the stored receptions oldest to newest above one message body, with its RIC/unit label on the left and date/time on the right. Events are ordered newest first by their latest reception. Search includes every reception RIC and mapped unit. New messages use Firestore automatic document IDs; historical groups retain one original ID. Firebase identities keep their UIDs. Manual deletions use the receiver's `message:delete` command, which publishes a permanent deletion marker with a fresh `updatedAt`. The app saves cached row removals and their cursor atomically, so offline phones catch up on their next connection. Hard-deleting documents directly bypasses this protocol. Later receptions update the stored event directly.
 
-The receiver resolves unit names from its private Firestore catalog and saves the matching `unitName` with each reception. The app caches only the names it receives with events and displays the RIC when a name is missing. The cache upgrade removes the previous local catalog while keeping message history and the sync cursor.
+The receiver resolves unit names from its private Firestore catalog and saves the matching `unitName` with each reception. The app caches only the names it receives with events and displays the RIC when a name is missing.
 
 The receiver transaction saves each message and queues private `pushJobs` and `locationJobs`. Push jobs contain up to 100 recipients with separate ticket and retry state. A shared users listener avoids rereading the device roster per message. Separate listeners process jobs without repeated polling reads. The receiver must be running to finish background work. Durable retry times and leases allow recovery after restart. The receiver has no SQLite database, HTTP API, domain or tunnel.
 
@@ -95,20 +94,14 @@ Before the first release:
 2. If version codes already exist in Play, initialize the remote version with `eas build:version:set --platform android --profile production` before building. If Play already has an uploaded binary, confirm that its upload certificate matches the EAS keystore.
 3. In Play Console → Testing → Internal testing, add your testers and share the opt-in link. Complete any Play setup tasks required for the release. EAS submits the bundle; check the Play release status and installation separately. Current Expo documentation supports the first internal submission through EAS; a manual first upload is optional.
 
-To build and submit manually from this checkout after credentials are ready:
-
-```sh
-bun run eas:deploy
-```
-
-To build first and inspect the result before submitting:
+To build manually and inspect the result before submitting:
 
 ```sh
 bun run eas:build
 bun run eas:submit
 ```
 
-The submit command lets you select the intended build. For the exact GitHub build, the workflow passes its `build_id` to the submit job. No extra GitHub Actions workflow or `EXPO_TOKEN` is required for EAS's own GitHub integration.
+The submit command lets you select the intended build. For a single command, use `eas build --platform android --profile production --auto-submit`. The GitHub workflow passes its `build_id` to the submit job.
 
 The existing Android signing, Play submission, FCM credentials and Firebase client file variable remain attached to the same EAS project. The sync optimizations were published as Android version code 5 to Play internal testing before the monorepo migration. Repository checks are separate from phone acceptance checks.
 
@@ -127,12 +120,8 @@ These require an explicitly approved cloud setup and an installed phone build. T
 
 Type, lint and dependency checks do not prove deployed rules, cloud permissions, signing, store submission, physical-device behavior or push delivery.
 
-## SPIN report preview
+## SPIN reports
 
 The history feed shows a collapsible SPIN report when a message has a `spinEventId` link to `spinEvents/{ID}` in Firestore. Reports show the source narrative, municipality and incident time. The header toggles the report. Expanded reports have a footer with a SPIN link on the left to the official incident map and a map pin on the right to the approximate map position. Reports are stored separately in SQLite and shared by messages that reference the same incident. Foreground listeners fetch only linked documents; saved reports remain readable offline. Search includes report prose and metadata.
 
 Early SPIN links have `spinMatchStatus: "provisional"` on the pager message. Match status is cached with the pager message and updates when the server confirms or unlinks it. Reports without a narrative show a static municipality and incident time header with the same link footer below. Once a narrative arrives, the header becomes collapsible and the footer appears when expanded.
-
-For a local preview without writing incident data to Firestore, run `bun run start:staging -- --dev-client --localhost` from `app/`. Open the normal feed at `/?spinPreview=1`, or use `subpager-dev:///?spinPreview=1` in the connected development client. The preview adds six confirmed incident reports to seven real message rows only when their IDs, received times and original content match the benchmark fixtures. Search keeps the preview enabled and includes the report text. This display overlay does not change saved messages or write reports to SQLite or Firestore, and it is disabled in release builds.
-
-The separate `/spin-preview` route displays the same fixtures without requiring those messages in the feed. With Android USB forwarding (`adb reverse tcp:8081 tcp:8081`), its development URL is `subpager-dev://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A8081%2Fspin-preview`.

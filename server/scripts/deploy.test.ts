@@ -40,7 +40,7 @@ async function deploy(failure?: "archive" | "install") {
     await writeFile(path, "keep this");
   }
   const commands = {
-    ssh: `echo ssh >> "$DEPLOY_TEST_EVENTS"\nfor command do :; done\nexec /bin/sh -c "$command"`,
+    ssh: `echo "ssh $6" >> "$DEPLOY_TEST_EVENTS"\nfor command do :; done\nexec /bin/sh -c "$command"`,
     bun: `echo install >> "$DEPLOY_TEST_EVENTS"
 ${failure === "install" ? "exit 23" : "mkdir -p node_modules; echo installed > node_modules/runtime"}`,
     doas: `printf '%s\\n' "$*" >> "$DEPLOY_TEST_EVENTS"`,
@@ -65,6 +65,7 @@ ${failure === "install" ? "exit 23" : "mkdir -p node_modules; echo installed > n
         HOME: home,
         PATH: `${bin}:/usr/bin:/bin`,
         DEPLOY_TEST_EVENTS: events,
+        SUBPAGER_DEPLOY_HOST: "subpager-east",
       },
       stdout: "pipe",
       stderr: "pipe",
@@ -91,7 +92,7 @@ test("deploy replaces code and dependencies while preserving box state", async (
   expect(result.error).toBe("");
   expect(result.code).toBe(0);
   expect(result.events.trim().split("\n")).toEqual([
-    "ssh",
+    "ssh subpager-east",
     "install",
     "rc-service subpager stop",
     "rc-service subpager start",
@@ -104,10 +105,10 @@ test("deploy replaces code and dependencies while preserving box state", async (
     await Bun.file(join(result.target, "server/src/index.ts")).text(),
   ).toBe(await Bun.file(join(import.meta.dir, "../src/index.ts")).text());
   expect(
-    await Bun.file(join(result.target, "shared/pager-receptions.ts")).text(),
+    await Bun.file(join(result.target, "shared/message-filters.ts")).text(),
   ).toBe(
     await Bun.file(
-      join(import.meta.dir, "../../shared/pager-receptions.ts"),
+      join(import.meta.dir, "../../shared/message-filters.ts"),
     ).text(),
   );
   expect(
@@ -128,7 +129,7 @@ test("deploy replaces code and dependencies while preserving box state", async (
 test("failed dependency installation leaves the running installation unchanged", async () => {
   const result = await deploy("install");
   expect(result.code).not.toBe(0);
-  expect(result.events).toBe("ssh\ninstall\n");
+  expect(result.events).toBe("ssh subpager-east\ninstall\n");
   for (const file of [
     ...result.kept,
     "server/src/obsolete.ts",

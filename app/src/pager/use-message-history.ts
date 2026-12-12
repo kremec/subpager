@@ -6,30 +6,20 @@ import { useHistoryStore } from "@/stores/history-store";
 import { regionOf, showsContent } from "@shared/message-filters";
 
 export function useMessageHistory() {
-  const {
-    uid,
-    hasAccess,
-    approved,
-    showTestMessages,
-    showVajaMessages,
-    disabledRegions,
-  } = useConnectionStore();
-  const {
-    uid: historyUid,
-    messages,
-    spinEvents,
-    loading,
-    syncVersion,
-  } = useHistoryStore();
-  const visible = approved && !!uid && historyUid === uid && hasAccess(uid);
+  const uid = useHistoryStore((state) => state.uid);
+  const messages = useHistoryStore((state) => state.messages);
+  const spinEvents = useHistoryStore((state) => state.spinEvents);
+  const loading = useHistoryStore((state) => state.loading);
+  const syncVersion = useHistoryStore((state) => state.syncVersion);
+  const visible = useConnectionStore((state) => !!uid && state.hasAccess(uid));
+  const preferences = useConnectionStore((state) => state.preferences);
+
   const visibleMessages = useMemo(() => {
     if (!visible) return [];
+    const { disabledRegions } = preferences;
     const filtered: PagerMessage[] = [];
     for (const message of messages) {
-      if (
-        !showsContent(message.content, { showTestMessages, showVajaMessages })
-      )
-        continue;
+      if (!showsContent(message.content, preferences)) continue;
       const receptions = disabledRegions.length
         ? message.receptions.filter(
             (row) => !disabledRegions.includes(regionOf(row)),
@@ -47,14 +37,11 @@ export function useMessageHistory() {
         b.receptions.at(-1)!.time.localeCompare(a.receptions.at(-1)!.time) ||
         b.id.localeCompare(a.id),
     );
-  }, [visible, messages, showTestMessages, showVajaMessages, disabledRegions]);
-  return useMemo(
-    () => ({
-      messages: visibleMessages,
-      spinEvents: visible ? spinEvents : new Map<string, SpinEvent>(),
-      loading: visible && loading,
-      syncVersion,
-    }),
-    [visible, visibleMessages, spinEvents, loading, syncVersion],
-  );
+  }, [visible, messages, preferences]);
+  return {
+    messages: visibleMessages,
+    spinEvents: visible ? spinEvents : new Map<string, SpinEvent>(),
+    loading: visible && loading,
+    syncVersion,
+  };
 }

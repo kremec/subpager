@@ -109,6 +109,7 @@ function snapshot(reference: Reference, fields?: Fields) {
 }
 function database() {
   const documents = new Map<string, Fields>();
+  let historyScans = 0;
   let failCommit = false;
   let loseAcknowledgement = false;
   const db = {
@@ -135,16 +136,29 @@ function database() {
         },
       };
     },
-    runTransaction: async <T>(
+    runTransaction: async function run<T>(
       callback: (transaction: Transaction) => Promise<T>,
-    ) => {
+    ): Promise<T> {
+      // Like Firestore, retry when another writer changed a document we read.
+      const reads = new Map<string, Fields | undefined>();
+      const get = (ref: Reference) => {
+        if (!reads.has(ref.path)) reads.set(ref.path, documents.get(ref.path));
+        return snapshot(ref, reads.get(ref.path));
+      };
       const writes: (() => void)[] = [];
       const transaction = {
         get: async (target: Reference | Collection) => {
           if (writes.length) throw new Error("Read after transaction write");
-          return target instanceof Collection
-            ? target.get()
-            : snapshot(target, documents.get(target.path));
+          if (target instanceof Collection) {
+            if (target.path === "messages" && !target.filters.length)
+              historyScans++;
+            return target.get();
+          }
+          return get(target);
+        },
+        getAll: async (...refs: Reference[]) => {
+          if (writes.length) throw new Error("Read after transaction write");
+          return refs.map(get);
         },
         create: (reference: Reference, fields: Fields) => {
           if (documents.has(reference.path))
@@ -164,6 +178,8 @@ function database() {
           writes.push(() => documents.delete(reference.path)),
       };
       const result = await callback(transaction as never);
+      for (const [path, value] of reads)
+        if (documents.get(path) !== value) return run(callback);
       if (failCommit) throw new Error("Commit not acknowledged");
       for (const write of writes) write();
       if (loseAcknowledgement) throw new Error("Commit acknowledgement lost");
@@ -172,6 +188,9 @@ function database() {
   };
   return {
     backend: new FirebaseBackend(db as never as Firestore),
+    get historyScans() {
+      return historyScans;
+    },
     documents,
     loseAcknowledgement: (value: boolean) => {
       loseAcknowledgement = value;
@@ -191,6 +210,169 @@ function page(offset = 0, source = offset + 1): Reception {
     content: "ŠOLA<LF>GOLO<EOT><NUL>",
   };
 }
+
+test("overlapping receivers commit one event, alert and enrichment even on a concurrent first reception", async () => {
+  const { backend, documents } = database();
+  const other = new FirebaseBackend(backend.db);
+  documents.set("users/phone", { approved: true, expoPushToken: "token" });
+  await Promise.all([backend.users.ready(), other.users.ready()]);
+  const first = {
+    ...page(),
+    content: "PROMETNA NESREČA PRI ŠOLI NA GLAVNI CESTI 12 - POTREBNA POMOČ",
+  };
+  const duplicate = {
+    ...page(500),
+    content: first.content.replace("NESREČA", "NESRE?A"),
+  };
+  const now = Date.parse(duplicate.receivedAt);
+  await Promise.all([
+    backend.ingest([first], true, now),
+    other.ingest([duplicate], true, now),
+  ]);
+  for (const name of ["messages", "pushJobs", "locationJobs", "spinJobs"])
+    expect(
+      [...documents.keys()].filter((path) => path.startsWith(name + "/")),
+    ).toHaveLength(1);
+  const committed = [...documents.entries()];
+  await other.ingest([duplicate, first], true, now);
+  expect([...documents.entries()]).toEqual(committed);
+
+  // Two distinct units racing to update that same event must both survive.
+  const second = { ...page(1000), ric: 456, content: first.content };
+  const third = { ...page(2000), ric: 789, content: duplicate.content };
+  await Promise.all([
+    backend.ingest([third], true, now + 2000),
+    other.ingest([second], true, now + 2000),
+  ]);
+  const session = [...documents].find(([key]) =>
+    key.startsWith("pushSessions/"),
+  )![1];
+  expect(session.revision).toBe(3);
+  expect(session.title).toBe(
+    "123 · 21/09/2026, 16:13\n456 · 21/09/2026, 16:13\n789 · 21/09/2026, 16:13",
+  );
+  backend.users.stop();
+  other.users.stop();
+});
+
+test("the first indexed day keeps legacy events and deletion markers, then skips full history scans", async () => {
+  const store = database();
+  const { backend, documents } = store;
+  const first = page();
+  const legacy = {
+    function: first.function,
+    type: first.type,
+    content: "ŠOLA GOLO",
+    receptions: [{ ric: first.ric, time: first.receivedAt }],
+  };
+  documents.set("messages/legacy", legacy);
+  documents.set("messages/removed", {
+    ...legacy,
+    content: "VAJA",
+    deleted: true,
+  });
+  const now = Date.parse(first.receivedAt);
+  await backend.ingest([{ ...page(500), content: "ŠOLA GOLO 12" }], false, now);
+  await backend.ingest(
+    [page(1000), { ...page(2000), content: "VAJA" }],
+    false,
+    now,
+  );
+  expect(
+    [...documents.keys()].filter((path) => path.startsWith("messages/")),
+  ).toHaveLength(3);
+  expect(documents.get("messages/removed")).toMatchObject({ deleted: true });
+
+  const tomorrow = page(86_400_000);
+  await backend.ingest([tomorrow], false, now + 86_400_000);
+  expect(documents.has(`messages/${tomorrow.sourceId}`)).toBe(true);
+  expect(store.historyScans).toBe(1);
+});
+
+test("a second receiver can report an earlier unit without losing its row or alerting twice", async () => {
+  const { backend, documents, loseAcknowledgement } = database();
+  const other = new FirebaseBackend(backend.db);
+  documents.set("users/phone", { approved: true, expoPushToken: "token" });
+  const first = page(10_000);
+  const earlier = { ...page(), ric: 456 };
+  const now = Date.parse(first.receivedAt);
+  await backend.ingest([first], true, now);
+  loseAcknowledgement(true);
+  await expect(other.ingest([earlier], true, now)).rejects.toThrow(
+    "acknowledgement lost",
+  );
+  loseAcknowledgement(false);
+  await other.ingest([earlier], true, now);
+  const jobs = [...documents.entries()]
+    .filter(([path]) => path.startsWith("pushJobs/"))
+    .map(([, job]) => job);
+  expect(jobs).toMatchObject([
+    { pagerSessionId: first.sourceId, pagerRevision: 1 },
+    {
+      pagerSessionId: first.sourceId,
+      pagerRevision: 2,
+      title: "456 · 21/09/2026, 16:13\n123 · 21/09/2026, 16:13",
+    },
+  ]);
+  backend.users.stop();
+  other.users.stop();
+});
+
+test("a late unit from a previous batch never moves the current alert backwards", async () => {
+  const { backend, documents } = database();
+  documents.set("users/phone", { approved: true, expoPushToken: "token" });
+  const calls = [0, 240, 170, 360].map((seconds, index) => ({
+    ...page(seconds * 1000),
+    ric: 100 + index,
+  }));
+  let now = 0;
+  for (const call of calls) {
+    now = Math.max(now, Date.parse(call.receivedAt));
+    await backend.ingest([call], true, now);
+  }
+  const jobs = [...documents.entries()]
+    .filter(([path]) => path.startsWith("pushJobs/"))
+    .map(([, job]) => job);
+  expect(jobs.map((job) => job.pagerSessionId)).toEqual([
+    calls[0]!.sourceId,
+    calls[1]!.sourceId,
+    calls[1]!.sourceId,
+  ]);
+  expect(jobs[2]!.title).toBe(
+    "101 · 21/09/2026, 16:17\n103 · 21/09/2026, 16:19",
+  );
+  backend.users.stop();
+});
+
+test("the same page on either side of Ljubljana midnight produces one event and one alert in either arrival order", async () => {
+  const before = { ...page(), receivedAt: "2026-10-12T21:59:58Z" };
+  const after = { ...page(1), receivedAt: "2026-10-12T22:00:02Z" };
+  for (const pair of [
+    [before, after],
+    [after, before],
+  ] as const) {
+    const { backend, documents } = database();
+    const peer = new FirebaseBackend(backend.db);
+    documents.set("users/phone", { approved: true, expoPushToken: "token" });
+    const now = Date.parse(after.receivedAt);
+    await Promise.all([backend.users.ready(), peer.users.ready()]);
+    await Promise.all([
+      backend.ingest([pair[0]], true, now),
+      peer.ingest([pair[1]], true, now),
+    ]);
+    for (const collection of [
+      "messages",
+      "pushJobs",
+      "locationJobs",
+      "spinJobs",
+    ])
+      expect(
+        [...documents.keys()].filter((key) => key.startsWith(collection + "/")),
+      ).toHaveLength(1);
+    backend.users.stop();
+    peer.users.stop();
+  }
+});
 
 test("monthly tests are visible daily events and respect test notification preferences", async () => {
   const { backend, documents } = database();
@@ -217,7 +399,7 @@ test("monthly tests are visible daily events and respect test notification prefe
   const tomorrow = {
     ...first,
     sourceId: page(2).sourceId,
-    receivedAt: "2026-10-12T22:00:05Z",
+    receivedAt: "2026-10-12T22:00:56Z",
   };
   await backend.ingest(
     [first, second, tomorrow],
@@ -238,7 +420,13 @@ test("monthly tests are visible daily events and respect test notification prefe
   const pushes = [...documents.entries()].filter(([path]) =>
     path.startsWith("pushJobs/"),
   );
-  expect(pushes).toHaveLength(2);
+  expect(
+    pushes.map(([, push]) => [push.pagerSessionId, push.pagerRevision]),
+  ).toEqual([
+    [first.sourceId, 1],
+    [first.sourceId, 2],
+    [tomorrow.sourceId, 1],
+  ]);
   for (const [, push] of pushes)
     expect(
       (push.recipients as { deviceId: string }[]).map((item) => item.deviceId),
@@ -369,7 +557,9 @@ test("message, push, location and SPIN jobs commit together, and persisted IDs p
   expect(documents.size).toBe(2);
   fail(false);
   await backend.ingest([reception], true, now);
-  expect(documents.size).toBe(6);
+  expect(documents.get("pagerDays/2026-09-21")).toEqual({
+    messageIds: [reception.sourceId],
+  });
   const message = documents.get(`messages/${reception.sourceId}`)!;
   expect(message.content).toBe("ŠOLA GOLO");
   expect(message.sourceId).toBeUndefined();
@@ -382,6 +572,8 @@ test("message, push, location and SPIN jobs commit together, and persisted IDs p
   expect(push.messageId).toBe(reception.sourceId);
   expect(push.body).toBe("ŠOLA GOLO");
   expect(push.title).toBe("123 · 21/09/2026, 16:13");
+  expect(push.pagerSessionId).toBe(reception.sourceId);
+  expect(push.pagerRevision).toBe(1);
   expect(push.recipients).toEqual([
     {
       deviceId: "approved",
@@ -410,6 +602,55 @@ test("message, push, location and SPIN jobs commit together, and persisted IDs p
     backend.ingest([{ ...reception, content: "different" }], true, now),
   ).rejects.toThrow("conflicting content");
   expect([...documents.entries()]).toEqual(committed);
+});
+
+test("a later subscribed unit in a mixed event gets one push across overlapping receivers", async () => {
+  const { backend, documents } = database();
+  const other = new FirebaseBackend(backend.db);
+  documents.set("users/phone", {
+    approved: true,
+    expoPushToken: "token",
+    disabledRegions: ["Ljubljana", "unknown"],
+    showTestMessages: false,
+  });
+  documents.set("ricUnits/123", { unitName: "PGD Golo - GZ IG pri Ljubljani" });
+  documents.set("ricUnits/456", {
+    unitName: "Unit - GZ Domžale",
+    region: "Kranj",
+  });
+  const first = page();
+  const second = { ...page(1000), ric: 456 };
+  const now = Date.parse(second.receivedAt);
+  await backend.ingest([first], true, now);
+  await Promise.all([
+    other.ingest([second], true, now),
+    backend.ingest([{ ...page(1500), ric: 456 }], true, now),
+  ]);
+  await other.ingest([{ ...page(2000), ric: 456, content: "Test" }], true, now);
+  await backend.ingest(
+    [{ ...page(3000), ric: 999, content: "Unassigned" }],
+    true,
+    now,
+  );
+  expect(documents.get(`messages/${first.sourceId}`)?.receptions).toMatchObject(
+    [
+      { ric: 123, region: "Ljubljana" },
+      { ric: 456, region: "Kranj" },
+    ],
+  );
+  const jobs = [...documents]
+    .filter(([key]) => key.startsWith("pushJobs/"))
+    .map(([, job]) => job);
+  expect(jobs).toMatchObject([
+    {
+      messageId: first.sourceId,
+      region: "Kranj",
+      rowRegions: ["Ljubljana", "Kranj"],
+      recipients: [{ deviceId: "phone" }],
+    },
+  ]);
+  backend.users.stop();
+  other.users.stop();
 });
 
 test("message preferences filter push recipients independently using case-insensitive substrings", async () => {
@@ -449,7 +690,7 @@ test("message preferences filter push recipients independently using case-insens
   backend.users.stop();
 });
 
-test("content defines one event with all RIC/time pairs, while later sessions still alert", async () => {
+test("new units replace a session title, while later sessions still alert independently", async () => {
   const { backend, documents } = database();
   documents.set("users/device", {
     approved: true,
@@ -458,12 +699,25 @@ test("content defines one event with all RIC/time pairs, while later sessions st
   const first = page();
   const second = { ...page(25_000), ric: 456 };
   const third = page(360_000);
+  documents.set("ricUnits/456", { unitName: "PGD Druga enota" });
   await backend.ingest([first], true, Date.parse(first.receivedAt));
   documents.get(`messages/${first.sourceId}`)!.location = "ŠOLA GOLO";
   await backend.ingest([second], true, Date.parse(second.receivedAt));
-  expect(
-    [...documents.keys()].filter((path) => path.startsWith("pushJobs/")),
-  ).toHaveLength(1);
+  const jobs = () =>
+    [...documents.entries()]
+      .filter(([path]) => path.startsWith("pushJobs/"))
+      .map(([, job]) => job);
+  expect(jobs()).toMatchObject([
+    { pagerSessionId: first.sourceId, pagerRevision: 1 },
+    {
+      pagerSessionId: first.sourceId,
+      pagerRevision: 2,
+      title: "123 · 21/09/2026, 16:13\nPGD Druga enota · 21/09/2026, 16:13",
+      body: "ŠOLA GOLO",
+      expiresAt: Date.parse(first.receivedAt) + 300_000,
+      nextAttempt: Date.parse(second.receivedAt) + 2_000,
+    },
+  ]);
   await backend.ingest([third], true, Date.parse(third.receivedAt));
   expect(
     [...documents.keys()].filter((path) => path.startsWith("messages/")),
@@ -472,14 +726,18 @@ test("content defines one event with all RIC/time pairs, while later sessions st
     receptions: [first, second, third].map((item) => ({
       ric: item.ric,
       time: item.receivedAt,
+      ...(item === second && { unitName: "PGD Druga enota" }),
     })),
     location: "ŠOLA GOLO",
   });
   for (const key of ["ric", "rics", "receivedAt", "sourceIds"])
     expect(documents.get(`messages/${first.sourceId}`)).not.toHaveProperty(key);
-  expect(
-    [...documents.keys()].filter((path) => path.startsWith("pushJobs/")),
-  ).toHaveLength(2);
+  expect(jobs()).toHaveLength(3);
+  expect(jobs()[2]).toMatchObject({
+    pagerSessionId: third.sourceId,
+    pagerRevision: 1,
+    title: "123 · 21/09/2026, 16:19",
+  });
   const committed = [...documents.entries()];
   const restarted = new FirebaseBackend(backend.db);
   await restarted.ingest(
@@ -489,6 +747,7 @@ test("content defines one event with all RIC/time pairs, while later sessions st
   );
   expect([...documents.entries()]).toEqual(committed);
   await restarted.deleteMessage(first.sourceId);
+  expect(documents.has(`pushSessions/${first.sourceId}`)).toBe(false);
   const afterDelete = [...documents.entries()];
   await restarted.ingest([first, second, third], false);
   expect([...documents.entries()]).toEqual(afterDelete);
@@ -552,7 +811,7 @@ test("same-RIC echoes add no receptions or jobs, while different RICs and later 
   );
   expect(
     [...documents.keys()].filter((path) => path.startsWith("pushJobs/")),
-  ).toHaveLength(1);
+  ).toHaveLength(2);
   backend.users.stop();
 });
 
@@ -598,6 +857,26 @@ test("a canonical source retry is still ignored after its echo timestamp was cle
       false,
     ),
   ).rejects.toThrow("conflicting content");
+});
+
+test("a delayed upload from an older session cannot restart current SPIN work", async () => {
+  const { backend, documents } = database();
+  const recent = page(360_000);
+  const now = Date.parse(recent.receivedAt);
+  await backend.ingest([recent], true, now);
+  const path = `spinJobs/${recent.sourceId}`;
+  const claimed = {
+    ...documents.get(path),
+    attempts: 1,
+    leaseUntil: now + 60_000,
+  };
+  documents.set(path, claimed);
+  await backend.ingest([page()], true, now);
+  expect(documents.get(path)).toEqual(claimed);
+  expect(documents.get(`messages/${recent.sourceId}`)?.receptions).toHaveLength(
+    2,
+  );
+  backend.users.stop();
 });
 
 test("ready incident results survive a later paging session", async () => {
@@ -784,11 +1063,11 @@ test("RIC import updates and clears reception names without replacing event data
   documents.set("messages/example", { ...event, receptions: [first, second] });
   await backend.syncRicUnits([
     { ric: 123, unitName: "Old name" },
-    { ric: 456, unitName: "Removed unit" },
+    { ric: 456, unitName: "Removed unit", region: "Celje" },
   ]);
   expect(documents.get("messages/example")?.receptions).toEqual([
     { ...first, unitName: "Old name" },
-    { ...second, unitName: "Removed unit" },
+    { ...second, unitName: "Removed unit", region: "Celje" },
   ]);
   expect(await backend.syncRicUnits([{ ric: 123, unitName: "New name" }])).toBe(
     1,
@@ -814,12 +1093,10 @@ test("event refresh skips deletion markers and up-to-date names and visits later
   documents.set("ricUnits/123", { unitName: "PGD Golo" });
   documents.set("messages/deleted", deleted);
   for (let i = 0; i < 100; i++) documents.set(`messages/current-${i}`, current);
-  documents.set("messages/legacy", { ric: 123, receivedAt: time });
+  documents.set("messages/unnamed", { receptions: [{ ric: 123, time }] });
 
   expect(await backend.refreshEventUnitNames()).toBe(1);
-  expect(documents.get("messages/legacy")).toEqual({
-    ric: 123,
-    receivedAt: time,
+  expect(documents.get("messages/unnamed")).toEqual({
     receptions: [named],
     updatedAt: FieldValue.serverTimestamp(),
   });

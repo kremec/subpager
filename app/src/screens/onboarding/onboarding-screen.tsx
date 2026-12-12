@@ -10,7 +10,8 @@ import { useTheme } from "@/theme/use-theme";
 import { t } from "@/translation/use-translation";
 
 export const OnboardingScreen: FC = () => {
-  const { error, retry } = useConnectionStore();
+  const error = useConnectionStore((state) => state.error);
+  const retry = useConnectionStore((state) => state.retry);
   const theme = useTheme();
   return (
     <Screen

@@ -2,12 +2,20 @@ import { expect, test } from "bun:test";
 import { chmod, mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { defaultConfig, initConfig, loadConfig } from "./config";
+import {
+  defaultConfig,
+  initConfig,
+  loadConfig,
+  validateConfig,
+} from "./config";
 import { wavPcm } from "./radio/audio";
 
-test.skipIf(process.platform === "win32").each([false, true])(
-  "receiver awaits an in-flight outbox upload on shutdown with recording enabled=%s",
-  async (enabled) => {
+test.skipIf(process.platform === "win32").each([
+  [undefined, true],
+  ["east", false],
+] as const)(
+  "receiver %s processes shared jobs and waits for its own outbox on shutdown",
+  async (receiverId, enabled) => {
     const directory = await mkdtemp(join(tmpdir(), "subpager-receiver-"));
     const config = join(directory, "config.json");
     const clips = join(directory, "clips");
@@ -27,6 +35,7 @@ test.skipIf(process.platform === "win32").each([false, true])(
         config,
         JSON.stringify({
           ...defaultConfig,
+          receiverId,
           outbox,
           firebase: defaultConfig.firebase,
           radio: {
@@ -51,16 +60,20 @@ test.skipIf(process.platform === "win32").each([false, true])(
         import { FirebaseBackend } from ${JSON.stringify(join(import.meta.dir, "firebase.ts"))};
         const db = new Firestore({projectId:"subpager-test"});
         const backend = new FirebaseBackend(db);
+        let processing = false;
         backend.users.ready = async () => {};
         backend.users.stop = () => {};
         backend.ingest = async (messages) => {
-          await Bun.write(${JSON.stringify(sending)}, JSON.stringify({messages}));
+          await Bun.write(${JSON.stringify(sending)}, JSON.stringify({messages, processing}));
           await Bun.sleep(2500);
           await Bun.write(${JSON.stringify(acknowledgement)}, "ok");
         };
         FirebaseBackend.open = async () => backend;
         mock.module(${JSON.stringify(join(import.meta.dir, "processor.ts"))}, () => ({
-          FirestoreJobsProcessor: class { start() {} async stop() {} }
+          FirestoreJobsProcessor: class { start() { processing = true; } async stop() {} }
+        }));
+        mock.module(${JSON.stringify(join(import.meta.dir, "downtime.ts"))}, () => ({
+          ReceptionMonitor: class { async check() {} }
         }));`,
       );
       await Bun.write(
@@ -108,6 +121,7 @@ test.skipIf(process.platform === "win32").each([false, true])(
         await Bun.sleep(50);
       expect(await Bun.file(sending).exists()).toBe(true);
       const payload = JSON.parse(await Bun.file(sending).text());
+      expect(payload.processing).toBe(true);
       expect(payload.messages[0].content).toBe(call.alpha);
       expect(payload.messages[0].sourceId).toMatch(/^[A-Za-z0-9]{20}$/);
       expect(payload.messages[0].id).toBeUndefined();
@@ -149,6 +163,13 @@ test.skipIf(process.platform === "win32").each([false, true])(
   },
   10000,
 );
+
+test("receiver IDs must be safe single document IDs", () => {
+  for (const receiverId of ["", "east/west", "..", "__reserved__", null, 2])
+    expect(() => validateConfig({ ...defaultConfig, receiverId })).toThrow(
+      "receiverId",
+    );
+});
 
 test("package replay preserves raw content without creating an outbox", async () => {
   const directory = await mkdtemp(join(tmpdir(), "subpager readonly replay-"));

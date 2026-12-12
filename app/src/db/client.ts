@@ -2,32 +2,19 @@ import { deleteDatabaseSync, openDatabaseSync } from "expo-sqlite";
 
 import { drizzle } from "drizzle-orm/expo-sqlite";
 
-import { migrateDatabase } from "@/db/database-migration";
+const databaseName = "subpager-history.db";
 
-const databaseName = "subpager-cache.db";
-let database: ReturnType<typeof drizzle> | undefined;
-
-// Do not expose a partially migrated approval or history to the live listeners.
-export async function initializeDatabase() {
-  if (database) return;
-  const opened = openDatabaseSync(databaseName, { enableChangeListener: true });
-  try {
-    const db = drizzle(opened);
-    await migrateDatabase(db);
-    database = db;
-  } catch (error) {
-    opened.closeSync();
-    throw error;
-  }
+function openDatabase() {
+  const expoDb = openDatabaseSync(databaseName, { enableChangeListener: true });
+  expoDb.execSync("PRAGMA secure_delete = ON");
+  return drizzle(expoDb);
 }
 
-export function getDatabase() {
-  if (!database) throw new Error("Cache unavailable");
-  return database;
-}
+export let db = openDatabase();
 
-export function deleteCache() {
-  database?.$client.closeSync();
-  database = undefined;
+// If revocation cannot clear the tables, discard the entire offline cache.
+export function resetDatabase() {
+  db.$client.closeSync();
   deleteDatabaseSync(databaseName);
+  db = openDatabase();
 }

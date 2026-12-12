@@ -2,7 +2,6 @@ import { type RefObject, useMemo, useRef, useState } from "react";
 
 import { type LegendListRef } from "@legendapp/list/react-native";
 
-import { previewSpinEvent } from "@/pager/spin-preview-data";
 import type { PagerMessage, SpinEvent } from "@/pager/types";
 import {
   indexMessages,
@@ -13,17 +12,15 @@ export interface MessageListOptions {
   messages: PagerMessage[];
   spinEvents: ReadonlyMap<string, SpinEvent>;
   query?: string;
-  spinPreview?: boolean;
   listRef: RefObject<LegendListRef | null>;
   onScrollBeginDrag?: () => void;
 }
 
 export function useMessageList(options: MessageListOptions) {
   const {
-    messages: receivedMessages,
-    spinEvents: savedSpinEvents,
+    messages,
+    spinEvents,
     query,
-    spinPreview,
     listRef: list,
     onScrollBeginDrag,
   } = options;
@@ -33,19 +30,6 @@ export function useMessageList(options: MessageListOptions) {
   const [backToTopScope, setBackToTopScope] = useState<typeof scrollScope>();
   const previousScroll = useRef({ scope: scrollScope, y: 0 });
 
-  const { messages, spinEvents } = useMemo(() => {
-    if (!__DEV__ || !spinPreview)
-      return { messages: receivedMessages, spinEvents: savedSpinEvents };
-    const events = new Map(savedSpinEvents);
-    const messages = receivedMessages.map((message) => {
-      if (message.spinEventId) return message;
-      const event = previewSpinEvent(message);
-      if (!event) return message;
-      events.set(event.id, event);
-      return { ...message, spinEventId: event.id };
-    });
-    return { messages, spinEvents: events };
-  }, [receivedMessages, savedSpinEvents, spinPreview]);
   const searching = query !== undefined;
   const index = useMemo(
     () => (searching ? indexMessages(messages, spinEvents) : undefined),
@@ -76,7 +60,6 @@ export function useMessageList(options: MessageListOptions) {
   };
 
   return {
-    spinEvents,
     showBackToTop: backToTopScope === scrollScope && filtered.length > 0,
     scrollToTop: () =>
       list.current?.scrollToIndex({ index: 0, animated: false }),

@@ -1,4 +1,9 @@
-import { readLocationResponse } from "./location";
+import {
+  defaultModel,
+  readOpenAIResponse,
+  requestOpenAI,
+  type HttpRequest,
+} from "./openai";
 import { logInfo } from "./log";
 import { isObject } from "./radio/decoder";
 import { hasSpinReport, type SpinEvent } from "./spin-feed";
@@ -28,12 +33,6 @@ A complete narrative must clearly describe the same incident. Contradictions in 
 For an early incident without a narrative, prefer the best plausible match within 30 minutes rather than waiting for certainty. These links are provisional and will be reviewed when reports change. Close dispatch/report registration times plus compatible incident type, locality, landmark or response unit can support a provisional match even without an exact address. Missing details are not contradictions. Similar words, category or municipality without supporting timing/context are insufficient. Do not invent a place or disregard a known contradiction. If no incident has a plausible connection, return null.
 Address candidates are independently verified house addresses; their surrounding municipality and landmark context still comes from the original pager. When available, select the fitting addressIndex and require the incident within 300 metres. Otherwise addressIndex may be null. Use the entire context to choose between the same street/address in different towns. IGNIS-GBL denotes Gasilska brigada Ljubljana. Multiple nearby incidents do not automatically block a link: choose the best-supported compatible incident, returning null only if there is no meaningful basis to distinguish them. For a narrative match, addressIndex may be null.
 A supplied currentLinkId is a hypothesis, never a preference. currentLinkStatus is absent when no link is supplied, valid only when a complete narrative supports it, invalid when available evidence contradicts it, uncertain when evidence is insufficient or still partial. A missing source record is uncertain, not invalid. A valid current link must return its ID. After an invalid link, check the remaining incidents and select a supported replacement or null. Never force a replacement. A provisional current link may keep its ID with uncertain status.`;
-
-export class SpinMatchError extends Error {
-  constructor(readonly status: number) {
-    super(`OpenAI HTTP ${status}`);
-  }
-}
 
 function nearby(event: SpinEvent, address: SpinAddress) {
   return (
@@ -99,96 +98,72 @@ export async function requestSpinMatch(
   events: SpinEvent[],
   addresses: SpinAddress[],
   key: string,
-  model = "gpt-6-luna",
-  request: (url: string, options: RequestInit) => Promise<Response> = fetch,
+  model = defaultModel,
+  request: HttpRequest = fetch,
 ): Promise<SpinDecision> {
-  const response = await request("https://api.openai.com/v1/responses", {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${key}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({
-      model,
-      store: false,
-      reasoning: { effort: "none" },
-      max_output_tokens: 1024,
-      input: [
-        { role: "developer", content: instructions },
-        {
-          role: "user",
-          content: JSON.stringify({
-            pager: {
-              message: pager.content,
-              receivedAt: pager.receivedAt,
-              location: pager.location ?? null,
-              ...(pager.unitName ? { unitName: pager.unitName } : {}),
-              ...(addresses.length
-                ? { verifiedAddressCandidates: addresses }
-                : {}),
-            },
-            currentLinkId: pager.currentLinkId ?? null,
-            incidents: events.map((event) => ({
-              ...event,
-              hasNarrative: hasSpinReport(event),
-              minutesFromDispatch:
-                (Date.parse(pager.receivedAt) - Date.parse(event.eventAt)) /
-                60_000,
-              distancesMetres: addresses.map((address) =>
-                event.latitude !== undefined && event.longitude !== undefined
-                  ? Math.round(
-                      spinDistanceMetres(address, {
-                        latitude: event.latitude,
-                        longitude: event.longitude,
-                      }),
-                    )
-                  : null,
-              ),
-            })),
-          }),
-        },
-      ],
-      text: {
-        format: {
-          type: "json_schema",
-          name: "pager_spin_incident",
-          strict: true,
-          schema: {
-            type: "object",
-            properties: {
-              incidentId: {
-                type: ["string", "null"],
-                enum: [...events.map((event) => event.id), null],
-              },
-              addressIndex: {
-                type: ["integer", "null"],
-                enum: [...addresses.map((_, index) => index), null],
-              },
-              currentLinkStatus: {
-                type: "string",
-                enum: pager.currentLinkId
-                  ? ["valid", "invalid", "uncertain"]
-                  : ["absent"],
-              },
-            },
-            required: ["incidentId", "addressIndex", "currentLinkStatus"],
-            additionalProperties: false,
+  const payload = await requestOpenAI({
+    key,
+    model,
+    request,
+    maxOutputTokens: 1024,
+    input: [
+      { role: "developer", content: instructions },
+      {
+        role: "user",
+        content: JSON.stringify({
+          pager: {
+            message: pager.content,
+            receivedAt: pager.receivedAt,
+            location: pager.location ?? null,
+            ...(pager.unitName ? { unitName: pager.unitName } : {}),
+            ...(addresses.length
+              ? { verifiedAddressCandidates: addresses }
+              : {}),
           },
-        },
+          currentLinkId: pager.currentLinkId ?? null,
+          incidents: events.map((event) => ({
+            ...event,
+            hasNarrative: hasSpinReport(event),
+            minutesFromDispatch:
+              (Date.parse(pager.receivedAt) - Date.parse(event.eventAt)) /
+              60_000,
+            distancesMetres: addresses.map((address) =>
+              event.latitude !== undefined && event.longitude !== undefined
+                ? Math.round(
+                    spinDistanceMetres(address, {
+                      latitude: event.latitude,
+                      longitude: event.longitude,
+                    }),
+                  )
+                : null,
+            ),
+          })),
+        }),
       },
-    }),
-    signal: AbortSignal.timeout(40_000),
+    ],
+    name: "pager_spin_incident",
+    properties: {
+      incidentId: {
+        type: ["string", "null"],
+        enum: [...events.map((event) => event.id), null],
+      },
+      addressIndex: {
+        type: ["integer", "null"],
+        enum: [...addresses.map((_, index) => index), null],
+      },
+      currentLinkStatus: {
+        type: "string",
+        enum: pager.currentLinkId
+          ? ["valid", "invalid", "uncertain"]
+          : ["absent"],
+      },
+    },
   });
-  if (!response.ok) {
-    await response.body?.cancel();
-    throw new SpinMatchError(response.status);
-  }
-  const payload: unknown = await response.json();
   if (isObject(payload) && payload.usage)
     logInfo(
       `OpenAI SPIN usage; model=${model}; usage=${JSON.stringify(payload.usage)}`,
     );
-  const value: unknown = JSON.parse(readLocationResponse(payload));
+  const value: unknown = JSON.parse(readOpenAIResponse(payload));
   if (
     !isObject(value) ||
     Object.keys(value).length !== 3 ||

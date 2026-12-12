@@ -8,6 +8,7 @@ import { useAppBootstrap } from "@/bootstrap/use-app-bootstrap";
 import { AppLoadingScreen } from "@/components/app-loading-screen";
 import { Button } from "@/components/ui/button";
 import { Screen } from "@/components/ui/screen";
+import { Toast } from "@/components/ui/toast";
 import { useNotifications } from "@/notifications/use-notifications";
 import { useTheme } from "@/theme/use-theme";
 import { t } from "@/translation/use-translation";
@@ -17,39 +18,29 @@ export const AppRoot: FC = () => {
   const { colors, themeName } = useTheme();
   useNotifications();
 
-  if (!ready) {
-    return <AppLoadingScreen />;
-  }
-  if (error && !uid)
-    return (
-      <Screen>
-        <Button onPress={retry}>{t("retry")}</Button>
-      </Screen>
-    );
+  const failed = !!error && !uid;
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <Stack
-        screenOptions={{
-          headerShown: false,
-          orientation: "portrait",
-          statusBarStyle: themeName === "dark" ? "light" : "dark",
-          contentStyle: { backgroundColor: colors.background },
-        }}
-      >
-        <Stack.Screen name="index" />
-        <Stack.Screen name="search" />
-        {__DEV__ && (
-          <Stack.Screen
-            name="spin-preview"
-            options={{
-              title: t("spinPreview"),
-              headerShown: true,
-              headerStyle: { backgroundColor: colors.background },
-              headerTintColor: colors.text,
-            }}
-          />
-        )}
-      </Stack>
+      {!ready && <AppLoadingScreen />}
+      {ready && failed && (
+        <Screen>
+          <Button onPress={retry}>{t("retry")}</Button>
+        </Screen>
+      )}
+      {ready && !failed && (
+        <Stack
+          screenOptions={{
+            headerShown: false,
+            orientation: "portrait",
+            statusBarStyle: themeName === "dark" ? "light" : "dark",
+            contentStyle: { backgroundColor: colors.background },
+          }}
+        >
+          <Stack.Screen name="index" />
+          <Stack.Screen name="search" />
+        </Stack>
+      )}
+      <Toast />
     </GestureHandlerRootView>
   );
 };

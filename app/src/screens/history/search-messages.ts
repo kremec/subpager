@@ -1,4 +1,4 @@
-import { formatPagerText, formatRic } from "@/pager/format-message";
+import { formatPagerText } from "@/pager/format-message";
 import type { PagerMessage, SpinEvent } from "@/pager/types";
 
 const normalize = (text: string) =>
@@ -6,19 +6,19 @@ const normalize = (text: string) =>
 
 export function indexMessages(
   messages: PagerMessage[],
-  spinEvents?: ReadonlyMap<string, SpinEvent>,
+  spinEvents: ReadonlyMap<string, SpinEvent>,
 ): Map<PagerMessage, string> {
   return new Map(
     messages.map((message) => {
       const event = message.spinEventId
-        ? spinEvents?.get(message.spinEventId)
+        ? spinEvents.get(message.spinEventId)
         : undefined;
       return [
         message,
         normalize(
           [
             ...message.receptions.flatMap(({ ric, unitName }) => [
-              formatRic(ric),
+              ric,
               unitName,
             ]),
             formatPagerText(message.content),

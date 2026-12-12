@@ -24,9 +24,12 @@ interface SettingsSheetProps {
 export const SettingsSheet: FC<SettingsSheetProps> = (props) => {
   const { visible, onClose } = props;
   const theme = useTheme();
-  const device = useConnectionStore();
-  const { uid, approved, registration, disabledRegions } = device;
-  const disabled = !approved || !registration;
+  const uid = useConnectionStore((state) => state.uid);
+  const preferences = useConnectionStore((state) => state.preferences);
+  const disabled = useConnectionStore(
+    (state) => !state.approved || !state.registration,
+  );
+  const { disabledRegions } = preferences;
   const allEnabled = disabledRegions.length === 0;
   const savePreference = async (
     preference: MessagePreference,
@@ -64,7 +67,7 @@ export const SettingsSheet: FC<SettingsSheetProps> = (props) => {
               <SettingsSwitch
                 key={preference}
                 label={t(preference)}
-                value={device[preference]}
+                value={preferences[preference]}
                 disabled={disabled}
                 onValueChange={(value) =>
                   void savePreference(preference, value)

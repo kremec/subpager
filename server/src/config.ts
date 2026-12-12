@@ -4,6 +4,7 @@ import type { ClipConfig } from "./radio";
 import { dirname, resolve } from "node:path";
 
 export interface Config {
+  receiverId?: string;
   radio: RadioConfig & { device: string };
   clips: ClipConfig;
   outbox: string;
@@ -11,6 +12,7 @@ export interface Config {
 }
 
 export const defaultConfig: Config = {
+  receiverId: "main",
   radio: {
     frequencyHz: 173250000,
     device: "0",
@@ -59,6 +61,14 @@ export function validateConfig(value: unknown): asserts value is Config {
     );
   }
   const { radio, clips, firebase } = value;
+  if (
+    value.receiverId !== undefined &&
+    (typeof value.receiverId !== "string" ||
+      !/^[a-z0-9][a-z0-9_-]{0,62}$/.test(value.receiverId))
+  )
+    throw new Error(
+      "receiverId must be a lowercase identifier, e.g. main or east-1",
+    );
   if (
     value.convex !== undefined ||
     value.database !== undefined ||

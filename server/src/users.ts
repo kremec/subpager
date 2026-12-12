@@ -1,3 +1,4 @@
+import { showsContent, type Region } from "../../shared/message-filters";
 import type {
   Firestore,
   QueryDocumentSnapshot,
@@ -11,30 +12,22 @@ export class FirestoreUsers {
   private stopped = false;
   private unsubscribe?: () => void;
   private reconnectTimer?: ReturnType<typeof setTimeout>;
-  private waiting?: {
-    promise: Promise<void>;
-    resolve: () => void;
-    reject: (error: Error) => void;
-  };
+  private waiting?: PromiseWithResolvers<void>;
 
   constructor(private db: Firestore) {}
+
+  get isConnected() {
+    return this.connected;
+  }
 
   ready(): Promise<void> {
     if (this.stopped) return Promise.reject(new Error("User registry stopped"));
     if (this.connected) return Promise.resolve();
     if (this.reconnectTimer)
       return Promise.reject(new Error("User listener disconnected"));
-    if (!this.waiting) {
-      let resolve!: () => void;
-      let reject!: (error: Error) => void;
-      const promise = new Promise<void>((done, fail) => {
-        resolve = done;
-        reject = fail;
-      });
-      this.waiting = { promise, resolve, reject };
-    }
-    const promise = this.waiting.promise;
-    if (!this.unsubscribe && !this.reconnectTimer) this.listen();
+    this.waiting ??= Promise.withResolvers<void>();
+    const { promise } = this.waiting;
+    if (!this.unsubscribe) this.listen();
     return promise;
   }
 
@@ -54,11 +47,10 @@ export class FirestoreUsers {
         this.unsubscribe = undefined;
         this.waiting?.reject(new Error("User listener disconnected"));
         this.waiting = undefined;
-        if (!this.stopped)
-          this.reconnectTimer = setTimeout(() => {
-            this.reconnectTimer = undefined;
-            this.listen();
-          }, 30_000);
+        this.reconnectTimer = setTimeout(() => {
+          this.reconnectTimer = undefined;
+          this.listen();
+        }, 30_000);
       },
     );
   }
@@ -68,51 +60,70 @@ export class FirestoreUsers {
       throw new Error("User listener disconnected");
   }
 
-  private showsMessage(doc: QueryDocumentSnapshot, content: string) {
-    return (
-      (doc.get("showTestMessages") !== false || !content.includes("test")) &&
-      (doc.get("showVajaMessages") !== false || !content.includes("vaja"))
-    );
+  private eligibleToken(
+    doc: QueryDocumentSnapshot,
+    kind: "downtime" | undefined,
+    content: string,
+    region: Region,
+  ) {
+    if (doc.get("approved") !== true) return;
+    if (kind === "downtime") {
+      // Existing installations used notifyDowntime before the maintainer role.
+      if ((doc.get("maintainer") ?? doc.get("notifyDowntime")) !== true) return;
+    } else if (
+      doc.get("disabledRegions")?.includes(region) ||
+      !showsContent(content, doc.data())
+    )
+      return;
+    const token: unknown = doc.get("expoPushToken");
+    if (typeof token === "string" && token) return token;
   }
 
-  recipients(kind?: "downtime", content = ""): PushRecipient[] {
+  recipients(
+    kind?: "downtime",
+    content = "",
+    nextAttempt = Date.now(),
+    region: Region = "unknown",
+  ): PushRecipient[] {
     this.requireConnected();
-    const now = Date.now();
-    const lowerContent = content.toLowerCase();
-    return [...this.documents.values()].flatMap((doc) => {
-      const token: unknown = doc.get("expoPushToken");
-      return doc.get("approved") === true &&
-        (kind !== "downtime" || doc.get("notifyDowntime") === true) &&
-        (kind === "downtime" || this.showsMessage(doc, lowerContent)) &&
-        typeof token === "string" &&
-        token
-        ? [
-            {
-              deviceId: doc.id,
-              expoPushToken: token,
-              tokenUpdatedAt: doc.updateTime,
-              state: "pending" as const,
-              nextAttempt: now,
-              attempts: 0,
-            },
-          ]
-        : [];
-    });
+    const recipients: PushRecipient[] = [];
+    for (const doc of this.documents.values()) {
+      const token = this.eligibleToken(doc, kind, content, region);
+      if (!token) continue;
+      recipients.push({
+        deviceId: doc.id,
+        expoPushToken: token,
+        tokenUpdatedAt: doc.updateTime,
+        state: "pending",
+        nextAttempt,
+        attempts: 0,
+      });
+    }
+    return recipients;
   }
 
   authorized(
     recipient: PushRecipient,
     kind?: "downtime",
     content = "",
-  ): boolean {
+    region: Region = "unknown",
+  ) {
     this.requireConnected();
     const device = this.documents.get(recipient.deviceId);
+    if (!device) return false;
+    const token = this.eligibleToken(device, kind, content, region);
+    return !!token && token === recipient.expoPushToken;
+  }
+
+  disabledRegions(recipient: PushRecipient): Region[] {
+    return this.documents.get(recipient.deviceId)?.get("disabledRegions") ?? [];
+  }
+
+  androidPagerRows(recipient: PushRecipient): boolean {
+    const device = this.documents.get(recipient.deviceId);
     return (
-      device?.get("approved") === true &&
-      (kind !== "downtime" || device.get("notifyDowntime") === true) &&
-      (kind === "downtime" ||
-        this.showsMessage(device, content.toLowerCase())) &&
-      device.get("expoPushToken") === recipient.expoPushToken
+      device?.get("expoPushToken") === recipient.expoPushToken &&
+      device.get("androidPagerRows") === true
     );
   }
 

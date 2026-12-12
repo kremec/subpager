@@ -10,7 +10,8 @@ export const defaultPreferences: MessagePreferences = {
   disabledRegions: [],
 };
 
-interface ConnectionState extends MessagePreferences {
+interface ConnectionState {
+  preferences: MessagePreferences;
   uid: string | null;
   approved: boolean;
   ready: boolean;
@@ -20,7 +21,7 @@ interface ConnectionState extends MessagePreferences {
 }
 
 const initialState: ConnectionState = {
-  ...defaultPreferences,
+  preferences: defaultPreferences,
   uid: null,
   approved: false,
   ready: false,

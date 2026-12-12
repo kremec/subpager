@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { XMLParser, XMLValidator } from "fast-xml-parser";
 
 export interface SpinEvent {
@@ -12,16 +13,20 @@ export interface SpinEvent {
   longitude?: number;
 }
 
+export function spinRevision(value: unknown): string {
+  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+}
+
 export function publicSpinEvent(event: SpinEvent): SpinEvent {
   return {
     id: event.id,
     title: event.title,
     description: event.description,
     eventAt: event.eventAt,
+    ...(event.category !== undefined ? { category: event.category } : {}),
     ...(event.municipality !== undefined
       ? { municipality: event.municipality }
       : {}),
-    ...(event.category !== undefined ? { category: event.category } : {}),
     ...(event.reportedAtLocal !== undefined
       ? { reportedAtLocal: event.reportedAtLocal }
       : {}),

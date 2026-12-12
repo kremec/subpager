@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { mkdir, open, readFile, rename } from "node:fs/promises";
 import { dirname } from "node:path";
 import { FieldValue, type Firestore } from "firebase-admin/firestore";
@@ -11,6 +10,7 @@ import {
   parseSpinFeed,
   publicSpinEvent,
   spinReportedAtUtc,
+  spinRevision,
   type SpinEvent,
 } from "./spin-feed";
 
@@ -20,10 +20,8 @@ const retry = 300_000;
 interface StoredEvent extends SpinEvent {
   nextDetailAt: number;
   rssRevision?: string;
-}
-
-function hash(value: unknown): string {
-  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+  observedAt?: number;
+  descriptionAt?: number;
 }
 
 export class SpinSync {
@@ -171,10 +169,7 @@ export class SpinSync {
       let failure: unknown;
       for (const id of batch) {
         try {
-          const response = await this.get(
-            `https://spin3.sos112.si/api/javno/lokacija/${id}`,
-          );
-          const fields = parseSpinDetail(await response.json());
+          const fields = await this.detail(id);
           const previous = this.archived.get(id);
           if (!fields.reportedAtLocal || !fields.municipality) {
             unavailable.push(id);
@@ -198,13 +193,11 @@ export class SpinSync {
           };
           if (
             previous &&
-            hash(publicSpinEvent(previous)) === hash(publicSpinEvent(event))
+            spinRevision(publicSpinEvent(previous)) ===
+              spinRevision(publicSpinEvent(event))
           )
             continue;
-          this.archived.set(id, {
-            ...event,
-            nextDetailAt: this.nextDetail(event),
-          });
+          this.storeDetail(event, fields, Date.now());
           this.liveDirty = true;
           logInfo(
             `SPIN public update: incidentId=${id}; narrative=${hasSpinReport(event, this.municipalities)}`,
@@ -226,6 +219,13 @@ export class SpinSync {
       await this.persistPending();
     });
     return unavailable;
+  }
+
+  private async detail(id: string) {
+    const response = await this.get(
+      `https://spin3.sos112.si/api/javno/lokacija/${id}`,
+    );
+    return parseSpinDetail(await response.json());
   }
 
   private async get(url: string): Promise<Response> {
@@ -349,33 +349,8 @@ export class SpinSync {
       )
       .sort((a, b) => a.id.localeCompare(b.id))
       .map(publicSpinEvent);
-    const revision = hash(
-      events.map(
-        ({
-          id,
-          title,
-          description,
-          eventAt,
-          category,
-          municipality,
-          reportedAtLocal,
-          latitude,
-          longitude,
-        }) => ({
-          id,
-          title,
-          description,
-          eventAt,
-          category,
-          municipality,
-          reportedAtLocal,
-          latitude,
-          longitude,
-        }),
-      ),
-    );
     this.candidateEvents = events;
-    this.revision = revision;
+    this.revision = spinRevision(events);
     this.ready = true;
     this.onChange();
   }
@@ -425,28 +400,43 @@ export class SpinSync {
       .get();
     for (const doc of snapshot.docs) {
       const event = this.archived.get(doc.id);
-      if (
-        !event ||
-        (hasSpinReport(
-          { ...doc.data(), id: doc.id } as SpinEvent,
-          this.municipalities,
-        ) &&
-          !hasSpinReport(event, this.municipalities))
-      )
-        continue;
-      const report = publicSpinEvent(event);
-      if (
-        hash(report) ===
-        hash(publicSpinEvent({ ...doc.data(), id: doc.id } as SpinEvent))
-      )
-        continue;
+      if (!event) continue;
+      const current = publicSpinEvent({
+        ...doc.data(),
+        id: doc.id,
+      } as SpinEvent);
+      // Coordinates and the narrative can be corrected independently.
+      const updatedAt = doc.updateTime.toMillis();
+      const report =
+        updatedAt > (event.observedAt ?? 0)
+          ? { ...current }
+          : publicSpinEvent({ ...current, ...event });
+      const published = hasSpinReport(current, this.municipalities);
+      const local = hasSpinReport(event, this.municipalities);
+      if (published && (!local || updatedAt > (event.descriptionAt ?? 0)))
+        report.description = current.description;
+      else if (local) report.description = event.description;
+      this.archived.set(doc.id, { ...event, ...report });
+      if (spinRevision(report) === spinRevision(current)) continue;
       await this.onReportChanged(doc.id);
-      // update never creates a missing document, including after a concurrent deletion.
-      await doc.ref.update({
-        ...report,
-        updatedAt: FieldValue.serverTimestamp(),
-      });
+      await doc.ref.update(
+        { ...report, updatedAt: FieldValue.serverTimestamp() },
+        { lastUpdateTime: doc.updateTime },
+      );
     }
+  }
+
+  private storeDetail(
+    event: SpinEvent,
+    fields: Partial<SpinEvent>,
+    now: number,
+  ) {
+    this.archived.set(event.id, {
+      ...event,
+      ...(Object.keys(fields).length > 0 && { observedAt: now }),
+      ...(fields.description && { descriptionAt: now }),
+      nextDetailAt: this.nextDetail(event),
+    });
   }
 
   private nextDetail(event: SpinEvent): number {
@@ -483,19 +473,23 @@ export class SpinSync {
       for (const item of items) {
         if (Date.parse(item.eventAt) < now - SPIN_MATCHING_HORIZON) continue;
         const previous = this.archived.get(item.id);
-        const rssRevision = hash(item);
+        const rssRevision = spinRevision(item);
         if (previous?.rssRevision === rssRevision) continue;
-        const event = { ...previous, ...item, rssRevision, nextDetailAt: now };
+        const event = {
+          ...previous,
+          ...item,
+          rssRevision,
+          nextDetailAt: now,
+        };
         if (
           !event.municipality &&
           this.municipalities.has(item.description.trim())
         )
           event.municipality = item.description.trim();
-        if (
-          previous &&
-          hasSpinReport(previous, this.municipalities) &&
-          !hasSpinReport(item, this.municipalities)
-        ) {
+        if (hasSpinReport(item, this.municipalities)) {
+          event.observedAt = now;
+          event.descriptionAt = now;
+        } else if (previous && hasSpinReport(previous, this.municipalities)) {
           event.description = previous.description;
         }
         this.archived.set(event.id, event);
@@ -504,10 +498,7 @@ export class SpinSync {
       for (const event of this.archived.values()) {
         if (!event.nextDetailAt || event.nextDetailAt > now) continue;
         try {
-          const detail = await this.get(
-            `https://spin3.sos112.si/api/javno/lokacija/${event.id}`,
-          );
-          const fields = parseSpinDetail(await detail.json());
+          const fields = await this.detail(event.id);
           const enriched = { ...event, ...fields };
           if (
             !fields.description &&
@@ -521,10 +512,7 @@ export class SpinSync {
           ) {
             enriched.description = event.description;
           }
-          this.archived.set(event.id, {
-            ...enriched,
-            nextDetailAt: this.nextDetail(enriched),
-          });
+          this.storeDetail(enriched, fields, now);
         } catch (error) {
           if (this.stopped) throw error;
           failure = error;

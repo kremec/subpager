@@ -27,7 +27,6 @@ import {
 } from "firebase/firestore";
 
 import type {
-  CachedSync,
   MessageChanges,
   PagerMessage,
   SpinEvent,
@@ -52,16 +51,16 @@ export function getFirebase() {
 }
 
 export function watchMessages(
-  sync: CachedSync,
+  since: SyncTimestamp | undefined,
   success: (changes: MessageChanges) => boolean,
   failure: (error: Error) => void,
 ) {
   const { database } = getFirebase();
   let first = true;
-  let cursor = sync.cursor;
+  let cursor = since ?? { seconds: 0, nanoseconds: 0 };
   const confirmedIds = new Set<string>();
   return onSnapshot(
-    sync.initialized
+    since
       ? query(
           collection(database, "messages"),
           where(
@@ -87,10 +86,7 @@ export function watchMessages(
             .map((change) => change.doc);
       const deletedIds: string[] = [];
       const messages = documents.flatMap((item) => {
-        const data = item.data() as Omit<PagerMessage, "id" | "receptions"> & {
-          receptions?: PagerMessage["receptions"];
-          ric: number;
-          receivedAt: string;
+        const data = item.data() as Omit<PagerMessage, "id"> & {
           updatedAt?: SyncTimestamp;
           deleted?: boolean;
         };
@@ -112,9 +108,7 @@ export function watchMessages(
         return [
           {
             id: item.id,
-            receptions: data.receptions ?? [
-              { ric: data.ric, time: data.receivedAt },
-            ],
+            receptions: data.receptions,
             function: data.function,
             type: data.type,
             content: data.content,
@@ -147,7 +141,7 @@ export function watchMessages(
             messages,
             removedIds,
             cursor,
-            reset: first && !sync.initialized,
+            reset: first && !since,
           })
         ) {
           first = true;

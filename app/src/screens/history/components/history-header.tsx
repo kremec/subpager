@@ -9,12 +9,7 @@ import { SettingsSheet } from "@/screens/settings/settings-sheet";
 import { useTheme } from "@/theme/use-theme";
 import { t } from "@/translation/use-translation";
 
-interface HistoryHeaderProps {
-  spinPreview?: boolean;
-}
-
-export const HistoryHeader: FC<HistoryHeaderProps> = (props) => {
-  const { spinPreview } = props;
+export const HistoryHeader: FC = () => {
   const theme = useTheme();
   const [menuVisible, setMenuVisible] = useState(false);
   return (
@@ -23,13 +18,7 @@ export const HistoryHeader: FC<HistoryHeaderProps> = (props) => {
         <IconButton
           size={44}
           accessibilityLabel={t("feedSearch")}
-          onPress={() =>
-            router.navigate(
-              spinPreview
-                ? { pathname: "/search", params: { spinPreview: "1" } }
-                : "/search",
-            )
-          }
+          onPress={() => router.navigate("/search")}
         >
           <Icon name={IconName.SEARCH} color={theme.colors.text} size={22} />
         </IconButton>

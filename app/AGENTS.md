@@ -30,7 +30,7 @@ export const Example: FC<ExampleProps> = (props) => {
 
 ### Conditional Rendering
 
-- Use early returns or separate short-circuit conditions for alternative components. Do not use JSX ternaries to select components or render `null`:
+- Use separate short-circuit conditions for alternative components (`{visible && <Content />}` and `{!visible && <Placeholder />}`). Do not use ternaries to choose JSX elements or render `null`:
 
 ```tsx
 {

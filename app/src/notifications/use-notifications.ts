@@ -21,15 +21,12 @@ Notifications.setNotificationHandler({
 });
 
 export function useNotifications() {
-  const {
-    uid: deviceUid,
-    approved,
-    registration,
-    getPushRegistration,
-    confirmPushRegistration,
-  } = useConnectionStore();
-  const uid = approved ? deviceUid : null;
-  const serverTokenKnown = registration !== undefined;
+  const uid = useConnectionStore((state) =>
+    state.approved ? state.uid : null,
+  );
+  const serverTokenKnown = useConnectionStore(
+    (state) => state.registration !== undefined,
+  );
   const router = useRouter();
   const response = Notifications.useLastNotificationResponse();
 
@@ -44,6 +41,8 @@ export function useNotifications() {
   useEffect(() => {
     if (!uid || !serverTokenKnown) return;
     const activeUid = uid;
+    const { getPushRegistration, confirmPushRegistration } =
+      useConnectionStore.getState();
     const supportsAndroidRows =
       Platform.OS === "android" &&
       requireOptionalNativeModule("PagerNotifications") !== null;
@@ -141,5 +140,5 @@ export function useNotifications() {
       appState.remove();
       tokenChanged.remove();
     };
-  }, [uid, serverTokenKnown, getPushRegistration, confirmPushRegistration]);
+  }, [uid, serverTokenKnown]);
 }

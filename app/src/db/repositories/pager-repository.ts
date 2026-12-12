@@ -1,6 +1,7 @@
-import { desc, eq, inArray, sql } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 
-import { deleteCache, getDatabase, initializeDatabase } from "@/db/client";
+import { db, resetDatabase } from "@/db/client";
+import { migrateDatabase } from "@/db/database-migration";
 import {
   approvalTable,
   messagesTable,
@@ -8,66 +9,61 @@ import {
   syncStateTable,
 } from "@/db/schema";
 import type {
-  CachedSync,
   MessageChanges,
   MessagePreferences,
-  PagerMessage,
   SpinEvent,
 } from "@/pager/types";
 
-export function cachedApproval(uid: string) {
-  return !!getDatabase()
-    .select({ uid: approvalTable.uid })
+export function cachedApproval(uid: string): MessagePreferences | undefined {
+  return db
+    .select({
+      showTestMessages: approvalTable.showTestMessages,
+      showVajaMessages: approvalTable.showVajaMessages,
+      disabledRegions: approvalTable.disabledRegions,
+    })
     .from(approvalTable)
     .where(eq(approvalTable.uid, uid))
     .get();
 }
 
-export function cachedMessagePreferences(uid: string): MessagePreferences {
-  const saved = getDatabase()
-    .select()
-    .from(approvalTable)
-    .where(eq(approvalTable.uid, uid))
-    .get();
-  return {
-    showTestMessages: saved?.showTestMessages ?? true,
-    showVajaMessages: saved?.showVajaMessages ?? true,
-    disabledRegions: saved?.disabledRegions ?? [],
-  };
-}
-
-export function cacheMessagePreferences(
+export function cacheApproval(
   uid: string,
-  preferences: MessagePreferences,
+  preferences: MessagePreferences | null,
 ) {
-  getDatabase()
-    .update(approvalTable)
-    .set(preferences)
-    .where(eq(approvalTable.uid, uid))
-    .run();
-}
-
-export function cacheApproval(uid: string, approved: boolean) {
-  if (approved === cachedApproval(uid)) return;
   try {
-    getDatabase().transaction((tx) => {
+    const owner = db
+      .select({ uid: approvalTable.uid })
+      .from(approvalTable)
+      .get();
+    if (preferences && owner?.uid === uid) {
+      db.update(approvalTable)
+        .set(preferences)
+        .where(eq(approvalTable.uid, uid))
+        .run();
+      return;
+    }
+    if (!preferences && owner?.uid !== uid) return;
+    db.transaction((tx) => {
       tx.delete(messagesTable).run();
       tx.delete(spinEventsTable).run();
       tx.delete(syncStateTable).run();
       tx.delete(approvalTable).run();
-      if (approved) tx.insert(approvalTable).values({ uid }).run();
+      if (preferences)
+        tx.insert(approvalTable)
+          .values({ uid, ...preferences })
+          .run();
     });
   } catch (error) {
-    if (approved) throw error;
-    deleteCache();
-    return initializeDatabase();
+    if (preferences) throw error;
+    resetDatabase();
+    return migrateDatabase();
   }
 }
 
-export function cachedSpinEvents(uid: string): SpinEvent[] {
-  if (!cachedApproval(uid)) return [];
-  const db = getDatabase();
-  return db
+export function cachedHistory(uid: string) {
+  if (!cachedApproval(uid)) return;
+  const messages = db.select().from(messagesTable).all();
+  const spinEvents = db
     .select()
     .from(spinEventsTable)
     .where(
@@ -77,6 +73,14 @@ export function cachedSpinEvents(uid: string): SpinEvent[] {
       ),
     )
     .all();
+  const cursor = db
+    .select({
+      seconds: syncStateTable.seconds,
+      nanoseconds: syncStateTable.nanoseconds,
+    })
+    .from(syncStateTable)
+    .get();
+  return { messages, spinEvents, cursor };
 }
 
 export function cacheSpinEvent(
@@ -84,11 +88,10 @@ export function cacheSpinEvent(
   id: string,
   event: SpinEvent | null,
 ) {
-  if (!cachedApproval(uid)) return false;
-  const db = getDatabase();
+  if (!cachedApproval(uid)) return;
   if (!event) {
     db.delete(spinEventsTable).where(eq(spinEventsTable.id, id)).run();
-    return true;
+    return;
   }
   const row = {
     ...event,
@@ -103,68 +106,31 @@ export function cacheSpinEvent(
     .values(row)
     .onConflictDoUpdate({ target: spinEventsTable.id, set: row })
     .run();
-  return true;
 }
 
-export function cachedMessages(uid: string): PagerMessage[] | null {
-  if (!cachedApproval(uid)) return null;
-  return getDatabase()
-    .select()
-    .from(messagesTable)
-    .orderBy(
-      desc(sql`json_extract(${messagesTable.receptions}, '$[#-1].time')`),
-      desc(messagesTable.id),
-    )
-    .all();
-}
-
-export function cachedSync(uid: string): CachedSync {
-  const saved = cachedApproval(uid)
-    ? getDatabase()
-        .select()
-        .from(syncStateTable)
-        .where(eq(syncStateTable.slot, 1))
-        .get()
-    : null;
-  return {
-    initialized: saved?.initialized ?? false,
-    cursor: {
-      seconds: saved?.seconds ?? 0,
-      nanoseconds: saved?.nanoseconds ?? 0,
-    },
-  };
-}
-
-export function cacheMessages(
-  uid: string,
-  messages: PagerMessage[],
-  changes?: MessageChanges,
-) {
+export function cacheMessages(uid: string, changes: MessageChanges) {
   if (!cachedApproval(uid)) return false;
-  getDatabase().transaction((tx) => {
-    if (!changes || changes.reset) tx.delete(messagesTable).run();
-    for (const id of changes?.removedIds ?? []) {
+  db.transaction((tx) => {
+    if (changes.reset) tx.delete(messagesTable).run();
+    for (const id of changes.removedIds) {
       tx.delete(messagesTable).where(eq(messagesTable.id, id)).run();
     }
-    for (const message of messages) {
+    for (const message of changes.messages) {
       const row = {
         ...message,
         location: message.location ?? null,
         spinEventId: message.spinEventId ?? null,
         spinMatchStatus: message.spinMatchStatus ?? null,
       };
-      const insert = tx.insert(messagesTable).values(row);
-      if (changes)
-        insert.onConflictDoUpdate({ target: messagesTable.id, set: row }).run();
-      else insert.run();
-    }
-    if (changes) {
-      const state = { initialized: true, ...changes.cursor };
-      tx.insert(syncStateTable)
-        .values({ slot: 1, ...state })
-        .onConflictDoUpdate({ target: syncStateTable.slot, set: state })
+      tx.insert(messagesTable)
+        .values(row)
+        .onConflictDoUpdate({ target: messagesTable.id, set: row })
         .run();
     }
+    tx.insert(syncStateTable)
+      .values({ slot: 1, ...changes.cursor })
+      .onConflictDoUpdate({ target: syncStateTable.slot, set: changes.cursor })
+      .run();
   });
   return true;
 }

@@ -9,7 +9,11 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { FieldValue, type Firestore } from "firebase-admin/firestore";
+import {
+  FieldValue,
+  Timestamp,
+  type Firestore,
+} from "firebase-admin/firestore";
 import { SPIN_MATCHING_HORIZON } from "./spin";
 import { SpinSync } from "./spin-sync";
 import { hasSpinReport } from "./spin-feed";
@@ -61,6 +65,10 @@ function database(initial: Record<string, unknown>[] = []) {
                 .map(([id, data]) => ({
                   id,
                   data: () => data,
+                  updateTime:
+                    data.updatedAt instanceof Timestamp
+                      ? data.updatedAt
+                      : Timestamp.fromMillis(1),
                   ref: {
                     update: async (patch: Record<string, unknown>) => {
                       if (failUpdates) throw new Error("Cloud update failed");
@@ -320,6 +328,88 @@ test("only existing confirmed documents receive public updates, including after 
     clock.mockRestore();
   }
 });
+
+test("a cached report cannot overwrite newer peer data or repeatedly publish missing fields", async () => {
+  const clock = spyOn(Date, "now").mockReturnValue(now);
+  const db = database();
+  const state = { xml: feed("First description."), detail: {} };
+  const sync = new SpinSync(
+    db.db,
+    feedUrl,
+    () => {},
+    cachePath,
+    network(state).request,
+  );
+  try {
+    await sync.run();
+    db.documents.set("472569", {
+      ...sync.events[0],
+      description: "Peer correction.",
+      latitude: 45,
+      longitude: 14,
+      updatedAt: Timestamp.fromMillis(now + 1),
+    });
+    clock.mockReturnValue(now + hour);
+    await sync.run();
+    expect(db.writes()).toBe(0);
+    expect(sync.events[0]?.description).toBe("Peer correction.");
+    state.xml = feed("New public report.");
+    await sync.run();
+    await sync.run();
+    expect(db.documents.get("472569")).toMatchObject({
+      description: "New public report.",
+      latitude: 45,
+      longitude: 14,
+    });
+    expect(db.writes()).toBe(1);
+  } finally {
+    await sync.stop();
+    clock.mockRestore();
+  }
+});
+
+test.each([
+  ["First description.", "Peer correction.", 23, 46, "Peer correction."],
+  ["Grosuplje", "Peer correction.", 2, 46, "Peer correction."],
+  ["First description.", "Grosuplje", 2, 47, "First description."],
+] as const)(
+  "newest coordinates survive merging local %s with peer %s",
+  async (initial, peer, hours, latitude, description) => {
+    const clock = spyOn(Date, "now").mockReturnValue(now);
+    const db = database();
+    const state = {
+      xml: feed(initial),
+      detail: {
+        value: { obcinaNaziv: "Grosuplje", wgsLatApprox: 45, wgsLonApprox: 14 },
+      },
+    };
+    const sync = new SpinSync(
+      db.db,
+      feedUrl,
+      () => {},
+      cachePath,
+      network(state).request,
+    );
+    try {
+      await sync.run();
+      db.documents.set("472569", {
+        ...sync.events[0],
+        description: peer,
+        latitude: 47,
+        updatedAt: Timestamp.fromMillis(now + hour),
+      });
+      state.detail.value.wgsLatApprox = 46;
+      clock.mockReturnValue(now + hours * hour);
+      await sync.run();
+      const expected = { description, latitude, longitude: 14 };
+      expect(db.documents.get("472569")).toMatchObject(expected);
+      expect(sync.events[0]).toMatchObject(expected);
+    } finally {
+      await sync.stop();
+      clock.mockRestore();
+    }
+  },
+);
 
 test("report changes wait for linked-message review to be queued before updating the cloud report", async () => {
   const clock = spyOn(Date, "now").mockReturnValue(now);

@@ -1,3 +1,4 @@
+import { isRegion } from "../../shared/message-filters";
 import { dirname, join, resolve } from "node:path";
 import { loadConfig, initConfig } from "../src/config";
 import { RadioReceiver, replayWav, surveyGains } from "../src/radio";
@@ -270,10 +271,13 @@ export async function syncRicUnits(filePath?: string) {
         !isObject(unit) ||
         !isRic(unit.ric) ||
         typeof unit.unitName !== "string" ||
-        !unit.unitName.trim(),
+        !unit.unitName.trim() ||
+        (unit.region !== undefined && !isRegion(unit.region)),
     )
   )
-    throw new Error("Mappings must be an array of {ric, unitName}");
+    throw new Error(
+      "Mappings must be an array of {ric, unitName, region?} with valid ReCO names",
+    );
   const units = value as RicUnit[];
   if (new Set(units.map((unit) => unit.ric)).size !== units.length)
     throw new Error("Mappings contain duplicate RICs");

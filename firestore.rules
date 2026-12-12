@@ -13,7 +13,15 @@ service cloud.firestore {
     match /users/{uid} {
       allow get: if owner(uid);
       allow update: if owner(uid) && approved()
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['expoPushToken', 'showTestMessages', 'showVajaMessages'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['expoPushToken', 'androidPagerRows', 'showTestMessages', 'showVajaMessages', 'disabledRegions'])
+        && (!('disabledRegions' in request.resource.data) || (
+          request.resource.data.disabledRegions is list
+          && request.resource.data.disabledRegions.size() <= 14
+          && request.resource.data.disabledRegions.hasOnly([
+            'Brežice', 'Celje', 'Koper', 'Kranj', 'Ljubljana', 'Maribor', 'Murska Sobota',
+            'Nova Gorica', 'Novo mesto', 'Postojna', 'Ptuj', 'Slovenj Gradec', 'Trbovlje', 'unknown'
+          ])))
+        && (!('androidPagerRows' in request.resource.data) || request.resource.data.androidPagerRows is bool)
         && (!('showTestMessages' in request.resource.data) || request.resource.data.showTestMessages is bool)
         && (!('showVajaMessages' in request.resource.data) || request.resource.data.showVajaMessages is bool)
         && (!('expoPushToken' in request.resource.data) || request.resource.data.expoPushToken == null

@@ -17,7 +17,6 @@ import { MessageContent } from "@/screens/history/components/message-content";
 import { SpinReport } from "@/screens/history/components/spin-report";
 import { useTheme } from "@/theme/use-theme";
 import { t } from "@/translation/use-translation";
-import { withoutEchoes } from "@shared/pager-receptions";
 
 interface MessageRowProps {
   message: PagerMessage;
@@ -27,7 +26,7 @@ interface MessageRowProps {
 export const MessageRow: FC<MessageRowProps> = (props) => {
   const { message, spinEvent } = props;
   const theme = useTheme();
-  const receptions = withoutEchoes(message.receptions);
+  const { receptions } = message;
   const share = () => {
     const sections = [formatPagerText(message.content)];
     if (receptions.length > 0) {
