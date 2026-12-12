@@ -4,7 +4,13 @@ import type { ReactElement, ReactNode } from "react";
 import { formatReceivedAt } from "@/pager/format-message";
 import type { PagerMessage } from "@/pager/types";
 
-mock.module("react-native", () => ({ View: "View" }));
+const share = mock(async (_content: { message: string }) => {});
+mock.module("react-native", () => ({
+  Pressable: "Pressable",
+  Share: { share },
+  View: "View",
+}));
+mock.module("@/components/ui/toast", () => ({ showErrorToast: mock() }));
 mock.module("@/components/ui/typography", () => ({ Typography: "Typography" }));
 mock.module("@/screens/history/components/message-content", () => ({
   MessageContent: "MessageContent",
@@ -57,10 +63,50 @@ test("reception history hides saved echoes and keeps later pagings in chronologi
     ),
   ).toEqual([
     ["790113", formatReceivedAt("2026-10-12T15:00:01Z")],
-    ["PGD\u00a0Example", formatReceivedAt("2026-10-12T15:00:02Z")],
-    ["PGD\u00a0Example", formatReceivedAt("2026-10-12T15:01:02.001Z")],
+    ["PGD Example", formatReceivedAt("2026-10-12T15:00:02Z")],
+    ["PGD Example", formatReceivedAt("2026-10-12T15:01:02.001Z")],
   ]);
   expect(children[1]!.type).toBe("MessageContent");
   expect(message.receptions[0]!.time).toBe("2026-10-12T15:01:02.001Z");
   expect(message.receptions).toHaveLength(7);
+});
+
+test("long press shares dispatch text, full unit names, map, and SPIN report as plain text", () => {
+  const time = "2026-10-12T15:00:01Z";
+  const unitName = "PGD An Example With a Very Long Unit Name";
+  const message: PagerMessage = {
+    id: "event",
+    receptions: [
+      { ric: 2, time, unitName },
+      { ric: 2, time: "2026-10-12T15:00:03Z", unitName },
+      { ric: 3, time },
+    ],
+    function: 0,
+    type: "alpha",
+    content: "Dispatch<CR><LF>Example Street",
+    location: "Example Street",
+  };
+  // oxlint-disable-next-line react-hooks/rules-of-hooks -- Exercise the component with its theme mocked.
+  const row = MessageRow({
+    message,
+    spinEvent: {
+      id: "report",
+      eventAt: time,
+      title: "Example incident",
+      description: "Report details.",
+      latitude: 46,
+      longitude: 15,
+    },
+  }) as ReactElement<{ onLongPress: () => void }>;
+  row.props.onLongPress();
+
+  expect(share).toHaveBeenCalledTimes(1);
+  expect(share).toHaveBeenCalledWith({
+    message: [
+      "Dispatch Example Street",
+      `Received by\n• ${unitName} — ${formatReceivedAt(time)}\n• 3 — ${formatReceivedAt(time)}`,
+      "Map: https://www.google.com/maps/search/?api=1&query=Example%20Street%2C%20Slovenija",
+      `SPIN: Example incident — ${formatReceivedAt(time)}\nReport details.\nhttps://spin3.sos112.si/javno/zemljevid/report\nApproximate location: https://www.google.com/maps/search/?api=1&query=46,15`,
+    ].join("\n\n"),
+  });
 });

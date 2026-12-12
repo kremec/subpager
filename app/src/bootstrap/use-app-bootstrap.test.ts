@@ -1,43 +1,24 @@
 import { afterEach, beforeEach, expect, mock, test } from "bun:test";
-import type { EffectCallback, ReactElement } from "react";
+import type { EffectCallback } from "react";
 
 import type { MessagePreferences } from "@/pager/types";
 
-interface Access extends MessagePreferences {
-  uid: string;
-  approved: boolean;
-}
-interface ConnectionValue extends MessagePreferences {
-  uid: string | null;
-  ready: boolean;
-  approved: boolean;
-  connection: { uid: string } | null;
-  error: string | null;
-  hasAccess: (uid: string) => boolean;
-  serverTokenKnown: boolean;
-  getRegisteredToken: (uid: string) => string | null | undefined;
-  confirmRegisteredToken: (uid: string, token: string | null) => void;
-}
 interface MemberSnapshot {
   metadata: { fromCache: boolean; hasPendingWrites?: boolean };
   data: () =>
     | ({
         approved: boolean;
         expoPushToken?: string | null;
+        androidPagerRows?: boolean;
       } & Partial<MessagePreferences>)
     | undefined;
 }
-type State = Access | string | boolean | number | null;
 interface TestAuth {
   currentUser: { uid: string } | null;
   authStateReady: () => Promise<void>;
 }
 const react = await import("react");
 const effects: EffectCallback[] = [];
-const states: State[] = [];
-const refs: { current: TestAuth | string | null | undefined }[] = [];
-let stateIndex = 0;
-let refIndex = 0;
 let cleanup: (() => void) | undefined;
 let authListener: ((user: { uid: string } | null) => void) | undefined;
 let memberListener: ((snapshot: MemberSnapshot) => void) | undefined;
@@ -47,6 +28,7 @@ let cachedUid: string | null = null;
 let savedPreferences: MessagePreferences = {
   showTestMessages: true,
   showVajaMessages: true,
+  disabledRegions: [],
 };
 let cacheFailure = false;
 let signInFailure = false;
@@ -67,24 +49,12 @@ const auth: TestAuth = {
 mock.module("react", () => ({
   ...react,
   useEffect: (effect: EffectCallback) => effects.push(effect),
-  useState: <T extends State>(initial: T) => {
-    const index = stateIndex++;
-    if (!(index in states)) states[index] = initial;
-    return [
-      states[index] as T,
-      (next: T | ((value: T) => T)) => {
-        states[index] =
-          typeof next === "function" ? next(states[index] as T) : next;
-      },
-    ];
+  default: {
+    ...react.default,
+    useSyncExternalStore: (_subscribe: object, read: () => object) => read(),
+    useDebugValue: () => {},
+    useCallback: <T>(callback: T) => callback,
   },
-  useRef: <T extends TestAuth | string | null | undefined>(initial: T) => {
-    const index = refIndex++;
-    refs[index] ??= { current: initial };
-    return refs[index];
-  },
-  useMemo: <T>(factory: () => T) => factory(),
-  useCallback: <T>(callback: T) => callback,
 }));
 mock.module("react-native", () => ({
   AppState: { addEventListener: () => ({ remove: () => {} }) },
@@ -132,12 +102,13 @@ mock.module("expo-notifications", () => ({
     cleared++;
   },
 }));
-mock.module("@/db/pager-cache", () => ({
+mock.module("@/db/client", () => ({ initializeDatabase: async () => {} }));
+mock.module("@/pager/history-sync", () => ({ startHistory: () => {} }));
+mock.module("@/db/repositories/pager-repository", () => ({
   cachedMessagePreferences: () => savedPreferences,
   cacheMessagePreferences: (_uid: string, preferences: MessagePreferences) => {
     savedPreferences = preferences;
   },
-  initializeDatabase: () => {},
   cachedApproval: (uid: string) => {
     if (cacheFailure) throw new Error("Cache unavailable");
     return uid === cachedUid;
@@ -152,17 +123,14 @@ mock.module("@/db/pager-cache", () => ({
 mock.module("@/components/ui/toast", () => ({
   showErrorToast: (message: string) => errors.push(message),
 }));
-const { ConnectionProvider } = await import("@/pager/connection-provider");
+const { useConnectionStore } = await import("@/stores/connection-store");
+const { useAppBootstrap } = await import("@/bootstrap/use-app-bootstrap");
 
 function render() {
-  stateIndex = 0;
-  refIndex = 0;
   effects.length = 0;
-  // oxlint-disable-next-line react-hooks/rules-of-hooks -- Exercise captured effects without a native renderer.
-  const element = ConnectionProvider({ children: null }) as ReactElement<{
-    value: ConnectionValue;
-  }>;
-  return element.props.value;
+  // oxlint-disable-next-line react-hooks/rules-of-hooks -- Capture the bootstrap effects without a native renderer.
+  useAppBootstrap();
+  return useConnectionStore.getState();
 }
 async function settle() {
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -179,14 +147,17 @@ function member(approved: boolean, fromCache = false) {
 }
 
 beforeEach(() => {
-  states.length = 0;
-  refs.length = 0;
+  useConnectionStore.setState(useConnectionStore.getInitialState(), true);
   errors.length = 0;
   cacheWrites.length = 0;
   subscriptions.length = 0;
   auth.currentUser = { uid: "firebase-device" };
   cachedUid = null;
-  savedPreferences = { showTestMessages: true, showVajaMessages: true };
+  savedPreferences = {
+    showTestMessages: true,
+    showVajaMessages: true,
+    disabledRegions: [],
+  };
   cacheFailure = false;
   signInFailure = false;
   memberSubscriptions = 0;
@@ -222,24 +193,27 @@ test("persisted Firebase identity loads before subscribing to the matching user 
 
 test("only a matching previously approved identity has offline access", async () => {
   cachedUid = "firebase-device";
-  expect((await initialize()).connection).toEqual({ uid: "firebase-device" });
+  expect(await initialize()).toMatchObject({
+    uid: "firebase-device",
+    approved: true,
+  });
   member(false, true);
   expect(render().approved).toBe(true);
   expect(cacheWrites).toEqual([]);
   auth.currentUser = { uid: "different-device" };
   expect(render().hasAccess("firebase-device")).toBe(false);
   authListener?.(auth.currentUser);
-  expect(render().connection).toBeNull();
+  expect(render().approved).toBe(false);
   expect(cachedUid).toBe("firebase-device");
 });
 
 test("old Convex cache cannot approve a Firebase identity", async () => {
   cachedUid = "old-convex-device";
-  expect((await initialize()).connection).toBeNull();
+  expect((await initialize()).approved).toBe(false);
   member(true, true);
-  expect(render().connection).toBeNull();
+  expect(render().approved).toBe(false);
   member(true);
-  expect(render().connection).toEqual({ uid: "firebase-device" });
+  expect(render()).toMatchObject({ uid: "firebase-device", approved: true });
   expect(cacheWrites).toEqual([["firebase-device", true]]);
 });
 
@@ -248,7 +222,7 @@ test("server revocation clears offline approval and dismisses notifications", as
   await initialize();
   member(false);
   const value = render();
-  expect(value.connection).toBeNull();
+  expect(value.approved).toBe(false);
   expect(value.hasAccess("firebase-device")).toBe(false);
   expect(cachedUid).toBeNull();
   expect(cacheWrites).toEqual([["firebase-device", false]]);
@@ -281,7 +255,7 @@ test("member failures use the error toast while keeping matching saved approval"
   memberError?.(new Error("Approval unavailable"));
   const value = render();
   effects[1]!();
-  expect(value.connection).toEqual({ uid: "firebase-device" });
+  expect(value).toMatchObject({ uid: "firebase-device", approved: true });
   expect(value.error).toBe("Approval unavailable");
   expect(errors).toEqual(["Approval unavailable"]);
 });
@@ -310,7 +284,7 @@ test("new anonymous identities require approval and sign-in failures stay retrya
   signInFailure = false;
   const recovered = await initialize();
   expect(recovered.uid).toBe("new-firebase-device");
-  expect(recovered.connection).toBeNull();
+  expect(recovered.approved).toBe(false);
   expect(signIns).toBe(2);
 });
 
@@ -329,68 +303,91 @@ test("cleanup during auth hydration prevents subscriptions and state updates", a
   expect(memberSubscriptions).toBe(0);
 });
 
-test("the existing user snapshot provides an identity-scoped current token without a separate read", async () => {
+test("the existing user snapshot provides an identity-scoped push registration without a separate read", async () => {
   cachedUid = "firebase-device";
   await initialize();
-  expect(render().serverTokenKnown).toBe(false);
+  expect(render().registration).toBeUndefined();
   memberListener?.({
     metadata: { fromCache: false },
-    data: () => ({ approved: true, expoPushToken: "ExpoPushToken[existing]" }),
+    data: () => ({
+      approved: true,
+      expoPushToken: "ExpoPushToken[existing]",
+      androidPagerRows: true,
+    }),
   });
-  expect(render().serverTokenKnown).toBe(true);
-  expect(render().getRegisteredToken("firebase-device")).toBe(
-    "ExpoPushToken[existing]",
-  );
+  expect(render().registration).toBeDefined();
+  expect(render().getPushRegistration("firebase-device")).toEqual({
+    expoPushToken: "ExpoPushToken[existing]",
+    androidPagerRows: true,
+  });
   memberListener?.({
     metadata: { fromCache: false },
     data: () => ({ approved: true, expoPushToken: null }),
   });
-  expect(render().getRegisteredToken("firebase-device")).toBeNull();
+  expect(render().getPushRegistration("firebase-device")).toEqual({
+    expoPushToken: null,
+    androidPagerRows: false,
+  });
   expect(memberSubscriptions).toBe(1);
   auth.currentUser = { uid: "another-device" };
-  expect(render().getRegisteredToken("firebase-device")).toBeUndefined();
+  expect(render().getPushRegistration("firebase-device")).toBeUndefined();
 });
 
 test("acknowledged tokens deduplicate before listener delivery and later server clearing stays visible", async () => {
   await initialize();
   member(true);
   const value = render();
-  value.confirmRegisteredToken(
-    "firebase-device",
-    "ExpoPushToken[acknowledged]",
-  );
-  expect(value.getRegisteredToken("firebase-device")).toBe(
-    "ExpoPushToken[acknowledged]",
-  );
+  const registration = {
+    expoPushToken: "ExpoPushToken[acknowledged]",
+    androidPagerRows: true,
+  };
+  value.confirmPushRegistration("firebase-device", registration);
+  expect(value.getPushRegistration("firebase-device")).toEqual(registration);
   member(true);
-  expect(render().getRegisteredToken("firebase-device")).toBeNull();
+  expect(render().getPushRegistration("firebase-device")).toEqual({
+    expoPushToken: null,
+    androidPagerRows: false,
+  });
   auth.currentUser = { uid: "replacement-device" };
-  value.confirmRegisteredToken("firebase-device", "ExpoPushToken[stale]");
-  expect(value.getRegisteredToken("firebase-device")).toBeUndefined();
+  value.confirmPushRegistration("firebase-device", registration);
+  expect(value.getPushRegistration("firebase-device")).toBeUndefined();
 });
 
 test("message preferences load offline, follow confirmed user snapshots and reset for a different identity", async () => {
   cachedUid = "firebase-device";
-  savedPreferences = { showTestMessages: false, showVajaMessages: true };
+  savedPreferences = {
+    showTestMessages: false,
+    showVajaMessages: true,
+    disabledRegions: ["Koper"],
+  };
   expect((await initialize()).showTestMessages).toBe(false);
+  expect(render().disabledRegions).toEqual(["Koper"]);
   memberListener?.({
     metadata: { fromCache: false },
     data: () => ({
       approved: true,
       showTestMessages: true,
       showVajaMessages: false,
+      disabledRegions: ["Ljubljana", "unknown"],
     }),
   });
   expect(render().showTestMessages).toBe(true);
   expect(render().showVajaMessages).toBe(false);
+  expect(render().disabledRegions).toEqual(["Ljubljana", "unknown"]);
   expect(savedPreferences).toEqual({
     showTestMessages: true,
     showVajaMessages: false,
+    disabledRegions: ["Ljubljana", "unknown"],
   });
   member(true);
   expect(render().showVajaMessages).toBe(true);
+  expect(render().disabledRegions).toEqual([]);
   auth.currentUser = { uid: "another-device" };
-  savedPreferences = { showTestMessages: true, showVajaMessages: true };
+  savedPreferences = {
+    showTestMessages: true,
+    showVajaMessages: true,
+    disabledRegions: [],
+  };
   authListener?.(auth.currentUser);
   expect(render().showTestMessages).toBe(true);
   expect(render().showVajaMessages).toBe(true);
@@ -403,6 +400,7 @@ test("local preference writes update immediately without changing approval or to
     data: () => ({
       approved: true,
       expoPushToken: "ExpoPushToken[registered]",
+      androidPagerRows: true,
     }),
   });
   memberListener?.({
@@ -411,17 +409,21 @@ test("local preference writes update immediately without changing approval or to
       approved: false,
       expoPushToken: null,
       showTestMessages: false,
+      disabledRegions: ["Koper"],
     }),
   });
   expect(render().showTestMessages).toBe(false);
   expect(render().showVajaMessages).toBe(true);
+  expect(render().disabledRegions).toEqual(["Koper"]);
   expect(render().approved).toBe(true);
-  expect(render().getRegisteredToken("firebase-device")).toBe(
-    "ExpoPushToken[registered]",
-  );
+  expect(render().getPushRegistration("firebase-device")).toEqual({
+    expoPushToken: "ExpoPushToken[registered]",
+    androidPagerRows: true,
+  });
   expect(savedPreferences).toEqual({
     showTestMessages: true,
     showVajaMessages: true,
+    disabledRegions: [],
   });
   memberListener?.({
     metadata: { fromCache: false, hasPendingWrites: true },
@@ -429,11 +431,13 @@ test("local preference writes update immediately without changing approval or to
       approved: true,
       showTestMessages: false,
       showVajaMessages: false,
+      disabledRegions: ["Koper"],
     }),
   });
   expect(render().showTestMessages).toBe(false);
   expect(render().showVajaMessages).toBe(false);
   member(true);
+  expect(render().disabledRegions).toEqual([]);
   expect(render().showTestMessages).toBe(true);
   expect(render().showVajaMessages).toBe(true);
 });

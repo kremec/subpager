@@ -1,15 +1,17 @@
-export interface Connection {
-  uid: string;
-}
-
 export interface MessagePreferences {
   showTestMessages: boolean;
   showVajaMessages: boolean;
+  disabledRegions: string[];
 }
 
 export interface PagerMessage {
   id: string;
-  receptions: { ric: number; time: string; unitName?: string }[];
+  receptions: {
+    ric: number;
+    time: string;
+    unitName?: string;
+    region?: string;
+  }[];
   function: number;
   type: "alpha" | "numeric" | "tone";
   content: string;

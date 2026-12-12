@@ -1,6 +1,11 @@
+/// <reference types="node" />
+
 import { existsSync, readFileSync } from "node:fs";
 
+import { supportedLocales } from "./plugins/localization.js";
+
 const IS_DEV = process.env.APP_VARIANT === "development";
+const appId = IS_DEV ? "com.subbyte.subpager.dev" : "com.subbyte.subpager";
 const projectId = "0f53fe8f-bb64-4106-bb76-86ac5139e53e";
 // EAS uploads this public client file, so use the same contents on both machines.
 const googleServicesFile = existsSync("./google-services.json")
@@ -19,12 +24,8 @@ interface GoogleServices {
 const googleServices = existsSync(googleServicesFile)
   ? (JSON.parse(readFileSync(googleServicesFile, "utf8")) as GoogleServices)
   : null;
-const androidPackage = IS_DEV
-  ? "com.subbyte.subpager.dev"
-  : "com.subbyte.subpager";
 const firebaseClient = googleServices?.client.find(
-  (client) =>
-    client.client_info.android_client_info.package_name === androidPackage,
+  (client) => client.client_info.android_client_info.package_name === appId,
 );
 // These are public client identifiers, never a service-account credential.
 const firebase =
@@ -48,12 +49,10 @@ export default {
   scheme: IS_DEV ? "subpager-dev" : "subpager",
   userInterfaceStyle: "automatic",
   ios: {
-    bundleIdentifier: IS_DEV
-      ? "com.subbyte.subpager.dev"
-      : "com.subbyte.subpager",
+    bundleIdentifier: appId,
   },
   android: {
-    package: androidPackage,
+    package: appId,
     googleServicesFile,
     predictiveBackGestureEnabled: false,
     blockedPermissions: [
@@ -64,7 +63,10 @@ export default {
   plugins: [
     "expo-router",
     "expo-notifications",
+    "./plugins/with-android-pager-notifications",
+    "./plugins/with-ios-pager-notifications",
     "expo-sqlite",
+    ["expo-localization", { supportedLocales }],
     ["expo-build-properties", { android: { usePrecompiledHeaders: true } }],
     [
       "expo-splash-screen",
@@ -78,5 +80,5 @@ export default {
     ["expo-dev-client", { addGeneratedScheme: IS_DEV }],
   ],
   experiments: { typedRoutes: true, reactCompiler: true },
-  extra: { staging: IS_DEV, eas: { projectId }, firebase },
+  extra: { eas: { projectId }, firebase },
 };

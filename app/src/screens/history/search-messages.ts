@@ -1,4 +1,4 @@
-import { formatMessageContent, formatRic } from "@/pager/format-message";
+import { formatPagerText, formatRic } from "@/pager/format-message";
 import type { PagerMessage, SpinEvent } from "@/pager/types";
 
 const normalize = (text: string) =>
@@ -16,7 +16,17 @@ export function indexMessages(
       return [
         message,
         normalize(
-          `${message.receptions.map((reception) => `${formatRic(reception.ric)} ${reception.unitName ?? ""}`).join(" ")} ${formatMessageContent(message.content) || "Tone-only call"} ${event?.title ?? ""} ${event?.description ?? ""} ${event?.municipality ?? ""} ${event?.category ?? ""}`,
+          [
+            ...message.receptions.flatMap(({ ric, unitName }) => [
+              formatRic(ric),
+              unitName,
+            ]),
+            formatPagerText(message.content),
+            event?.title,
+            event?.description,
+            event?.municipality,
+            event?.category,
+          ].join(" "),
         ),
       ];
     }),

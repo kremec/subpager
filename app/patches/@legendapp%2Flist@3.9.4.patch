@@ -1,0 +1,24 @@
+diff --git a/react-native.js b/react-native.js
+--- a/react-native.js
++++ b/react-native.js
+@@ -4891,7 +4891,7 @@
+ function getIdsInVisibleRange(state, range) {
+   var _a4, _b;
+   const idsInView = [];
+-  const firstVisibleAnchorIndex = (_a4 = range.firstFullyOnScreenIndex) != null ? _a4 : range.startNoBuffer;
++  const firstVisibleAnchorIndex = range.startNoBuffer;
+   if (firstVisibleAnchorIndex !== null && firstVisibleAnchorIndex !== void 0 && range.endNoBuffer !== null) {
+     for (let i = firstVisibleAnchorIndex; i <= range.endNoBuffer; i++) {
+       const id = (_b = state.idCache[i]) != null ? _b : getId(state, i);
+diff --git a/react-native.mjs b/react-native.mjs
+--- a/react-native.mjs
++++ b/react-native.mjs
+@@ -4870,7 +4870,7 @@
+ function getIdsInVisibleRange(state, range) {
+   var _a4, _b;
+   const idsInView = [];
+-  const firstVisibleAnchorIndex = (_a4 = range.firstFullyOnScreenIndex) != null ? _a4 : range.startNoBuffer;
++  const firstVisibleAnchorIndex = range.startNoBuffer;
+   if (firstVisibleAnchorIndex !== null && firstVisibleAnchorIndex !== void 0 && range.endNoBuffer !== null) {
+     for (let i = firstVisibleAnchorIndex; i <= range.endNoBuffer; i++) {
+       const id = (_b = state.idCache[i]) != null ? _b : getId(state, i);

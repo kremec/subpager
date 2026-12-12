@@ -2,11 +2,11 @@ import { type FC } from "react";
 
 import { Redirect, useLocalSearchParams } from "expo-router";
 
-import { useConnection } from "@/pager/connection-provider";
 import { SearchScreen } from "@/screens/search/search-screen";
+import { useConnectionStore } from "@/stores/connection-store";
 
 const SearchRoute: FC = () => {
-  const { approved } = useConnection();
+  const approved = useConnectionStore((state) => state.approved);
   const { spinPreview } = useLocalSearchParams<{ spinPreview?: string }>();
   if (!approved) return <Redirect href="/" />;
 

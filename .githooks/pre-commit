@@ -6,6 +6,9 @@ set -eu
   bun --check
   bunx --no-install oxfmt --check
   bunx --no-install oxlint src
+  # Let Doctor's Git checks discover the monorepo root from app/, also in worktrees.
+  unset GIT_DIR GIT_INDEX_FILE
+  bunx expo-doctor@latest
 )
 
 bun run --cwd server check

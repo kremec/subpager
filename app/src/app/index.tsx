@@ -2,12 +2,12 @@ import { type FC } from "react";
 
 import { useLocalSearchParams } from "expo-router";
 
-import { useConnection } from "@/pager/connection-provider";
 import { HistoryScreen } from "@/screens/history/history-screen";
 import { OnboardingScreen } from "@/screens/onboarding/onboarding-screen";
+import { useConnectionStore } from "@/stores/connection-store";
 
 const HistoryRoute: FC = () => {
-  const { approved } = useConnection();
+  const approved = useConnectionStore((state) => state.approved);
   const { spinPreview } = useLocalSearchParams<{ spinPreview?: string }>();
   if (!approved) return <OnboardingScreen />;
 

@@ -7,6 +7,7 @@ import { Typography } from "@/components/ui/typography";
 import { useMessageHistory } from "@/pager/use-message-history";
 import { HistoryHeader } from "@/screens/history/components/history-header";
 import { MessageList } from "@/screens/history/components/message-list";
+import { t } from "@/translation/use-translation";
 
 interface HistoryScreenProps {
   spinPreview?: boolean;
@@ -14,7 +15,7 @@ interface HistoryScreenProps {
 
 export const HistoryScreen: FC<HistoryScreenProps> = (props) => {
   const { spinPreview } = props;
-  const { messages, loading, syncVersion } = useMessageHistory();
+  const { messages, spinEvents, loading, syncVersion } = useMessageHistory();
   const list = useRef<LegendListRef>(null);
   const preservePosition = useRef(false);
 
@@ -32,11 +33,12 @@ export const HistoryScreen: FC<HistoryScreenProps> = (props) => {
           variant="caption"
           style={{ paddingHorizontal: 16, paddingBottom: 8 }}
         >
-          SPIN preview · Verified reports stored locally
+          {t("spinPreviewDescription")}
         </Typography>
       )}
       <MessageList
         messages={messages}
+        spinEvents={spinEvents}
         loading={loading}
         spinPreview={spinPreview}
         listRef={list}

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, mock, test } from "bun:test";
-import type { DependencyList, EffectCallback, ReactElement } from "react";
+import type { DependencyList } from "react";
 
 import type {
   CachedSync,
@@ -14,21 +14,11 @@ interface HistoryValue {
   loading: boolean;
   syncVersion: number;
 }
-type State =
-  | PagerMessage[]
-  | ReadonlyMap<string, SpinEvent>
-  | boolean
-  | number
-  | string
-  | undefined;
 const react = await import("react");
-const effects: EffectCallback[] = [];
-const states: State[] = [];
 const memos: {
   dependencies: DependencyList;
   value: PagerMessage[] | HistoryValue;
 }[] = [];
-let stateIndex = 0;
 let memoIndex = 0;
 let cleanup: (() => void) | undefined;
 let foreground: ((state: string) => void) | undefined;
@@ -36,6 +26,7 @@ let allowed = true;
 let uid = "test-device";
 let showTestMessages = true;
 let showVajaMessages = true;
+let disabledRegions: string[] = [];
 let saved: PagerMessage[] | null = null;
 let cacheFailure = false;
 const savedMessages: PagerMessage[][] = [];
@@ -54,19 +45,12 @@ let batchCursor = { seconds: 100, nanoseconds: 1 };
 
 mock.module("react", () => ({
   ...react,
-  useEffect: (effect: EffectCallback) => effects.push(effect),
-  useState: <T extends State>(initial?: T) => {
-    const index = stateIndex++;
-    if (!(index in states)) states[index] = initial;
-    return [
-      states[index] as T,
-      (next: T | ((value: T) => T)) => {
-        states[index] =
-          typeof next === "function" ? next(states[index] as T) : next;
-      },
-    ];
+  default: {
+    ...react.default,
+    useSyncExternalStore: (_subscribe: object, read: () => object) => read(),
+    useDebugValue: () => {},
+    useCallback: <T>(callback: T) => callback,
   },
-  useCallback: <T>(callback: T) => callback,
   useMemo: <T extends PagerMessage[] | HistoryValue>(
     factory: () => T,
     dependencies: DependencyList,
@@ -93,15 +77,18 @@ mock.module("react-native", () => ({
     },
   },
 }));
-mock.module("@/pager/connection-provider", () => ({
-  useConnection: () => ({
-    connection: allowed ? { uid } : null,
-    hasAccess: (value: string) => allowed && value === uid,
-    showTestMessages,
-    showVajaMessages,
-  }),
+const connection = () => ({
+  uid,
+  approved: allowed,
+  hasAccess: (value: string) => allowed && value === uid,
+  showTestMessages,
+  showVajaMessages,
+  disabledRegions,
+});
+mock.module("@/stores/connection-store", () => ({
+  useConnectionStore: Object.assign(connection, { getState: connection }),
 }));
-mock.module("@/db/pager-cache", () => ({
+mock.module("@/db/repositories/pager-repository", () => ({
   cachedSpinEvents: () => savedSpinEvents,
   cacheSpinEvent: (_uid: string, _id: string, event: SpinEvent | null) => {
     savedSpinReports.push(event);
@@ -144,16 +131,12 @@ mock.module("@/components/ui/toast", () => ({
   showErrorToast: (message: string) => errors.push(message),
 }));
 
-const { HistoryProvider } = await import("@/pager/history-provider");
+const { startHistory } = await import("@/pager/history-sync");
+const { useMessageHistory } = await import("@/pager/use-message-history");
 function render() {
-  stateIndex = 0;
   memoIndex = 0;
-  effects.length = 0;
-  // oxlint-disable-next-line react-hooks/rules-of-hooks -- Exercise captured effects without a native renderer.
-  const element = HistoryProvider({ children: null }) as ReactElement<{
-    value: HistoryValue;
-  }>;
-  return element.props.value;
+  // oxlint-disable-next-line react-hooks/rules-of-hooks -- Read the real store through the screen hook.
+  return useMessageHistory();
 }
 const message: PagerMessage = {
   id: "native-message-id",
@@ -164,11 +147,11 @@ const message: PagerMessage = {
 };
 
 beforeEach(() => {
-  states.length = 0;
   memos.length = 0;
   allowed = true;
   showTestMessages = true;
   showVajaMessages = true;
+  disabledRegions = [];
   uid = "test-device";
   saved = null;
   cacheFailure = false;
@@ -183,9 +166,7 @@ beforeEach(() => {
   errors.length = 0;
   queries.length = 0;
   batchCursor = { seconds: 100, nanoseconds: 1 };
-  render();
-  const result = effects[0]!();
-  if (typeof result === "function") cleanup = result;
+  cleanup = startHistory(allowed ? uid : null);
 });
 afterEach(() => {
   cleanup?.();
@@ -242,6 +223,38 @@ test("preferences hide case-insensitive substrings independently and restore eve
   expect(messagesAttached).toBe(1);
 });
 
+test("region filters hide individual units and order calls by the last visible reception without losing cached data", () => {
+  const koper = { ric: 1, region: "Koper", time: "2026-10-08T10:00:00Z" };
+  const celje = { ric: 2, region: "Celje", time: "2026-10-08T11:00:00Z" };
+  const ljubljana = {
+    ric: 3,
+    region: "Ljubljana",
+    time: "2026-10-08T12:00:00Z",
+  };
+  const mixed = { ...message, id: "mixed", receptions: [koper, ljubljana] };
+  const other = { ...message, id: "other", receptions: [celje] };
+  const messages = [
+    mixed,
+    other,
+    { ...message, id: "hidden", receptions: [ljubljana] },
+    { ...message, id: "legacy", receptions: [{ ric: 4, time: koper.time }] },
+    { ...message, id: "test", content: "TEST", receptions: [koper] },
+    { ...message, id: "drill", content: "VAJA", receptions: [celje] },
+  ];
+  onMessages?.(messages);
+  disabledRegions = ["Ljubljana", "unknown"];
+  showTestMessages = false;
+  showVajaMessages = false;
+  expect(render().messages).toEqual([other, { ...mixed, receptions: [koper] }]);
+  disabledRegions = ["Koper", "Celje", "Ljubljana", "unknown"];
+  expect(render().messages).toEqual([]);
+  disabledRegions = [];
+  expect(render().messages[0]).toEqual(mixed);
+  expect(render().messages).toHaveLength(4);
+  expect(savedMessages).toEqual([messages]);
+  expect(messagesAttached).toBe(1);
+});
+
 test("a later reception moves an old event above newer events", () => {
   const newer: PagerMessage = {
     ...message,
@@ -263,9 +276,7 @@ test("saved history remains visible until confirmed cloud data arrives", () => {
   cleanup?.();
   cleanup = undefined;
   saved = [message];
-  render();
-  const result = effects[0]!();
-  if (typeof result === "function") cleanup = result;
+  cleanup = startHistory(allowed ? uid : null);
   expect(render().messages).toEqual([message]);
   expect(render().loading).toBe(false);
   expect(messagesAttached).toBe(2);
@@ -275,8 +286,7 @@ test("unapproved devices do not subscribe to history", () => {
   cleanup?.();
   cleanup = undefined;
   allowed = false;
-  render();
-  effects[0]!();
+  cleanup = startHistory(null);
   expect(messagesAttached).toBe(1);
   expect(render().messages).toEqual([]);
 });
@@ -323,8 +333,7 @@ test("revocation hides history immediately and cleanup blocks late callbacks", (
   foreground?.("active");
   cleanup?.();
   cleanup = undefined;
-  render();
-  effects[0]!();
+  cleanup = startHistory(null);
   allowed = true;
   onMessages?.([message]);
   expect(render().messages).toEqual([]);
@@ -336,9 +345,7 @@ test("revocation hides history immediately and cleanup blocks late callbacks", (
 test("cache failures do not prevent live query updates", () => {
   cleanup?.();
   cacheFailure = true;
-  render();
-  const result = effects[0]!();
-  if (typeof result === "function") cleanup = result;
+  cleanup = startHistory(allowed ? uid : null);
   onMessages?.([message]);
   expect(render().messages).toEqual([message]);
   expect(render().loading).toBe(false);
@@ -358,8 +365,7 @@ test("approved identity changes hide previous history before the replacement eff
   previousMessages?.([message]);
   expect(savedMessages).toEqual([[message]]);
   cleanup?.();
-  const result = effects[0]!();
-  if (typeof result === "function") cleanup = result;
+  cleanup = startHistory(uid);
   const afterEffect = render();
   expect(afterEffect.messages).toEqual([replacement]);
 });
@@ -439,9 +445,7 @@ test("cached SPIN reports remain available offline and paused callbacks cannot r
   cleanup?.();
   saved = [{ ...message, spinEventId: spinEvent.id }];
   savedSpinEvents = [spinEvent];
-  render();
-  const result = effects[0]!();
-  if (typeof result === "function") cleanup = result;
+  cleanup = startHistory(allowed ? uid : null);
   expect(render().spinEvents.get(spinEvent.id)).toEqual(spinEvent);
   const stale = spinCallbacks.get(spinEvent.id);
   foreground?.("background");

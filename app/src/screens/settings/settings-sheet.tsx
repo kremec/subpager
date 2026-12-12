@@ -3,13 +3,18 @@ import { View } from "react-native";
 
 import { DeviceIdentity } from "@/components/device-identity";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
-import { Switch } from "@/components/ui/switch";
+import { Button } from "@/components/ui/button";
 import { showErrorToast } from "@/components/ui/toast";
 import { Typography } from "@/components/ui/typography";
-import { useConnection } from "@/pager/connection-provider";
-import { saveMessagePreference } from "@/pager/firebase";
-import type { MessagePreferences } from "@/pager/types";
+import {
+  type MessagePreference,
+  saveMessagePreference,
+} from "@/pager/firebase";
+import { SettingsSwitch } from "@/screens/settings/settings-switch";
+import { useConnectionStore } from "@/stores/connection-store";
 import { useTheme } from "@/theme/use-theme";
+import { t } from "@/translation/use-translation";
+import { regions } from "@shared/message-filters";
 
 interface SettingsSheetProps {
   visible: boolean;
@@ -19,20 +24,22 @@ interface SettingsSheetProps {
 export const SettingsSheet: FC<SettingsSheetProps> = (props) => {
   const { visible, onClose } = props;
   const theme = useTheme();
-  const { connection, serverTokenKnown, showTestMessages, showVajaMessages } =
-    useConnection();
+  const device = useConnectionStore();
+  const { uid, approved, registration, disabledRegions } = device;
+  const disabled = !approved || !registration;
+  const allEnabled = disabledRegions.length === 0;
   const savePreference = async (
-    preference: keyof MessagePreferences,
+    preference: MessagePreference,
     enabled: boolean,
   ) => {
-    if (!connection) return;
+    if (!uid || disabled) return;
     try {
-      await saveMessagePreference(connection.uid, preference, enabled);
+      await saveMessagePreference(uid, preference, enabled);
     } catch (error) {
       showErrorToast(
         error instanceof Error
-          ? `Could not save message settings: ${error.message}`
-          : "Could not save message settings.",
+          ? t("messageSettingsSaveError", { error: error.message })
+          : t("messageSettingsSaveFailed"),
       );
     }
   };
@@ -48,40 +55,50 @@ export const SettingsSheet: FC<SettingsSheetProps> = (props) => {
           gap: theme.spacing.lg,
         }}
       >
-        {(
-          [
-            {
-              preference: "showTestMessages",
-              label: "Show test messages and notifications",
-              enabled: showTestMessages,
-            },
-            {
-              preference: "showVajaMessages",
-              label: "Show drill messages and notifications",
-              enabled: showVajaMessages,
-            },
-          ] as const
-        ).map(({ preference, label, enabled }) => (
-          <View
-            key={preference}
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: theme.spacing.md,
-            }}
-          >
-            <Typography style={{ flex: 1 }}>{label}</Typography>
-            <Switch
-              accessibilityLabel={label}
-              value={enabled}
-              disabled={!connection || !serverTokenKnown}
-              onValueChange={(value) => {
-                void savePreference(preference, value);
-              }}
-            />
+        <Typography variant="titleSmall">
+          {t("feedAndNotifications")}
+        </Typography>
+        <View>
+          {(["showTestMessages", "showVajaMessages"] as const).map(
+            (preference) => (
+              <SettingsSwitch
+                key={preference}
+                label={t(preference)}
+                value={device[preference]}
+                disabled={disabled}
+                onValueChange={(value) =>
+                  void savePreference(preference, value)
+                }
+              />
+            ),
+          )}
+          <Typography variant="bodySmall" color={theme.colors.textSecondary}>
+            {t("selectedRegionsHint")}
+          </Typography>
+        </View>
+        <View>
+          <View style={{ flexDirection: "row", alignItems: "center" }}>
+            <Typography variant="bodyStrong" style={{ flex: 1 }}>
+              {t("dispatchRegions")}
+            </Typography>
+            <Button
+              variant="ghost"
+              disabled={disabled}
+              onPress={() => void savePreference("allRegions", !allEnabled)}
+            >
+              {allEnabled ? t("disableAll") : t("enableAll")}
+            </Button>
           </View>
-        ))}
+          {regions.map((region) => (
+            <SettingsSwitch
+              key={region}
+              label={region === "unknown" ? t("regionUnknown") : region}
+              value={!disabledRegions.includes(region)}
+              disabled={disabled}
+              onValueChange={(value) => void savePreference(region, value)}
+            />
+          ))}
+        </View>
         <DeviceIdentity />
       </View>
     </BottomSheet>

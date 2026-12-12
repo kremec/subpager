@@ -70,7 +70,10 @@ const event: SpinEvent = {
 };
 function render(report = event) {
   // oxlint-disable-next-line react-hooks/rules-of-hooks -- Inspect native content without a native renderer.
-  return SpinReport({ event: report }) as ReactElement<NodeProps>;
+  return SpinReport({
+    event: report,
+    onShare: mock(),
+  }) as ReactElement<NodeProps>;
 }
 beforeEach(() => {
   expanded = false;

@@ -6,17 +6,23 @@ Private pager history and Expo push notifications with Firebase anonymous Auth a
 
 ```sh
 bun install # from the repository root
+cd app
 bun --check
 bunx --no-install oxlint src
 bunx --no-install oxfmt --check
+bunx expo-doctor@latest
 bun test --isolate
 ```
 
-Use Bun. App routes in `src/app/` delegate to screens in `src/screens/`. Shared UI lives in `src/components/ui/`, SQLite in `src/db/`, and push registration in `src/notifications/`. Do not start another Metro server if one is running. Native dependency and permission changes require a new native build. Subpager blocks external storage read/write permissions. Firebase Auth persists the anonymous account in AsyncStorage.
+App routes in `src/app/` delegate to screens in `src/screens/`. Shared UI lives in `src/components/ui/`, Zustand stores in `src/stores/`, and push registration in `src/notifications/`. Firebase Auth persists the anonymous account in AsyncStorage. The stores keep live state in memory; Drizzle stores offline history, approval and confirmed preferences in `subpager-cache.db`.
 
-Bun applies the checked-in MaskedView manifest patch during installation. EAS uses the uploaded `google-services.json` when present so local and cloud builds use the same Firebase client file for fingerprinting.
+After changing `src/db/schema.ts`, run `bunx --no-install drizzle-kit generate --name <name>` from `app/` and check in the generated files under `drizzle/`. The bootstrap hook runs migrations before reading cached approval. Bun applies the same Drizzle patch as Subcycle and Subsocial to release one-time SQLite statements.
 
-Bun also patches LegendList 3.6.0 to update Fabric content dimensions through React alongside row positions and the scroll anchor. Separate animated dimension updates caused a brief Android feed jump when filters changed. The patch also anchors the first partly visible row, so expanding its SPIN report grows downward instead of keeping the following row in place. Keep this patch until upstream fixes both behaviors; check expansion, scrolling and scrolled filter toggles before removing it.
+Do not start another Metro server if one is running. Native dependency and permission changes require a new native build. Subpager blocks external storage read/write permissions.
+
+EAS uses the uploaded `google-services.json` when present so local and cloud builds use the same Firebase client file for fingerprinting.
+
+Bun patches LegendList 3.9.4 to anchor the first partly visible row, so expanding its SPIN report grows downward instead of keeping the following row in place. Fabric content sizing is now handled upstream. Check expansion, scrolling and scrolled filter toggles before removing the anchor patch.
 
 ## Firebase setup
 
@@ -28,7 +34,7 @@ Deploy rules and indexes from the repository root after signing into the Firebas
 bunx firebase-tools deploy --only firestore --project subpager-subbyte
 ```
 
-`firestore.rules` permits a device to read its own approval. Only approved devices can read messages and linked reports or register their own Expo token. Clients can update their own push token and the boolean `showTestMessages` and `showVajaMessages` preferences; they cannot change approval or labels, write messages or access the private RIC catalog or jobs. Both preferences default to enabled. Disabling one hides events whose message content contains `test` or `vaja`, respectively, without regard to case, and excludes the device from matching push notifications, including queued sends. Confirmed preferences are cached for offline history. The receiver uses the official Firebase Admin SDK with a private service account. See the receiver README for configuration.
+`firestore.rules` permits a device to read its own approval. Only approved devices can read messages and linked reports or register their own Expo token. Clients can update their own push token, the `androidPagerRows` capability, `disabledRegions` and the boolean `showTestMessages` and `showVajaMessages` preferences; they cannot change approval or labels, write messages or access the private RIC catalog or jobs. All dispatch regions (ReCO) are enabled by default, including Unassigned for units without a known region. Disabling a region hides its unit rows in the feed, search, shared text and notification titles. Calls with no selected units disappear. The two content switches apply across all selected regions and default to enabled. Disabling one hides events whose message content contains `test` or `vaja`, respectively, without regard to case, and excludes the device from matching push notifications, including queued sends. Confirmed preferences are cached for offline history. The receiver uses the official Firebase Admin SDK with a private service account. See the receiver README for configuration.
 
 The app creates an anonymous account and displays its ID in onboarding and settings. Run these commands from `../server/`:
 

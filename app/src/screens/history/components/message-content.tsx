@@ -5,31 +5,37 @@ import { openURL } from "expo-linking";
 
 import { showErrorToast } from "@/components/ui/toast";
 import { Typography } from "@/components/ui/typography";
-import { formatMessageContent } from "@/pager/format-message";
+import { formatMessageContent, formatPagerText } from "@/pager/format-message";
 import { messageLocation } from "@/pager/message-location";
 import type { PagerMessage } from "@/pager/types";
+import { t } from "@/translation/use-translation";
 
 interface MessageContentProps {
   message: PagerMessage;
+  onShare: () => void;
 }
 
 export const MessageContent: FC<MessageContentProps> = (props) => {
-  const { message } = props;
+  const { message, onShare } = props;
   const span = messageLocation(message);
   return (
-    <Typography style={{ lineHeight: 23 }}>
-      {!span && (formatMessageContent(message.content) || "Tone-only call")}
+    <Typography>
+      {!span && formatPagerText(message.content)}
       {span && formatMessageContent(span.before)}
       {span && (
         <Text
           accessibilityRole="link"
-          accessibilityLabel={`Open ${span.location} in Google Maps`}
+          accessibilityLabel={t("openMap", { location: span.location })}
           style={{ textDecorationLine: "underline" }}
           onPress={(event) => {
             event.stopPropagation();
             void openURL(span.url).catch(() =>
-              showErrorToast("Could not open Google Maps."),
+              showErrorToast(t("openMapFailed")),
             );
+          }}
+          onLongPress={(event) => {
+            event.stopPropagation();
+            onShare();
           }}
         >
           {formatMessageContent(span.location)}

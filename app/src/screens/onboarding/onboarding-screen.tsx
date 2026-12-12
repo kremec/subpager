@@ -5,11 +5,12 @@ import { DeviceIdentity } from "@/components/device-identity";
 import { Button } from "@/components/ui/button";
 import { Screen } from "@/components/ui/screen";
 import { Typography } from "@/components/ui/typography";
-import { useConnection } from "@/pager/connection-provider";
+import { useConnectionStore } from "@/stores/connection-store";
 import { useTheme } from "@/theme/use-theme";
+import { t } from "@/translation/use-translation";
 
 export const OnboardingScreen: FC = () => {
-  const { error, retry } = useConnection();
+  const { error, retry } = useConnectionStore();
   const theme = useTheme();
   return (
     <Screen
@@ -22,7 +23,7 @@ export const OnboardingScreen: FC = () => {
       <View
         style={{ flex: 1, width: "100%", maxWidth: 420, alignSelf: "center" }}
       >
-        <Typography variant="title">subpager</Typography>
+        <Typography variant="title">{t("appName")}</Typography>
         <ScrollView
           showsVerticalScrollIndicator={false}
           style={{ flex: 1 }}
@@ -35,14 +36,14 @@ export const OnboardingScreen: FC = () => {
         >
           <View style={{ gap: theme.spacing.sm }}>
             <Typography variant="display" style={{ letterSpacing: -0.5 }}>
-              Connect your device
+              {t("onboardingTitle")}
             </Typography>
             <Typography color={theme.colors.textSecondary}>
-              Share your device ID; approval opens the feed automatically.
+              {t("onboardingDescription")}
             </Typography>
           </View>
           <DeviceIdentity />
-          {error && <Button onPress={retry}>Retry connection</Button>}
+          {error && <Button onPress={retry}>{t("retryConnection")}</Button>}
         </ScrollView>
       </View>
     </Screen>

@@ -6,28 +6,31 @@ import { openURL } from "expo-linking";
 import { Icon, IconName } from "@/components/ui/icon";
 import { showErrorToast } from "@/components/ui/toast";
 import { Typography } from "@/components/ui/typography";
-import { formatReceivedAt } from "@/pager/format-message";
+import {
+  formatReceivedAt,
+  formatSpinReport,
+  spinEventUrl,
+  spinMapUrl,
+} from "@/pager/format-message";
 import type { SpinEvent } from "@/pager/types";
 import { useTheme } from "@/theme/use-theme";
+import { t } from "@/translation/use-translation";
 
 interface SpinReportProps {
   event: SpinEvent;
+  onShare: () => void;
 }
 
 export const SpinReport: FC<SpinReportProps> = (props) => {
-  const { event } = props;
+  const { event, onShare } = props;
   const theme = useTheme();
   const [expanded, setExpanded] = useState(false);
-  const location = event.municipality || event.category || event.title;
-  const description = event.description.trim();
-  const hasDescription =
-    !!description &&
-    description.toLocaleLowerCase() !==
-      event.municipality?.trim().toLocaleLowerCase();
-  const hasCoordinates = event.latitude != null && event.longitude != null;
+  const { location, description } = formatSpinReport(event);
+  const hasDescription = !!description;
+  const mapUrl = spinMapUrl(event);
   const Header = hasDescription ? Pressable : View;
   const open = (url: string) => {
-    void openURL(url).catch(() => showErrorToast("Could not open link."));
+    void openURL(url).catch(() => showErrorToast(t("openLinkFailed")));
   };
   return (
     <View
@@ -40,13 +43,14 @@ export const SpinReport: FC<SpinReportProps> = (props) => {
         accessibilityRole={hasDescription ? "button" : undefined}
         accessibilityLabel={
           hasDescription
-            ? `${expanded ? "Hide" : "Show"} SPIN report for ${location}`
+            ? t(expanded ? "spinHide" : "spinShow", { location })
             : undefined
         }
         accessibilityState={hasDescription ? { expanded } : undefined}
         onPress={
           hasDescription ? () => setExpanded((value) => !value) : undefined
         }
+        onLongPress={hasDescription ? onShare : undefined}
         style={{
           padding: theme.spacing.md,
           paddingBottom: hasDescription ? theme.spacing.md : 0,
@@ -76,9 +80,7 @@ export const SpinReport: FC<SpinReportProps> = (props) => {
             paddingHorizontal: theme.spacing.md,
           }}
         >
-          <Typography style={{ lineHeight: 23 }}>
-            {event.description}
-          </Typography>
+          <Typography>{description}</Typography>
         </View>
       )}
       {(!hasDescription || expanded) && (
@@ -93,10 +95,9 @@ export const SpinReport: FC<SpinReportProps> = (props) => {
         >
           <Pressable
             accessibilityRole="link"
-            accessibilityLabel={`${location}: open SPIN event`}
-            onPress={() =>
-              open(`https://spin3.sos112.si/javno/zemljevid/${event.id}`)
-            }
+            accessibilityLabel={t("spinOpen", { location })}
+            onPress={() => open(spinEventUrl(event.id))}
+            onLongPress={onShare}
             hitSlop={{ top: 6, bottom: 6 }}
             style={({ pressed }) => ({
               minWidth: 44,
@@ -112,15 +113,12 @@ export const SpinReport: FC<SpinReportProps> = (props) => {
               SPIN
             </Typography>
           </Pressable>
-          {hasCoordinates && (
+          {mapUrl && (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`${location}: open approximate location`}
-              onPress={() =>
-                open(
-                  `https://www.google.com/maps/search/?api=1&query=${event.latitude},${event.longitude}`,
-                )
-              }
+              accessibilityLabel={t("spinOpenMap", { location })}
+              onPress={() => open(mapUrl)}
+              onLongPress={onShare}
               hitSlop={{ top: 6, bottom: 6 }}
               style={({ pressed }) => ({
                 minWidth: 44,

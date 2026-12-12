@@ -7,6 +7,7 @@ const { resolve } = require("node:path");
 
 /** @type {import("expo/metro-config").MetroConfig} */
 const config = getDefaultConfig(__dirname);
+config.resolver.sourceExts.push("sql");
 config.watchFolders.push(resolve(__dirname, "../shared"));
 
 module.exports = config;

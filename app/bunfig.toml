@@ -1,0 +1,5 @@
+[loader]
+".sql" = "text"
+
+[test]
+preload = ["./test/translation.ts"]

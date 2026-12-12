@@ -3,6 +3,7 @@ import { ActivityIndicator, View } from "react-native";
 
 import { Typography } from "@/components/ui/typography";
 import { useTheme } from "@/theme/use-theme";
+import { t } from "@/translation/use-translation";
 
 export const AppLoadingScreen: FC = () => {
   const theme = useTheme();
@@ -18,7 +19,7 @@ export const AppLoadingScreen: FC = () => {
       }}
     >
       <ActivityIndicator color={theme.colors.accent} />
-      <Typography variant="bodySmall">Loading</Typography>
+      <Typography variant="bodySmall">{t("loading")}</Typography>
     </View>
   );
 };

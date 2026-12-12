@@ -2,7 +2,7 @@
   "$schema": "../node_modules/oxfmt/configuration_schema.json",
   "printWidth": 80,
   "sortImports": {
-    "internalPattern": ["@/", "@shared/"],
+    "internalPattern": ["@/", "@drizzle/", "@shared/"],
     "customGroups": [
       {
         "groupName": "react",

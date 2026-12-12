@@ -1,102 +1,83 @@
-import { type FC, type RefObject, useMemo } from "react";
+import { type FC } from "react";
 import { View } from "react-native";
 
-import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
+import { LegendList } from "@legendapp/list/react-native";
 
+import { Icon, IconName } from "@/components/ui/icon";
+import { IconButton } from "@/components/ui/icon-button";
 import { Typography } from "@/components/ui/typography";
-import { previewSpinEvent } from "@/pager/spin-preview-data";
-import type { PagerMessage } from "@/pager/types";
-import { useMessageHistory } from "@/pager/use-message-history";
 import { MessageRow } from "@/screens/history/components/message-row";
 import {
-  indexMessages,
-  searchMessages,
-} from "@/screens/history/search-messages";
+  type MessageListOptions,
+  useMessageList,
+} from "@/screens/history/use-message-list";
 import { useTheme } from "@/theme/use-theme";
+import { t } from "@/translation/use-translation";
 
-interface MessageListProps {
-  messages: PagerMessage[];
+interface MessageListProps extends MessageListOptions {
   loading?: boolean;
-  query?: string;
-  spinPreview?: boolean;
-  listRef?: RefObject<LegendListRef | null>;
-  onScrollBeginDrag?: () => void;
 }
 
 export const MessageList: FC<MessageListProps> = (props) => {
-  const {
-    messages: receivedMessages,
-    loading = false,
-    query,
-    spinPreview = false,
-    listRef,
-    onScrollBeginDrag,
-  } = props;
+  const { loading = false, query } = props;
   const theme = useTheme();
-  const { spinEvents: savedSpinEvents } = useMessageHistory();
-  const { messages, spinEvents } = useMemo(() => {
-    if (!__DEV__ || !spinPreview)
-      return { messages: receivedMessages, spinEvents: savedSpinEvents };
-    const events = new Map(savedSpinEvents);
-    const messages = receivedMessages.map((message) => {
-      if (message.spinEventId) return message;
-      const event = previewSpinEvent(message);
-      if (!event) return message;
-      events.set(event.id, event);
-      return { ...message, spinEventId: event.id };
-    });
-    return { messages, spinEvents: events };
-  }, [receivedMessages, savedSpinEvents, spinPreview]);
-  const searching = query !== undefined;
-  const index = useMemo(
-    () => (searching ? indexMessages(messages, spinEvents) : undefined),
-    [messages, spinEvents, searching],
-  );
-  const filtered = useMemo(
-    () => (index && query?.trim() ? searchMessages(index, query) : messages),
-    [messages, index, query],
-  );
-  let emptyMessage = "No messages yet.";
-  if (loading) emptyMessage = "Loading messages…";
-  if (query?.trim()) emptyMessage = "No matching messages";
+  const { listProps, spinEvents, showBackToTop, scrollToTop } =
+    useMessageList(props);
+  let emptyMessage = loading ? t("feedLoading") : t("feedNoMessages");
+  if (query?.trim()) emptyMessage = t("feedNoMatches");
 
   return (
-    <LegendList
-      ref={listRef}
-      style={{ flex: 1 }}
-      data={filtered}
-      recycleItems
-      extraData={spinEvents}
-      keyExtractor={(message) => message.id}
-      renderItem={({ item }) => (
-        <MessageRow
-          message={item}
-          spinEvent={
-            item.spinEventId ? spinEvents.get(item.spinEventId) : undefined
-          }
-        />
-      )}
-      maintainVisibleContentPosition={!searching}
-      onScrollBeginDrag={onScrollBeginDrag}
-      keyboardShouldPersistTaps="handled"
-      keyboardDismissMode="on-drag"
-      showsVerticalScrollIndicator
-      indicatorStyle={theme.themeName === "dark" ? "white" : "black"}
-      contentContainerStyle={{ flexGrow: 1 }}
-      ListEmptyComponent={
-        <View
+    <View style={{ flex: 1 }}>
+      <LegendList
+        {...listProps}
+        renderItem={({ item }) => (
+          <MessageRow
+            message={item}
+            spinEvent={
+              item.spinEventId ? spinEvents.get(item.spinEventId) : undefined
+            }
+          />
+        )}
+        recycleItems
+        scrollEventThrottle={16}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        showsVerticalScrollIndicator
+        indicatorStyle={theme.themeName === "dark" ? "white" : "black"}
+        contentContainerStyle={{ flexGrow: 1, paddingBottom: theme.spacing.xl }}
+        ListEmptyComponent={
+          <View
+            style={{
+              flex: 1,
+              alignItems: "center",
+              justifyContent: "center",
+              paddingHorizontal: theme.spacing.xl,
+              paddingBottom: 80,
+            }}
+          >
+            <Typography variant="titleSmall" style={{ textAlign: "center" }}>
+              {emptyMessage}
+            </Typography>
+          </View>
+        }
+      />
+      {showBackToTop && (
+        <IconButton
+          onPress={scrollToTop}
           style={{
-            flex: searching ? 1 : undefined,
-            padding: theme.spacing.lg,
-            alignItems: searching ? "center" : undefined,
-            justifyContent: searching ? "center" : undefined,
+            position: "absolute",
+            top: theme.spacing.sm,
+            alignSelf: "center",
+            width: "auto",
+            paddingHorizontal: theme.spacing.md,
+            flexDirection: "row",
+            gap: theme.spacing.xs,
           }}
         >
-          <Typography color={theme.colors.textSecondary}>
-            {emptyMessage}
-          </Typography>
-        </View>
-      }
-    />
+          <Icon name={IconName.ARROW_UP} size={18} color={theme.colors.text} />
+          <Typography>{t("feedBackToTop")}</Typography>
+        </IconButton>
+      )}
+    </View>
   );
 };

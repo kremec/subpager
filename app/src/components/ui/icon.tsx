@@ -1,6 +1,7 @@
 import { type ComponentType, type FC } from "react";
 
 import {
+  IconArrowUp,
   IconCheck,
   IconChevronDown,
   IconChevronUp,
@@ -9,11 +10,11 @@ import {
   IconDots,
   IconMapPin,
   IconSearch,
-  IconX,
 } from "@tabler/icons-react-native";
 import type { IconProps } from "@tabler/icons-react-native";
 
 export enum IconName {
+  ARROW_UP = "arrow-up",
   CHECK = "check",
   CHEVRON_DOWN = "chevron-down",
   CHEVRON_UP = "chevron-up",
@@ -22,10 +23,10 @@ export enum IconName {
   DOTS = "dots",
   MAP_PIN = "map-pin",
   SEARCH = "search",
-  X = "x",
 }
 
 const icons = {
+  [IconName.ARROW_UP]: IconArrowUp,
   [IconName.CHECK]: IconCheck,
   [IconName.CHEVRON_DOWN]: IconChevronDown,
   [IconName.CHEVRON_UP]: IconChevronUp,
@@ -34,7 +35,6 @@ const icons = {
   [IconName.DOTS]: IconDots,
   [IconName.MAP_PIN]: IconMapPin,
   [IconName.SEARCH]: IconSearch,
-  [IconName.X]: IconX,
 } satisfies Record<IconName, ComponentType<IconProps>>;
 
 interface AppIconProps extends IconProps {

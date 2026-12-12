@@ -1,0 +1,24 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.pagernotifications'
+version = '1.0.0'
+
+android {
+  namespace 'expo.modules.pagernotifications'
+}
+
+dependencies {
+  // Use the same artifact Expo autolinks, including when it uses the prebuilt AAR.
+  def notifications = gradle.expoGradle.config.allProjects.find { it.name == 'expo-notifications' }
+  if (notifications.usePublication) {
+    def artifact = notifications.publication
+    implementation "${artifact.groupId}:${artifact.artifactId}:${artifact.version}"
+  } else {
+    implementation project(':expo-notifications')
+  }
+  implementation 'androidx.core:core:1.17.0'
+  implementation 'com.google.firebase:firebase-messaging:25.0.1'
+}

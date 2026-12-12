@@ -21,10 +21,10 @@
   },
   "packageManager": "bun@1.4.4",
   "overrides": {
-    "expo-server": "~58.1.0"
+    "expo-server": "~58.1.1"
   },
   "patchedDependencies": {
-    "@react-native-masked-view/masked-view@0.3.2": "app/patches/@react-native-masked-view%2Fmasked-view@0.3.2.patch",
-    "@legendapp/list@3.6.0": "app/patches/@legendapp%2Flist@3.6.0.patch"
+    "@legendapp/list@3.9.4": "app/patches/@legendapp%2Flist@3.9.4.patch",
+    "drizzle-orm@0.45.4": "app/patches/drizzle-orm@0.45.4.patch"
   }
 }

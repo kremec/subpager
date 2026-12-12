@@ -3,11 +3,11 @@ import { beforeEach, expect, mock, test } from "bun:test";
 import type {
   CachedSync,
   MessageChanges,
-  MessagePreferences,
   PagerMessage,
   SpinEvent,
   SyncTimestamp,
 } from "@/pager/types";
+import { regions } from "@shared/message-filters";
 
 type MessageDocument = Omit<PagerMessage, "receptions"> & {
   receptions?: PagerMessage["receptions"];
@@ -39,7 +39,15 @@ const orders: [string, string | undefined][] = [];
 const filters: [string, string, SyncTimestamp][] = [];
 const writes: {
   path: string;
-  data: { expoPushToken?: string | null } & Partial<MessagePreferences>;
+  data: {
+    expoPushToken?: string | null;
+    androidPagerRows?: boolean;
+    showTestMessages?: boolean;
+    showVajaMessages?: boolean;
+    disabledRegions?:
+      | { add: readonly string[] }
+      | { remove: readonly string[] };
+  };
 }[] = [];
 const paths: string[] = [];
 const initial: CachedSync = {
@@ -81,6 +89,8 @@ mock.module("firebase/auth", () => ({
   getReactNativePersistence: () => ({}),
 }));
 mock.module("firebase/firestore", () => ({
+  arrayRemove: (...items: string[]) => ({ remove: items }),
+  arrayUnion: (...items: string[]) => ({ add: items }),
   getFirestore: () => ({}),
   collection: (_db: object, name: string) => name,
   orderBy: (field: string, direction?: string) => {
@@ -111,7 +121,7 @@ mock.module("firebase/firestore", () => ({
   doc: (_db: object, collection: string, uid: string) => `${collection}/${uid}`,
   setDoc: async (
     path: string,
-    data: { expoPushToken?: string | null } & Partial<MessagePreferences>,
+    data: (typeof writes)[number]["data"],
     options: { merge: boolean },
   ) => {
     expect(options).toEqual({ merge: true });
@@ -422,13 +432,21 @@ test("message snapshots carry unit names, provisional links, and later confirmat
 
 test("user tokens are scoped to Firebase UID, preserve approval fields and can be explicitly cleared", async () => {
   await registerDevice("firebase-device", "ExpoPushToken[test]");
-  await registerDevice("firebase-device", null);
+  await registerDevice("firebase-device", "ExpoPushToken[test]", true);
+  await registerDevice("firebase-device", null, false);
   expect(writes).toEqual([
     {
       path: "users/firebase-device",
       data: { expoPushToken: "ExpoPushToken[test]" },
     },
-    { path: "users/firebase-device", data: { expoPushToken: null } },
+    {
+      path: "users/firebase-device",
+      data: { expoPushToken: "ExpoPushToken[test]", androidPagerRows: true },
+    },
+    {
+      path: "users/firebase-device",
+      data: { expoPushToken: null, androidPagerRows: false },
+    },
   ]);
 });
 
@@ -438,6 +456,20 @@ test("each message preference merges only its own field into the user's document
   expect(writes).toEqual([
     { path: "users/firebase-device", data: { showTestMessages: false } },
     { path: "users/firebase-device", data: { showVajaMessages: true } },
+  ]);
+});
+
+test("region switches add or remove only the requested regions atomically", async () => {
+  await saveMessagePreference("firebase-device", "Koper", false);
+  await saveMessagePreference("firebase-device", "unknown", true);
+  await saveMessagePreference("firebase-device", "allRegions", false);
+  await saveMessagePreference("firebase-device", "allRegions", true);
+  const path = "users/firebase-device";
+  expect(writes).toEqual([
+    { path, data: { disabledRegions: { add: ["Koper"] } } },
+    { path, data: { disabledRegions: { remove: ["unknown"] } } },
+    { path, data: { disabledRegions: { add: regions } } },
+    { path, data: { disabledRegions: { remove: regions } } },
   ]);
 });
 

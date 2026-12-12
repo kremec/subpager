@@ -25,6 +25,7 @@ afterAll(() => {
 let opens = 0;
 let failOpen = true;
 mock.module("expo-sqlite", () => ({
+  addDatabaseChangeListener: () => {},
   openDatabaseSync: () => {
     opens++;
     if (failOpen) throw new Error("Cache unavailable");
@@ -34,8 +35,16 @@ mock.module("expo-sqlite", () => ({
       closeSync: () => opened.close(),
       execSync: (sql: string) => opened.exec(sql),
       withTransactionSync: (task: () => void) => opened.transaction(task)(),
-      runSync: (sql: string, ...params: SQLQueryBindings[]) =>
-        opened.query(sql).run(...params),
+      prepareSync: (sql: string) => {
+        const statement = opened.prepare(sql);
+        return {
+          executeSync: (params: SQLQueryBindings[]) => statement.run(...params),
+          executeForRawResultSync: (params: SQLQueryBindings[]) => ({
+            getAllSync: () => statement.values(...params),
+          }),
+          finalizeSync: () => statement.finalize(),
+        };
+      },
       getFirstSync: <T>(sql: string, ...params: SQLQueryBindings[]) =>
         opened.query<T, SQLQueryBindings[]>(sql).get(...params),
       getAllSync: <T>(sql: string, ...params: SQLQueryBindings[]) =>
@@ -48,8 +57,8 @@ mock.module("expo-sqlite", () => ({
   },
 }));
 
+const { initializeDatabase, deleteCache } = await import("@/db/client");
 const {
-  initializeDatabase,
   cachedApproval,
   cacheApproval,
   cachedMessagePreferences,
@@ -59,11 +68,11 @@ const {
   cacheMessages,
   cachedSpinEvents,
   cacheSpinEvent,
-} = await import("@/db/pager-cache");
+} = await import("@/db/repositories/pager-repository");
 
-test("optional storage opens lazily and can retry after an opening failure", () => {
+test("optional storage opens lazily and can retry after an opening failure", async () => {
   expect(opens).toBe(0);
-  expect(initializeDatabase).toThrow("Cache unavailable");
+  await expect(initializeDatabase()).rejects.toThrow("Cache unavailable");
   failOpen = false;
 });
 
@@ -82,7 +91,7 @@ test.each([
   { name: "cache after monthly test removal", spinColumns: true, version: 6 },
 ])(
   "$name preserves history and refreshes links only when needed",
-  (fixture) => {
+  async (fixture) => {
     const catalogMarker = "Old local catalog";
     const existing = new Database(databasePath);
     existing.exec(`
@@ -166,23 +175,27 @@ test.each([
     existing.close();
 
     expect(readFileSync(databasePath).includes(catalogMarker)).toBe(true);
-    initializeDatabase();
+    await initializeDatabase();
     expect(readFileSync(databasePath).includes(catalogMarker)).toBe(false);
     expect(cachedMessagePreferences("existing-device")).toEqual({
       showTestMessages: true,
       showVajaMessages: true,
+      disabledRegions: [],
     });
     cacheMessagePreferences("existing-device", {
       showTestMessages: false,
       showVajaMessages: true,
+      disabledRegions: ["Ljubljana", "unknown"],
     });
     expect(cachedMessagePreferences("existing-device")).toEqual({
       showTestMessages: false,
       showVajaMessages: true,
+      disabledRegions: ["Ljubljana", "unknown"],
     });
     expect(cachedMessagePreferences("another-device")).toEqual({
       showTestMessages: true,
       showVajaMessages: true,
+      disabledRegions: [],
     });
     expect(cachedMessages("existing-device")).toEqual(
       [message, ...staleMessages]
@@ -206,7 +219,7 @@ test.each([
           : { seconds: 0, nanoseconds: 0 },
     });
     expect(sqlite!.query("PRAGMA user_version").get()).toEqual({
-      user_version: 6,
+      user_version: 7,
     });
     expect(
       sqlite!
@@ -243,12 +256,11 @@ test.each([
       cursor,
     });
 
-    sqlite!.exec("PRAGMA query_only = ON");
-    cacheApproval("existing-device", false);
+    deleteCache();
   },
 );
 
-test("the old JSON cache migrates into columns without losing offline history", () => {
+test("the old JSON cache migrates into columns without losing offline history", async () => {
   const legacy = new Database(databasePath);
   legacy.exec(`CREATE TABLE history (
     slot INTEGER PRIMARY KEY,
@@ -271,7 +283,7 @@ test("the old JSON cache migrates into columns without losing offline history", 
   );
   legacy.close();
 
-  initializeDatabase();
+  await initializeDatabase();
   expect(cachedApproval("legacy-device")).toBe(true);
   expect(cachedMessages("legacy-device")).toEqual([
     { ...message, location: null },
@@ -550,15 +562,16 @@ test("identity changes isolate snapshots and revocation removes approval and all
   expect(cachedMessages("new-device")).toBeNull();
 });
 
-test("failed SQL revocation deletes the cache file without clearing another identity", () => {
+test("failed SQL revocation deletes the cache file without clearing another identity", async () => {
   cacheApproval("revoked-device", true);
   cacheMessages("revoked-device", [message]);
   sqlite!.exec("PRAGMA query_only = ON");
   cacheApproval("other-device", false);
   expect(cachedApproval("revoked-device")).toBe(true);
   expect(existsSync(databasePath)).toBe(true);
-  cacheApproval("revoked-device", false);
-  expect(existsSync(databasePath)).toBe(false);
+  const oldDatabase = sqlite;
+  await cacheApproval("revoked-device", false);
+  expect(sqlite).not.toBe(oldDatabase);
   expect(cachedApproval("revoked-device")).toBe(false);
   expect(cachedMessages("revoked-device")).toBeNull();
   cacheApproval("new-device", true);

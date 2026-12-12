@@ -13,6 +13,8 @@ import {
   initializeAuth,
 } from "firebase/auth";
 import {
+  arrayRemove,
+  arrayUnion,
   collection,
   doc,
   getFirestore,
@@ -27,17 +29,18 @@ import {
 import type {
   CachedSync,
   MessageChanges,
-  MessagePreferences,
   PagerMessage,
   SpinEvent,
   SyncTimestamp,
 } from "@/pager/types";
+import { t } from "@/translation/use-translation";
+import { type Region, regions } from "@shared/message-filters";
 
 export function getFirebase() {
   const config = Constants.expoConfig?.extra
     ?.firebase as FirebaseOptions | null;
   if (!config?.apiKey || !config.projectId || !config.appId)
-    throw new Error("Firebase is not configured for this build.");
+    throw new Error(t("firebaseNotConfigured"));
   const existing = getApps().length > 0;
   const app = existing ? getApp() : initializeApp(config);
   const auth = existing
@@ -160,26 +163,49 @@ export function watchMessages(
   );
 }
 
+export interface PushRegistration {
+  expoPushToken: string | null;
+  androidPagerRows: boolean;
+}
+
 export async function registerDevice(
   uid: string,
   expoPushToken: string | null,
+  androidPagerRows?: boolean,
 ) {
   const { database } = getFirebase();
   // setDoc resolves after server acknowledgement, including when a write starts offline.
-  await setDoc(doc(database, "users", uid), { expoPushToken }, { merge: true });
+  await setDoc(
+    doc(database, "users", uid),
+    {
+      expoPushToken,
+      ...(androidPagerRows === undefined ? {} : { androidPagerRows }),
+    },
+    { merge: true },
+  );
 }
+
+export type MessagePreference =
+  | "showTestMessages"
+  | "showVajaMessages"
+  | Region
+  | "allRegions";
 
 export async function saveMessagePreference(
   uid: string,
-  preference: keyof MessagePreferences,
+  preference: MessagePreference,
   enabled: boolean,
 ) {
   const { database } = getFirebase();
-  await setDoc(
-    doc(database, "users", uid),
-    { [preference]: enabled },
-    { merge: true },
-  );
+  const user = doc(database, "users", uid);
+  if (preference === "showTestMessages" || preference === "showVajaMessages")
+    return setDoc(user, { [preference]: enabled }, { merge: true });
+
+  const selected = preference === "allRegions" ? regions : [preference];
+  const disabledRegions = enabled
+    ? arrayRemove(...selected)
+    : arrayUnion(...selected);
+  return setDoc(user, { disabledRegions }, { merge: true });
 }
 
 export function watchSpinEvent(

@@ -2,6 +2,8 @@ import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import type { DevicePushToken, ExpoPushTokenOptions } from "expo-notifications";
 import type { EffectCallback } from "react";
 
+import type { PushRegistration } from "@/pager/firebase";
+
 const effects: EffectCallback[] = [];
 let nativeToken: DevicePushToken = { type: "android", data: "first" };
 let tokenListener: ((token: DevicePushToken) => void) | undefined;
@@ -11,8 +13,12 @@ let conversionCalls = 0;
 let failWrites = 0;
 let granted = true;
 let approved = true;
+let platform: "android" | "ios" = "android";
+let nativePagerRows = false;
+let categoryError = false;
 let serverTokenKnown = true;
 let serverToken: string | null | undefined = null;
+let serverPagerRows = false;
 let permissionLookup: (() => Promise<void>) | undefined;
 let tokenLookup: (() => Promise<void>) | undefined;
 let response: {
@@ -23,20 +29,31 @@ let response: {
 let clearedResponses = 0;
 const openedRoutes: string[] = [];
 const writes: (string | null)[] = [];
+const capabilityWrites: (boolean | undefined)[] = [];
+const categories: string[] = [];
 const failures: string[] = [];
-const statuses: string[] = [];
 let writeAcknowledgement: (() => Promise<void>) | undefined;
 
 mock.module("react", () => ({
   useEffect: (effect: EffectCallback) => effects.push(effect),
 }));
 mock.module("react-native", () => ({
-  Platform: { OS: "android" },
+  Platform: {
+    get OS() {
+      return platform;
+    },
+  },
   AppState: {
     addEventListener: (_event: string, listener: (state: string) => void) => {
       appStateListener = listener;
       return { remove: () => (appStateListener = undefined) };
     },
+  },
+}));
+mock.module("expo", () => ({
+  requireOptionalNativeModule: (name: string) => {
+    expect(name).toBe("PagerNotifications");
+    return nativePagerRows ? {} : null;
   },
 }));
 mock.module("expo-constants", () => ({
@@ -55,6 +72,14 @@ mock.module("expo-notifications", () => ({
     clearedResponses++;
   },
   setNotificationChannelAsync: async () => {},
+  setNotificationCategoryAsync: async (
+    identifier: string,
+    actions: object[],
+  ) => {
+    expect(actions).toEqual([]);
+    categories.push(identifier);
+    if (categoryError) throw new Error("Category setup failed");
+  },
   getPermissionsAsync: async () => {
     await permissionLookup?.();
     return { granted, canAskAgain: false };
@@ -73,24 +98,32 @@ mock.module("expo-notifications", () => ({
     return { remove: () => (tokenListener = undefined) };
   },
 }));
-mock.module("@/pager/connection-provider", () => ({
-  useConnection: () => ({
-    connection: approved ? { uid: "test-device" } : null,
-    pushStatus: "",
-    serverTokenKnown,
-    getRegisteredToken: () => serverToken,
-    confirmRegisteredToken: (uid: string, token: string | null) => {
+mock.module("@/stores/connection-store", () => ({
+  useConnectionStore: () => ({
+    uid: "test-device",
+    approved,
+    registration: serverTokenKnown ? {} : undefined,
+    getPushRegistration: () =>
+      serverToken === undefined
+        ? undefined
+        : { expoPushToken: serverToken, androidPagerRows: serverPagerRows },
+    confirmPushRegistration: (uid: string, registration: PushRegistration) => {
       expect(uid).toBe("test-device");
-      serverToken = token;
+      serverToken = registration.expoPushToken;
+      serverPagerRows = registration.androidPagerRows;
     },
-    setPushStatus: (status: string) => statuses.push(status),
   }),
 }));
 mock.module("@/pager/firebase", () => ({
-  registerDevice: async (uid: string, token: string | null) => {
+  registerDevice: async (
+    uid: string,
+    token: string | null,
+    androidPagerRows?: boolean,
+  ) => {
     expect(uid).toBe("test-device");
     await writeAcknowledgement?.();
     writes.push(token);
+    capabilityWrites.push(androidPagerRows);
     if (failWrites > 0) {
       failWrites--;
       throw new Error("Registration failed");
@@ -123,15 +156,20 @@ function emitToken(value: string) {
 beforeEach(() => {
   effects.length = 0;
   writes.length = 0;
+  capabilityWrites.length = 0;
+  categories.length = 0;
   failures.length = 0;
-  statuses.length = 0;
   writeAcknowledgement = undefined;
   conversionCalls = 0;
   failWrites = 0;
   granted = true;
   approved = true;
+  platform = "android";
+  nativePagerRows = false;
+  categoryError = false;
   serverTokenKnown = true;
   serverToken = null;
+  serverPagerRows = false;
   permissionLookup = undefined;
   tokenLookup = undefined;
   response = null;
@@ -177,12 +215,12 @@ test("push success waits for server acknowledgement of queued writes", async () 
       acknowledge = resolve;
     });
   await mount();
-  expect(statuses).not.toContain("Push notifications registered");
+  expect(serverToken).toBeNull();
   expect(writes).toEqual([]);
   writeAcknowledgement = undefined;
   acknowledge();
   await settle();
-  expect(statuses).toContain("Push notifications registered");
+  expect(serverToken).toBe("ExpoPushToken[first]");
   expect(writes).toEqual(["ExpoPushToken[first]"]);
 });
 
@@ -327,7 +365,44 @@ test("unchanged tokens on a cold start do not write", async () => {
   serverToken = "ExpoPushToken[first]";
   await mount();
   expect(writes).toEqual([]);
-  expect(statuses).toContain("Push notifications registered");
+  expect(conversionCalls).toBeGreaterThan(0);
+});
+
+test("Android advertises compiled notification rows even when the token is unchanged", async () => {
+  serverToken = "ExpoPushToken[first]";
+  nativePagerRows = true;
+  await mount();
+  appStateListener?.("active");
+  await settle();
+  expect(writes).toEqual(["ExpoPushToken[first]"]);
+  expect(capabilityWrites).toEqual([true]);
+});
+
+test("an Android build without the renderer clears a previously advertised capability", async () => {
+  serverToken = "ExpoPushToken[first]";
+  serverPagerRows = true;
+  await mount();
+  appStateListener?.("active");
+  await settle();
+  expect(writes).toEqual(["ExpoPushToken[first]"]);
+  expect(capabilityWrites).toEqual([false]);
+});
+
+test("iOS registers the expanded notification category without advertising Android rows", async () => {
+  platform = "ios";
+  await mount();
+  expect(categories).toEqual(["pager-units"]);
+  expect(writes).toEqual(["ExpoPushToken[first]"]);
+  expect(capabilityWrites).toEqual([undefined]);
+});
+
+test("iOS still registers standard push when expanded notification setup fails", async () => {
+  platform = "ios";
+  categoryError = true;
+  await mount();
+  expect(writes).toEqual(["ExpoPushToken[first]"]);
+  expect(serverToken).toBe("ExpoPushToken[first]");
+  expect(failures).toContain("Could not enable expanded notifications.");
 });
 
 test("registration waits for the existing user listener to confirm the server token", async () => {

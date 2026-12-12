@@ -6,11 +6,12 @@ import { setStringAsync } from "expo-clipboard";
 import { Icon, IconName } from "@/components/ui/icon";
 import { showErrorToast } from "@/components/ui/toast";
 import { Typography } from "@/components/ui/typography";
-import { useConnection } from "@/pager/connection-provider";
+import { useConnectionStore } from "@/stores/connection-store";
 import { useTheme } from "@/theme/use-theme";
+import { t } from "@/translation/use-translation";
 
 export const DeviceIdentity: FC = () => {
-  const { uid } = useConnection();
+  const uid = useConnectionStore((state) => state.uid);
   const theme = useTheme();
   const [copied, setCopied] = useState(false);
 
@@ -20,7 +21,7 @@ export const DeviceIdentity: FC = () => {
       await setStringAsync(uid);
       setCopied(true);
     } catch {
-      showErrorToast("Could not copy device ID. Try again.");
+      showErrorToast(t("deviceIdCopyFailed"));
     }
   }
 
@@ -28,7 +29,7 @@ export const DeviceIdentity: FC = () => {
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={
-        copied ? "Device ID copied" : `Copy device ID ${uid ?? ""}`
+        copied ? t("deviceIdCopied") : t("deviceIdCopy", { uid: uid ?? "" })
       }
       accessibilityState={{ disabled: !uid }}
       disabled={!uid}
@@ -48,7 +49,9 @@ export const DeviceIdentity: FC = () => {
           : theme.colors.surface,
       })}
     >
-      <Typography style={{ includeFontPadding: false }}>Device ID</Typography>
+      <Typography style={{ includeFontPadding: false }}>
+        {t("deviceId")}
+      </Typography>
       <Typography
         variant="bodySmall"
         color={theme.colors.textSecondary}
@@ -61,7 +64,7 @@ export const DeviceIdentity: FC = () => {
           includeFontPadding: false,
         }}
       >
-        {uid ?? "Creating…"}
+        {uid ?? t("deviceIdCreating")}
       </Typography>
       <Icon
         name={copied ? IconName.CHECK : IconName.COPY}
