@@ -14,7 +14,6 @@ interface ConnectionState {
   preferences: MessagePreferences;
   uid: string | null;
   approved: boolean;
-  ready: boolean;
   error: string | null;
   attempt: number;
   registration?: PushRegistration;
@@ -24,7 +23,6 @@ const initialState: ConnectionState = {
   preferences: defaultPreferences,
   uid: null,
   approved: false,
-  ready: false,
   error: null,
   attempt: 0,
 };

@@ -88,10 +88,7 @@ module.exports = function withIosPagerNotifications(config) {
     await mkdir(directory, { recursive: true });
     await Promise.all(
       [source, plist].map((file) =>
-        copyFile(
-          join(__dirname, "pager-notifications-ios", file),
-          join(directory, file),
-        ),
+        copyFile(join(__dirname, "ios", file), join(directory, file)),
       ),
     );
     return config;

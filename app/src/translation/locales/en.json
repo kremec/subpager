@@ -2,7 +2,6 @@
   "appName": "subpager",
   "loading": "Loading…",
   "back": "Back",
-  "retry": "Retry",
   "onboardingTitle": "Connect your device",
   "onboardingDescription": "Share your device ID; approval opens the feed automatically.",
   "retryConnection": "Retry connection",

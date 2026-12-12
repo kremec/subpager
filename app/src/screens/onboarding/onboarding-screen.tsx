@@ -10,6 +10,7 @@ import { useTheme } from "@/theme/use-theme";
 import { t } from "@/translation/use-translation";
 
 export const OnboardingScreen: FC = () => {
+  const uid = useConnectionStore((state) => state.uid);
   const error = useConnectionStore((state) => state.error);
   const retry = useConnectionStore((state) => state.retry);
   const theme = useTheme();
@@ -40,10 +41,10 @@ export const OnboardingScreen: FC = () => {
               {t("onboardingTitle")}
             </Typography>
             <Typography color={theme.colors.textSecondary}>
-              {t("onboardingDescription")}
+              {error ?? t("onboardingDescription")}
             </Typography>
           </View>
-          <DeviceIdentity />
+          {!!uid && <DeviceIdentity />}
           {error && <Button onPress={retry}>{t("retryConnection")}</Button>}
         </ScrollView>
       </View>

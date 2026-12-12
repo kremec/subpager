@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { AppState } from "react-native";
 
 import { showErrorToast } from "@/components/ui/toast";
@@ -8,43 +8,41 @@ import { startHistory } from "@/pager/history-sync";
 import { useConnectionStore } from "@/stores/connection-store";
 
 export function useAppBootstrap() {
-  const ready = useConnectionStore((state) => state.ready);
+  const [migrated, setMigrated] = useState(false);
+  const attempt = useConnectionStore((state) => state.attempt);
   const uid = useConnectionStore((state) => state.uid);
   const approved = useConnectionStore((state) => state.approved);
   const error = useConnectionStore((state) => state.error);
   const retry = useConnectionStore((state) => state.retry);
-  const attempt = useConnectionStore((state) => state.attempt);
   const approvedUid = approved ? uid : null;
 
   useEffect(() => {
-    let active = true;
-    let stopConnection: (() => void) | undefined;
+    if (migrated) return startConnection();
 
+    let active = true;
     void migrateDatabase()
       .then(() => {
-        if (active) stopConnection = startConnection();
+        if (active) setMigrated(true);
       })
       .catch((error: Error) => {
-        if (active)
-          useConnectionStore.setState({ ready: true, error: error.message });
+        if (active) useConnectionStore.setState({ error: error.message });
       });
 
     return () => {
       active = false;
-      stopConnection?.();
     };
-  }, [attempt]);
+  }, [migrated, attempt]);
 
   useEffect(() => startHistory(approvedUid), [approvedUid]);
 
   useEffect(() => {
     if (!error) return;
-    showErrorToast(error);
+    if (approved) showErrorToast(error);
     const listener = AppState.addEventListener("change", (state) => {
       if (state === "active") retry();
     });
     return () => listener.remove();
-  }, [error, retry]);
+  }, [approved, error, retry]);
 
-  return { ready, uid, approved, error, retry };
+  return { ready: !!uid || error !== null };
 }

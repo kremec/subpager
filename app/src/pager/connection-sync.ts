@@ -41,7 +41,6 @@ export function startConnection() {
           uid: nextUid,
           approved: !!saved,
           preferences: saved ?? defaultPreferences,
-          ready: true,
           registration: undefined,
           error: nextUid ? null : t("deviceUnavailable"),
         });
@@ -114,7 +113,6 @@ export function startConnection() {
       set({
         error:
           failure instanceof Error ? failure.message : t("connectionFailed"),
-        ready: true,
       });
     }
   }
