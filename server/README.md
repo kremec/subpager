@@ -282,7 +282,4 @@ Numeric RIC remains the transmitted destination address and can filter history. 
 bun run check
 bun run lint
 bun run format:check
-bun test
 ```
-
-Tests use temporary directories, generated inputs, simulated native processes and mocked SDK operations. They verify atomic outbox recovery, stable retry IDs, upload ordering, replay isolation, recording boundaries and process cleanup. They do not prove RF coverage or real phone delivery and do not install drivers or start host services.

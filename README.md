@@ -11,7 +11,6 @@ One repository for the Expo mobile app, Bun radio receiver and Firebase configur
 ```sh
 bun install
 sh .githooks/pre-commit
-bun run test          # server tests
 ```
 
 `bun install` registers the pre-commit checks for both workspaces. Run it in the main checkout, since Git resolves the included config relative to `.git/config`. If this clone previously used `core.hooksPath = .githooks`, remove that old registration once with `git config --local --unset core.hooksPath '^\.githooks$'` after `git hook list pre-commit` shows `subpager-quality`.

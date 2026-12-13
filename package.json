@@ -9,7 +9,6 @@
     "start": "bun run --cwd app start:staging",
     "server:start": "bun run --cwd server start",
     "server:deploy": "bun run --cwd server deploy",
-    "test": "bun run --cwd server test",
     "prepare": "git config --local include.path ../.githooks/.gitconfig"
   },
   "engines": {
