@@ -73,7 +73,7 @@ export default {
   plugins: [
     "expo-router",
     "expo-notifications",
-    "./modules/pager-notifications/app.plugin.js",
+    "./plugins/pager-notifications-ios",
     "expo-sqlite",
     ["expo-localization", { supportedLocales }],
     ["expo-build-properties", { android: { usePrecompiledHeaders: true } }],
