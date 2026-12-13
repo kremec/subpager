@@ -81,12 +81,7 @@ export function startConnection() {
               error: null,
             });
             try {
-              const reset = cacheApproval(
-                nextUid,
-                approvedByServer ? preferences : null,
-              );
-              if (reset)
-                void reset.catch(() => showErrorToast(t("settingsSaveFailed")));
+              cacheApproval(nextUid, approvedByServer ? preferences : null);
             } catch {
               showErrorToast(
                 approvedByServer

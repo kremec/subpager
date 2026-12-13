@@ -45,7 +45,7 @@ bun run member:revoke FIREBASE_DEVICE_ID
 
 User approval, labels and push tokens share `users/{uid}` as `approved`, `label` and `expoPushToken`. Existing Firebase identities retain their ID. Convex identities do not grant Firebase access. Reinstalling or clearing app data can require a new approval.
 
-Online, the app waits for server-confirmed approval before syncing history. Offline, it permits saved history only for the same previously approved Firebase UID. A server-confirmed revocation clears saved history and dismisses notifications. An offline phone retains its cache until it reconnects and observes revocation.
+Online, the app waits for server-confirmed approval before syncing history. Offline, it permits saved history only for the same previously approved Firebase UID. When the phone receives a revocation, it removes offline approval before clearing history and dismissing notifications. If history cleanup fails, the next approval clears the old rows before granting offline access.
 
 ## History and locations
 

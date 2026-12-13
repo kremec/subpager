@@ -1,7 +1,6 @@
 import { eq, inArray } from "drizzle-orm";
 
-import { db, resetDatabase } from "@/db/client";
-import { migrateDatabase } from "@/db/database-migration";
+import { db } from "@/db/client";
 import {
   approvalTable,
   messagesTable,
@@ -30,35 +29,28 @@ export function cacheApproval(
   uid: string,
   preferences: MessagePreferences | null,
 ) {
-  try {
-    const owner = db
-      .select({ uid: approvalTable.uid })
-      .from(approvalTable)
-      .get();
-    if (preferences && owner?.uid === uid) {
-      db.update(approvalTable)
-        .set(preferences)
-        .where(eq(approvalTable.uid, uid))
-        .run();
-      return;
-    }
-    if (!preferences && owner?.uid !== uid) return;
-    db.transaction((transaction) => {
-      transaction.delete(messagesTable).run();
-      transaction.delete(spinEventsTable).run();
-      transaction.delete(syncStateTable).run();
-      transaction.delete(approvalTable).run();
-      if (preferences)
-        transaction
-          .insert(approvalTable)
-          .values({ uid, ...preferences })
-          .run();
-    });
-  } catch (error) {
-    if (preferences) throw error;
-    resetDatabase();
-    return migrateDatabase();
+  const owner = db.select({ uid: approvalTable.uid }).from(approvalTable).get();
+  if (preferences && owner?.uid === uid) {
+    db.update(approvalTable)
+      .set(preferences)
+      .where(eq(approvalTable.uid, uid))
+      .run();
+    return;
   }
+  if (!preferences && owner?.uid !== uid) return;
+
+  // A failed history cleanup must not roll back revocation.
+  if (owner) db.delete(approvalTable).run();
+  db.transaction((transaction) => {
+    transaction.delete(messagesTable).run();
+    transaction.delete(spinEventsTable).run();
+    transaction.delete(syncStateTable).run();
+    if (preferences)
+      transaction
+        .insert(approvalTable)
+        .values({ uid, ...preferences })
+        .run();
+  });
 }
 
 export function cachedHistory(uid: string) {
