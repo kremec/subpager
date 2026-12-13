@@ -8,7 +8,7 @@ import { HistoryHeader } from "@/screens/history/components/history-header";
 import { MessageList } from "@/screens/history/components/message-list";
 
 export const HistoryScreen: FC = () => {
-  const { messages, spinEvents, loading, syncVersion } = useMessageHistory();
+  const { messages, loading, syncVersion } = useMessageHistory();
   const list = useRef<LegendListRef>(null);
   const preservePosition = useRef(false);
 
@@ -23,7 +23,6 @@ export const HistoryScreen: FC = () => {
       <HistoryHeader />
       <MessageList
         messages={messages}
-        spinEvents={spinEvents}
         loading={loading}
         listRef={list}
         onScrollBeginDrag={() => {

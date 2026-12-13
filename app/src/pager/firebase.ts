@@ -19,7 +19,6 @@ import {
   doc,
   getFirestore,
   onSnapshot,
-  orderBy,
   query,
   setDoc,
   Timestamp,
@@ -29,7 +28,6 @@ import {
 import type {
   MessageChanges,
   PagerMessage,
-  SpinEvent,
   SyncTimestamp,
 } from "@/pager/types";
 import { t } from "@/translation/use-translation";
@@ -56,102 +54,54 @@ export function watchMessages(
   failure: (error: Error) => void,
 ) {
   const { database } = getFirebase();
+  const events = collection(database, "pagerEvents");
+  let cursor = since
+    ? new Timestamp(since.seconds, since.nanoseconds)
+    : new Timestamp(0, 0);
+  const feed = since ? query(events, where("updatedAt", ">=", cursor)) : events;
   let first = true;
-  let cursor = since ?? { seconds: 0, nanoseconds: 0 };
-  const confirmedIds = new Set<string>();
   return onSnapshot(
-    since
-      ? query(
-          collection(database, "messages"),
-          where(
-            "updatedAt",
-            ">=",
-            new Timestamp(cursor.seconds, cursor.nanoseconds),
-          ),
-          orderBy("updatedAt"),
-        )
-      : collection(database, "messages"),
+    feed,
     { includeMetadataChanges: true },
     (snapshot) => {
       if (snapshot.metadata.fromCache) {
-        // docChanges compares against cached snapshots too. Replay their confirmed result.
+        // Replay the complete query when the server confirms the cached snapshot.
         first = true;
         return;
       }
-      const changes = snapshot.docChanges();
       const documents = first
         ? snapshot.docs
-        : changes
+        : snapshot
+            .docChanges()
             .filter((change) => change.type !== "removed")
             .map((change) => change.doc);
-      const deletedIds: string[] = [];
-      const messages = documents.flatMap((item) => {
+      if (!first && !documents.length) return;
+      const messages: PagerMessage[] = [];
+      const removedIds: string[] = [];
+      // The server retains deletion markers so offline devices can catch up.
+      for (const item of documents) {
         const data = item.data() as Omit<PagerMessage, "id"> & {
-          updatedAt?: SyncTimestamp;
+          updatedAt: Timestamp;
           deleted?: boolean;
         };
-        const { updatedAt, deleted } = data;
-        if (
-          updatedAt &&
-          (updatedAt.seconds > cursor.seconds ||
-            (updatedAt.seconds === cursor.seconds &&
-              updatedAt.nanoseconds > cursor.nanoseconds))
-        )
-          cursor = {
-            seconds: updatedAt.seconds,
-            nanoseconds: updatedAt.nanoseconds,
-          };
-        if (deleted === true) {
-          deletedIds.push(item.id);
-          return [];
-        }
-        return [
-          {
+        if (data.updatedAt > cursor) cursor = data.updatedAt;
+        if (data.deleted) removedIds.push(item.id);
+        else
+          messages.push({
             id: item.id,
             receptions: data.receptions,
-            function: data.function,
-            type: data.type,
             content: data.content,
-            ...(data.location !== undefined && { location: data.location }),
-            ...(data.spinEventId !== undefined && {
-              spinEventId: data.spinEventId,
-            }),
-            ...(data.spinMatchStatus !== undefined && {
-              spinMatchStatus: data.spinMatchStatus,
-            }),
-          },
-        ];
-      });
-      const presentIds = first
-        ? new Set(documents.map((item) => item.id))
-        : null;
-      const removedIds = [
-        ...new Set([
-          ...deletedIds,
-          ...(presentIds
-            ? [...confirmedIds].filter((id) => !presentIds.has(id))
-            : changes
-                .filter((change) => change.type === "removed")
-                .map((change) => change.doc.id)),
-        ]),
-      ];
-      if (first || messages.length || removedIds.length) {
-        if (
-          !success({
-            messages,
-            removedIds,
-            cursor,
-            reset: first && !since,
-          })
-        ) {
-          first = true;
-          return;
-        }
-        // Keep failed removals in this set so the next replay retries them.
-        for (const id of removedIds) confirmedIds.delete(id);
-        for (const message of messages) confirmedIds.add(message.id);
+            location: data.location ?? null,
+            spinEvent: data.spinEvent ?? null,
+          });
       }
-      first = false;
+      const { seconds, nanoseconds } = cursor;
+      first = !success({
+        messages,
+        removedIds,
+        cursor: { seconds, nanoseconds },
+        reset: first && !since,
+      });
     },
     failure,
   );
@@ -193,22 +143,4 @@ export async function saveMessagePreference(
     ? arrayRemove(...selected)
     : arrayUnion(...selected);
   return setDoc(user, { disabledRegions }, { merge: true });
-}
-
-export function watchSpinEvent(
-  id: string,
-  success: (event: SpinEvent | null) => void,
-  failure: (error: Error) => void,
-) {
-  const { database } = getFirebase();
-  return onSnapshot(
-    doc(database, "spinEvents", id),
-    { includeMetadataChanges: true },
-    (snapshot) => {
-      if (snapshot.metadata.fromCache) return;
-      const data = snapshot.data() as Omit<SpinEvent, "id"> | undefined;
-      success(data ? { ...data, id: snapshot.id } : null);
-    },
-    failure,
-  );
 }

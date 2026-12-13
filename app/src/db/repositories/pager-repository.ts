@@ -1,124 +1,35 @@
-import { eq, inArray } from "drizzle-orm";
+import { inArray } from "drizzle-orm";
 
 import { db } from "@/db/client";
-import {
-  approvalTable,
-  messagesTable,
-  spinEventsTable,
-  syncStateTable,
-} from "@/db/schema";
-import type {
-  MessageChanges,
-  MessagePreferences,
-  SpinEvent,
-} from "@/pager/types";
+import { eventsTable, syncStateTable } from "@/db/schema";
+import type { MessageChanges } from "@/pager/types";
 
-export function cachedApproval(uid: string): MessagePreferences | undefined {
-  return db
-    .select({
-      showTestMessages: approvalTable.showTestMessages,
-      showVajaMessages: approvalTable.showVajaMessages,
-      disabledRegions: approvalTable.disabledRegions,
-    })
-    .from(approvalTable)
-    .where(eq(approvalTable.uid, uid))
-    .get();
-}
-
-export function cacheApproval(
-  uid: string,
-  preferences: MessagePreferences | null,
-) {
-  const owner = db.select({ uid: approvalTable.uid }).from(approvalTable).get();
-  if (preferences && owner?.uid === uid) {
-    db.update(approvalTable)
-      .set(preferences)
-      .where(eq(approvalTable.uid, uid))
-      .run();
-    return;
-  }
-  if (!preferences && owner?.uid !== uid) return;
-
-  // A failed history cleanup must not roll back revocation.
-  if (owner) db.delete(approvalTable).run();
+export function clearHistory() {
   db.transaction((transaction) => {
-    transaction.delete(messagesTable).run();
-    transaction.delete(spinEventsTable).run();
+    transaction.delete(eventsTable).run();
     transaction.delete(syncStateTable).run();
-    if (preferences)
-      transaction
-        .insert(approvalTable)
-        .values({ uid, ...preferences })
-        .run();
   });
 }
 
-export function cachedHistory(uid: string) {
-  if (!cachedApproval(uid)) return;
-  const messages = db.select().from(messagesTable).all();
-  const spinEvents = db
-    .select()
-    .from(spinEventsTable)
-    .where(
-      inArray(
-        spinEventsTable.id,
-        db.select({ id: messagesTable.spinEventId }).from(messagesTable),
-      ),
-    )
-    .all();
-  const cursor = db
-    .select({
-      seconds: syncStateTable.seconds,
-      nanoseconds: syncStateTable.nanoseconds,
-    })
-    .from(syncStateTable)
-    .get();
-  return { messages, spinEvents, cursor };
+export function cachedHistory() {
+  const cursor = db.select().from(syncStateTable).get();
+  const messages = db.select().from(eventsTable).all();
+  return { messages, cursor };
 }
 
-export function cacheSpinEvent(
-  uid: string,
-  id: string,
-  event: SpinEvent | null,
-) {
-  if (!cachedApproval(uid)) return;
-  if (!event) {
-    db.delete(spinEventsTable).where(eq(spinEventsTable.id, id)).run();
-    return;
-  }
-  const row = {
-    ...event,
-    id,
-    municipality: event.municipality ?? null,
-    category: event.category ?? null,
-    reportedAtLocal: event.reportedAtLocal ?? null,
-    latitude: event.latitude ?? null,
-    longitude: event.longitude ?? null,
-  };
-  db.insert(spinEventsTable)
-    .values(row)
-    .onConflictDoUpdate({ target: spinEventsTable.id, set: row })
-    .run();
-}
-
-export function cacheMessages(uid: string, changes: MessageChanges) {
-  if (!cachedApproval(uid)) return false;
+export function cacheMessages(changes: MessageChanges) {
   db.transaction((transaction) => {
-    if (changes.reset) transaction.delete(messagesTable).run();
-    for (const id of changes.removedIds) {
-      transaction.delete(messagesTable).where(eq(messagesTable.id, id)).run();
-    }
-    for (const message of changes.messages) {
-      const row = {
-        ...message,
-        location: message.location ?? null,
-        spinEventId: message.spinEventId ?? null,
-        spinMatchStatus: message.spinMatchStatus ?? null,
-      };
+    if (changes.reset) transaction.delete(eventsTable).run();
+    else if (changes.removedIds.length)
       transaction
-        .insert(messagesTable)
-        .values(row)
-        .onConflictDoUpdate({ target: messagesTable.id, set: row })
+        .delete(eventsTable)
+        .where(inArray(eventsTable.id, changes.removedIds))
+        .run();
+    for (const message of changes.messages) {
+      transaction
+        .insert(eventsTable)
+        .values(message)
+        .onConflictDoUpdate({ target: eventsTable.id, set: message })
         .run();
     }
     transaction
@@ -127,5 +38,4 @@ export function cacheMessages(uid: string, changes: MessageChanges) {
       .onConflictDoUpdate({ target: syncStateTable.slot, set: changes.cursor })
       .run();
   });
-  return true;
 }

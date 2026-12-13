@@ -2,7 +2,7 @@ import { type RefObject, useMemo, useRef, useState } from "react";
 
 import { type LegendListRef } from "@legendapp/list/react-native";
 
-import type { PagerMessage, SpinEvent } from "@/pager/types";
+import type { PagerMessage } from "@/pager/types";
 import {
   indexMessages,
   searchMessages,
@@ -10,20 +10,13 @@ import {
 
 export interface MessageListOptions {
   messages: PagerMessage[];
-  spinEvents: ReadonlyMap<string, SpinEvent>;
   query?: string;
   listRef: RefObject<LegendListRef | null>;
   onScrollBeginDrag?: () => void;
 }
 
 export function useMessageList(options: MessageListOptions) {
-  const {
-    messages,
-    spinEvents,
-    query,
-    listRef: list,
-    onScrollBeginDrag,
-  } = options;
+  const { messages, query, listRef: list, onScrollBeginDrag } = options;
   const [scrollScope, setScrollScope] = useState({ query });
   // Revisiting a query starts a new scroll history.
   if (scrollScope.query !== query) setScrollScope({ query });
@@ -32,8 +25,8 @@ export function useMessageList(options: MessageListOptions) {
 
   const searching = query !== undefined;
   const index = useMemo(
-    () => (searching ? indexMessages(messages, spinEvents) : undefined),
-    [messages, spinEvents, searching],
+    () => (searching ? indexMessages(messages) : undefined),
+    [messages, searching],
   );
   const filtered = useMemo(
     () => (index && query?.trim() ? searchMessages(index, query) : messages),
@@ -66,7 +59,6 @@ export function useMessageList(options: MessageListOptions) {
     listProps: {
       ref: list,
       data: filtered,
-      extraData: spinEvents,
       keyExtractor: (message: PagerMessage) => message.id,
       onViewableItemsChanged,
       onScroll,

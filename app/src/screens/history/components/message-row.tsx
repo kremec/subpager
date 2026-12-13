@@ -12,7 +12,7 @@ import {
   spinMapUrl,
 } from "@/pager/format-message";
 import { messageLocation } from "@/pager/message-location";
-import type { PagerMessage, SpinEvent } from "@/pager/types";
+import type { PagerMessage } from "@/pager/types";
 import { MessageContent } from "@/screens/history/components/message-content";
 import { SpinReport } from "@/screens/history/components/spin-report";
 import { useTheme } from "@/theme/use-theme";
@@ -20,13 +20,12 @@ import { t } from "@/translation/use-translation";
 
 interface MessageRowProps {
   message: PagerMessage;
-  spinEvent?: SpinEvent;
 }
 
 export const MessageRow: FC<MessageRowProps> = (props) => {
-  const { message, spinEvent } = props;
+  const { message } = props;
   const theme = useTheme();
-  const { receptions } = message;
+  const { receptions, spinEvent } = message;
   const share = () => {
     const sections = [formatPagerText(message.content)];
     if (receptions.length > 0) {

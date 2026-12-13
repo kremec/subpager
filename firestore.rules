@@ -31,11 +31,7 @@ service cloud.firestore {
             && request.resource.data.expoPushToken.matches('(Expo|Exponent)PushToken\\[.+\\]')));
     }
 
-    match /messages/{id} {
-      allow read: if approved();
-    }
-
-    match /spinEvents/{id} {
+    match /pagerEvents/{id} {
       allow read: if approved();
     }
   }

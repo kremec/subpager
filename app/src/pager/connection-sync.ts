@@ -4,15 +4,12 @@ import { onAuthStateChanged, signInAnonymously } from "firebase/auth";
 import { doc, onSnapshot } from "firebase/firestore";
 
 import { showErrorToast } from "@/components/ui/toast";
-import {
-  cacheApproval,
-  cachedApproval,
-} from "@/db/repositories/pager-repository";
 import { getFirebase } from "@/pager/firebase";
 import {
   defaultPreferences,
   useConnectionStore,
 } from "@/stores/connection-store";
+import { useSettingsStore } from "@/stores/settings-store";
 import { t } from "@/translation/use-translation";
 
 export function startConnection() {
@@ -31,12 +28,8 @@ export function startConnection() {
         if (cancelled) return;
         unsubscribeMember?.();
         const nextUid = user?.uid ?? null;
-        let saved;
-        try {
-          if (nextUid) saved = cachedApproval(nextUid);
-        } catch {
-          showErrorToast(t("approvalReadFailed"));
-        }
+        const { approval, saveApproval } = useSettingsStore.getState();
+        const saved = approval?.uid === nextUid ? approval.preferences : null;
         set({
           uid: nextUid,
           approved: !!saved,
@@ -81,7 +74,9 @@ export function startConnection() {
               error: null,
             });
             try {
-              cacheApproval(nextUid, approvedByServer ? preferences : null);
+              saveApproval(
+                approvedByServer ? { uid: nextUid, preferences } : null,
+              );
             } catch {
               showErrorToast(
                 approvedByServer

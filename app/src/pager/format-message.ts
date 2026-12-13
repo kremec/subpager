@@ -1,5 +1,5 @@
-import type { SpinEvent } from "@/pager/types";
 import { t } from "@/translation/use-translation";
+import type { SpinEvent } from "@shared/pager-event";
 
 const receivedAtFormatter = new Intl.DateTimeFormat("en-GB", {
   dateStyle: "short",

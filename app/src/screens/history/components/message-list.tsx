@@ -19,7 +19,7 @@ interface MessageListProps extends MessageListOptions {
 }
 
 export const MessageList: FC<MessageListProps> = (props) => {
-  const { loading, query, spinEvents } = props;
+  const { loading, query } = props;
   const theme = useTheme();
   const { listProps, showBackToTop, scrollToTop } = useMessageList(props);
   let emptyMessage = loading ? t("feedLoading") : t("feedNoMessages");
@@ -29,14 +29,7 @@ export const MessageList: FC<MessageListProps> = (props) => {
     <View style={{ flex: 1 }}>
       <LegendList
         {...listProps}
-        renderItem={({ item }) => (
-          <MessageRow
-            message={item}
-            spinEvent={
-              item.spinEventId ? spinEvents.get(item.spinEventId) : undefined
-            }
-          />
-        )}
+        renderItem={({ item }) => <MessageRow message={item} />}
         recycleItems
         scrollEventThrottle={16}
         keyboardShouldPersistTaps="handled"

@@ -16,7 +16,7 @@ import { t } from "@/translation/use-translation";
 
 export const SearchScreen: FC = () => {
   const theme = useTheme();
-  const { messages, spinEvents, loading } = useMessageHistory();
+  const { messages, loading } = useMessageHistory();
   const [query, setQuery] = useState("");
   const list = useRef<LegendListRef>(null);
   const changeQuery = (text: string) => {
@@ -73,7 +73,6 @@ export const SearchScreen: FC = () => {
       </ScreenHeader>
       <MessageList
         messages={messages}
-        spinEvents={spinEvents}
         loading={loading}
         query={query}
         listRef={list}

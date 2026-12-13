@@ -13,7 +13,7 @@ bunx --no-install oxfmt --check
 bunx expo-doctor@latest
 ```
 
-App routes in `src/app/` delegate to screens in `src/screens/`. Shared UI lives in `src/components/ui/`, Zustand stores in `src/stores/`, and push registration in `src/notifications/`. Firebase Auth persists the anonymous account in AsyncStorage. The stores keep live state in memory; Drizzle stores offline history, approval and confirmed preferences in `subpager-history.db`.
+App routes in `src/app/` delegate to screens in `src/screens/`. Shared UI lives in `src/components/ui/`, Zustand stores in `src/stores/`, and push registration in `src/notifications/`. Firebase Auth persists the anonymous account in AsyncStorage. Zustand persists confirmed preferences and the approved UID in `subpager.settings`. Drizzle stores events and the sync cursor in `subpager-events.db`.
 
 After changing `src/db/schema.ts`, run `bunx --no-install drizzle-kit generate --name <name>` from `app/` and check in the generated files under `drizzle/`. The bootstrap hook runs migrations before reading cached approval. Bun applies the same Drizzle patch as Subcycle and Subsocial to release one-time SQLite statements.
 
@@ -45,17 +45,21 @@ bun run member:revoke FIREBASE_DEVICE_ID
 
 User approval, labels and push tokens share `users/{uid}` as `approved`, `label` and `expoPushToken`. Existing Firebase identities retain their ID. Convex identities do not grant Firebase access. Reinstalling or clearing app data can require a new approval.
 
-Online, the app waits for server-confirmed approval before syncing history. Offline, it permits saved history only for the same previously approved Firebase UID. When the phone receives a revocation, it removes offline approval before clearing history and dismissing notifications. If history cleanup fails, the next approval clears the old rows before granting offline access.
+Only the server can grant access. A returning device can open cached history offline if its Firebase UID matches the saved approval. On revocation the app removes offline approval before clearing history and dismissing notifications. A new approval clears the previous owner's rows first.
 
 ## History and locations
 
-The app saves complete history in the SQLite `messages` table with a JSON `receptions` array; `approval` identifies the cache owner. The first online connection loads full message history into a new database. The app ignores the old cache. To remove the old file, clear app data or reinstall; a new anonymous account will need approval. Later connections query `updatedAt` at or after the saved Firestore timestamp, then save changed rows and the cursor in one transaction. Later location updates use the same server timestamp field, so they reach cached older messages. History stays unlimited without a full archive download at every open. Listeners pause in the background and resume from the saved cursor. New messages and location updates require internet and arrive automatically without manual refresh. Search matches text, RIC and unit names without case or accent differences. The receiver stores one event for matching content, including minor decoding differences, with a `receptions` array of `{ric, time, unitName?, region?}` entries. Matching content groups within one Europe/Ljubljana calendar day. Same-RIC repeats within 60 seconds of a retained paging are ignored as echoes; later repeats keep their separate times. Monthly tests appear as daily events and follow the existing test-message preferences. Tone-only calls are discarded by the receiver. The app renders the stored receptions oldest to newest above one message body, with its RIC/unit label on the left and date/time on the right. Events are ordered newest first by their latest reception. Search includes every reception RIC and mapped unit. New messages use Firestore automatic document IDs; historical groups retain one original ID. Firebase identities keep their UIDs. Manual deletions use the receiver's `message:delete` command, which publishes a permanent deletion marker with a fresh `updatedAt`. The app saves cached row removals and their cursor atomically, so offline phones catch up on their next connection. Hard-deleting documents directly bypasses this protocol. Later receptions update the stored event directly.
+One listener reads `pagerEvents`. The first sync downloads the full feed. Later connections resume from the last Firestore timestamp, including ties. SQLite saves the changed `events` rows and the `sync_state` cursor in one transaction. Each event includes its receptions, location and optional public SPIN report. The listener pauses in the background. Use the receiver's `message:delete` command so offline devices receive deletion markers.
+
+The feed shows the oldest reception first within each event and sorts events by their latest visible reception. Search matches message text, RICs, unit names and SPIN reports without case or accent differences.
+
+This version starts with a fresh cache. Clear app data or reinstall to remove previous database files; a new anonymous account needs approval.
 
 The receiver resolves unit names from its private Firestore catalog and saves the matching `unitName` with each reception. The app caches only the names it receives with events and displays the RIC when a name is missing.
 
 The receiver transaction saves each message and queues private `pushJobs` and `locationJobs`. Push jobs contain up to 100 recipients with separate ticket and retry state. A shared users listener avoids rereading the device roster per message. Separate listeners process jobs without repeated polling reads. The receiver must be running to finish background work. Durable retry times and leases allow recovery after restart. The receiver has no SQLite database, HTTP API, domain or tunnel.
 
-To roll out event unit names, deploy the updated receiver and refresh historical names as described in the [receiver README](../server/README.md#ric-unit-mappings). Update phones before deploying the new Firestore rules: older builds still query the catalog and will get a permission error after the rules change. Unchanged push tokens are compared with the server-confirmed user record and do not need a write at each cold start.
+See the [pager event migration](../server/README.md#pager-event-migration) before updating the app and receivers.
 
 Location extraction uses OpenAI Responses with `gpt-6-luna`, no reasoning and structured output containing an exact message substring or null. Set `OPENAI_API_KEY` in the receiver ignored `.env`. API billing is separate from ChatGPT subscriptions. Extraction does not delay the initial feed or push. Completed results update canonical messages without sending another alert.
 
@@ -126,6 +130,6 @@ Type, lint and dependency checks do not prove deployed rules, cloud permissions,
 
 ## SPIN reports
 
-The history feed shows a collapsible SPIN report when a message has a `spinEventId` link to `spinEvents/{ID}` in Firestore. Reports show the source narrative, municipality and incident time. The header toggles the report. Expanded reports have a footer with a SPIN link on the left to the official incident map and a map pin on the right to the approximate map position. Reports are stored separately in SQLite and shared by messages that reference the same incident. Foreground listeners fetch only linked documents; saved reports remain readable offline. Search includes report prose and metadata.
+The feed reads the optional `spinEvent` on each pager event, including offline. A report shows the municipality, incident time and narrative. Expand it to see the SPIN link and approximate map position. Corrections and removals arrive through the same feed.
 
-Early SPIN links have `spinMatchStatus: "provisional"` on the pager message. Match status is cached with the pager message and updates when the server confirms or unlinks it. Reports without a narrative show a static municipality and incident time header with the same link footer below. Once a narrative arrives, the header becomes collapsible and the footer appears when expanded.
+Reports without a narrative show a static municipality and incident time header with the same link footer below. Once a narrative arrives, the header becomes collapsible and the footer appears when expanded.

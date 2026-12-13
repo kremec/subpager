@@ -1,3 +1,4 @@
+import type { SpinEvent } from "../../../shared/pager-event";
 import {
   defaultModel,
   readOpenAIResponse,
@@ -6,7 +7,7 @@ import {
 } from "../openai";
 import { logInfo } from "../log";
 import { isObject } from "../radio/decoder";
-import { hasSpinReport, type SpinEvent } from "./feed";
+import { hasSpinReport } from "./feed";
 import { spinDistanceMetres, type SpinAddress } from "./geocode";
 
 export interface SpinPager {

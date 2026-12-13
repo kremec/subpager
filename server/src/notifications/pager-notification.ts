@@ -1,5 +1,5 @@
+import type { PagerReception } from "../../../shared/pager-event";
 import { regionOf, type Region } from "../../../shared/message-filters";
-import type { PagerReception } from "../pager-group";
 
 export interface PushSession {
   id: string;

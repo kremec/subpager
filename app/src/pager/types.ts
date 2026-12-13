@@ -1,3 +1,5 @@
+import type { PagerReception, SpinEvent } from "@shared/pager-event";
+
 export interface MessagePreferences {
   showTestMessages: boolean;
   showVajaMessages: boolean;
@@ -6,30 +8,10 @@ export interface MessagePreferences {
 
 export interface PagerMessage {
   id: string;
-  receptions: {
-    ric: number;
-    time: string;
-    unitName?: string;
-    region?: string;
-  }[];
-  function: number;
-  type: "alpha" | "numeric" | "tone";
+  receptions: PagerReception[];
   content: string;
-  location?: string | null;
-  spinEventId?: string | null;
-  spinMatchStatus?: "provisional" | "confirmed" | null;
-}
-
-export interface SpinEvent {
-  id: string;
-  title: string;
-  description: string;
-  eventAt: string;
-  municipality?: string | null;
-  category?: string | null;
-  reportedAtLocal?: string | null;
-  latitude?: number | null;
-  longitude?: number | null;
+  location: string | null;
+  spinEvent: SpinEvent | null;
 }
 
 export interface SyncTimestamp {

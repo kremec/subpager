@@ -20,7 +20,8 @@
       "indexes": [{ "order": "ASCENDING", "queryScope": "COLLECTION" }]
     },
     { "collectionGroup": "spinEvents", "fieldPath": "description", "indexes": [] },
-    { "collectionGroup": "messages", "fieldPath": "content", "indexes": [] },
-    { "collectionGroup": "messages", "fieldPath": "location", "indexes": [] }
+    { "collectionGroup": "pagerEvents", "fieldPath": "spinEvent.description", "indexes": [] },
+    { "collectionGroup": "pagerEvents", "fieldPath": "content", "indexes": [] },
+    { "collectionGroup": "pagerEvents", "fieldPath": "location", "indexes": [] }
   ]
 }

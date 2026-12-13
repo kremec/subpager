@@ -17,9 +17,9 @@ import {
   spinEventUrl,
   spinMapUrl,
 } from "@/pager/format-message";
-import type { SpinEvent } from "@/pager/types";
 import { useTheme } from "@/theme/use-theme";
 import { t } from "@/translation/use-translation";
+import type { SpinEvent } from "@shared/pager-event";
 
 interface SpinReportProps {
   event: SpinEvent;

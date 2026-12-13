@@ -1,9 +1,10 @@
+import type { SpinEvent } from "../../../shared/pager-event";
 import { mkdir, open, readFile, rename } from "node:fs/promises";
 import { dirname } from "node:path";
-import { FieldValue, type Firestore } from "firebase-admin/firestore";
+import type { Firestore } from "firebase-admin/firestore";
 import { createErrorReporter, logInfo } from "../log";
 import { isObject } from "../radio/decoder";
-import { SPIN_MATCHING_HORIZON } from "./index";
+import { SPIN_MATCHING_HORIZON, updateSpinReport } from "./index";
 import {
   hasSpinReport,
   parseSpinDetail,
@@ -11,7 +12,6 @@ import {
   publicSpinEvent,
   spinReportedAtUtc,
   spinRevision,
-  type SpinEvent,
 } from "./feed";
 
 const hour = 3_600_000;
@@ -52,7 +52,6 @@ export class SpinSync {
     private onChange: () => void,
     private cachePath: string,
     private request: typeof fetch = fetch,
-    private onReportChanged: (id: string) => Promise<void> = async () => {},
   ) {}
 
   get events(): SpinEvent[] {
@@ -418,10 +417,8 @@ export class SpinSync {
       else if (local) report.description = event.description;
       this.archived.set(doc.id, { ...event, ...report });
       if (spinRevision(report) === spinRevision(current)) continue;
-      await this.onReportChanged(doc.id);
-      await doc.ref.update(
-        { ...report, updatedAt: FieldValue.serverTimestamp() },
-        { lastUpdateTime: doc.updateTime },
+      await this.db.runTransaction((tx) =>
+        updateSpinReport(tx, doc, report, this.revision),
       );
     }
   }

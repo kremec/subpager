@@ -1,18 +1,15 @@
 import { formatPagerText } from "@/pager/format-message";
-import type { PagerMessage, SpinEvent } from "@/pager/types";
+import type { PagerMessage } from "@/pager/types";
 
 const normalize = (text: string) =>
   text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
 
 export function indexMessages(
   messages: PagerMessage[],
-  spinEvents: ReadonlyMap<string, SpinEvent>,
 ): Map<PagerMessage, string> {
   return new Map(
     messages.map((message) => {
-      const event = message.spinEventId
-        ? spinEvents.get(message.spinEventId)
-        : undefined;
+      const event = message.spinEvent;
       return [
         message,
         normalize(

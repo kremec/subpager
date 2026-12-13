@@ -14,8 +14,6 @@ import {
 export interface LocationJob {
   active: boolean;
   state: "pending" | "ready" | "done" | "failed";
-  messageId: string;
-  content: string;
   nextAttempt: number;
   attempts: number;
   failures: number;
@@ -27,6 +25,7 @@ export interface LocationJob {
 
 interface ClaimedLocation extends LocationJob {
   id: string;
+  content: string;
 }
 interface LocationResult {
   location: string | null;
@@ -154,10 +153,8 @@ export class LocationExtraction {
         (job.state === "pending" && this.pausedUntil > now)
       )
         return null;
-      const message = await tx.get(
-        this.db.collection("messages").doc(job.messageId),
-      );
-      if (message.get("deleted") === true) {
+      const message = await tx.get(this.db.collection("pagerEvents").doc(id));
+      if (!message.exists || message.get("deleted") === true) {
         tx.delete(ref);
         return null;
       }
@@ -171,6 +168,7 @@ export class LocationExtraction {
       const claimed = {
         ...job,
         id,
+        content: message.get("content") as string,
         attempts: job.attempts + 1,
         leaseUntil: now + 60_000,
       };
@@ -222,7 +220,7 @@ export class LocationExtraction {
         current.attempts !== job.attempts
       )
         return;
-      const messageRef = this.db.collection("messages").doc(job.messageId);
+      const messageRef = this.db.collection("pagerEvents").doc(job.id);
       const message = await tx.get(messageRef);
       if (!message.exists)
         throw new Error("Location destination message is missing");
@@ -230,11 +228,11 @@ export class LocationExtraction {
         tx.delete(jobRef);
         return;
       }
-      const spinRef = this.db.collection("spinJobs").doc(job.messageId);
+      const spinRef = this.db.collection("spinJobs").doc(job.id);
       const spin = await tx.get(spinRef);
       const { location, address } = validateLocation(
         { location: current.result, address: current.address ?? null },
-        job.content,
+        message.get("content"),
       );
       tx.update(messageRef, {
         location,
@@ -269,7 +267,7 @@ export class LocationExtraction {
         this.request,
       );
       logInfo(
-        `OpenAI location result for call ${job.messageId}; model=${this.model}; durationMs=${Math.round(performance.now() - startedAt)}; result=${output}`,
+        `OpenAI location result for call ${job.id}; model=${this.model}; durationMs=${Math.round(performance.now() - startedAt)}; result=${output}`,
       );
       result = parseLocationResult(output, job.content);
     } catch (error) {

@@ -176,11 +176,6 @@ export class FirestoreJobsProcessor {
   private queues: JobQueue[];
   private spin?: SpinSync;
   private spinLive?: SpinLive;
-  private seed?: Promise<void>;
-  private seedTimer?: ReturnType<typeof setTimeout>;
-  private stopped = false;
-  private matching?: SpinMatching;
-
   constructor(
     db: Firestore,
     options: ProcessorOptions = {},
@@ -203,8 +198,6 @@ export class FirestoreJobsProcessor {
       options.spinRssUrl,
       () => queue.schedule(),
       options.spinCachePath ?? "./data/spin-candidates.json",
-      fetch,
-      (id) => matching.review(id),
     );
     const matching = new SpinMatching(
       db,
@@ -214,7 +207,6 @@ export class FirestoreJobsProcessor {
     );
     const queue = new JobQueue(db, "spinJobs", matching);
     this.spin = spin;
-    this.matching = matching;
     this.queues.push(queue);
     if (options.spinGroupId !== undefined)
       this.spinLive = new SpinLive(
@@ -229,26 +221,14 @@ export class FirestoreJobsProcessor {
     for (const queue of this.queues) queue.start();
     this.spin?.start();
     this.spinLive?.start();
-    this.seedRecentMessages();
-  }
-
-  private seedRecentMessages() {
-    if (this.stopped || !this.matching) return;
-    this.seed = this.matching.seed().catch(() => {
-      if (!this.stopped)
-        this.seedTimer = setTimeout(() => this.seedRecentMessages(), 30_000);
-    });
   }
 
   async stop() {
-    this.stopped = true;
-    clearTimeout(this.seedTimer);
     this.spinLive?.stop();
     this.users.stop();
     await Promise.all([
       ...this.queues.map((queue) => queue.stop()),
       this.spin?.stop(),
-      this.seed,
     ]);
   }
 }

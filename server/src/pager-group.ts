@@ -1,12 +1,5 @@
-import type { Region } from "../../shared/message-filters";
+import type { PagerReception } from "../../shared/pager-event";
 import type { Page } from "./radio/decoder";
-
-export interface PagerReception {
-  ric: number;
-  time: string;
-  unitName?: string;
-  region?: Region;
-}
 
 export const echoWindowMs = 60_000;
 
@@ -21,16 +14,6 @@ export function isEcho(
       item.ric === reception.ric &&
       Math.abs(Date.parse(item.time) - time) <= echoWindowMs,
   );
-}
-
-export function withoutEchoes(receptions: PagerReception[]) {
-  const retained: PagerReception[] = [];
-  for (const reception of [...receptions].sort((a, b) =>
-    a.time.localeCompare(b.time),
-  )) {
-    if (!isEcho(retained, reception)) retained.push(reception);
-  }
-  return retained;
 }
 
 const dayFormatter = new Intl.DateTimeFormat("en-CA", {

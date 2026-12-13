@@ -1,11 +1,11 @@
+import type { PagerReception, SpinEvent } from "../../../shared/pager-event";
 import {
   FieldValue,
-  Timestamp,
   type DocumentData,
   type DocumentSnapshot,
   type Firestore,
+  type Transaction,
 } from "firebase-admin/firestore";
-import type { PagerReception } from "../pager-group";
 import {
   defaultModel,
   isOpenAIPaused,
@@ -14,12 +14,7 @@ import {
   type HttpRequest,
 } from "../openai";
 import { createErrorReporter, logInfo } from "../log";
-import {
-  hasSpinReport,
-  publicSpinEvent,
-  spinRevision,
-  type SpinEvent,
-} from "./feed";
+import { hasSpinReport, publicSpinEvent, spinRevision } from "./feed";
 
 import { geocodeSpinAddress, type SpinAddress } from "./geocode";
 import { requestSpinMatch, type SpinDecision } from "./match";
@@ -47,45 +42,78 @@ function matchingDeadline(data: DocumentData) {
   return Date.parse(data.receptions?.at(-1)?.time) + SPIN_MATCHING_HORIZON;
 }
 
-function canSeed(data: DocumentData) {
-  return (
-    data.deleted !== true &&
-    (!data.spinEventId || data.spinMatchStatus === "provisional") &&
-    data.type !== "tone" &&
-    !!data.content &&
-    matchingDeadline(data) > Date.now()
+// A report belongs to all its links; delete it only with the last one.
+export async function orphanedSpinEvent(
+  tx: Transaction,
+  message: DocumentSnapshot,
+) {
+  const id = message.get("spinEvent.id");
+  if (!id) return;
+  const db = message.ref.firestore;
+  const links = await tx.get(
+    db.collection("pagerEvents").where("spinEvent.id", "==", id).limit(2),
   );
+  if (links.size === 1) return db.collection("spinEvents").doc(id);
+}
+
+// Publish the report, its feed copies and any needed rechecks atomically.
+export async function updateSpinReport(
+  tx: Transaction,
+  previous: DocumentSnapshot,
+  report: SpinEvent,
+  revision: string,
+  publishingId?: string,
+) {
+  const db = previous.ref.firestore;
+  const links = await tx.get(
+    db.collection("pagerEvents").where("spinEvent.id", "==", report.id),
+  );
+  const others = links.docs.filter((doc) => doc.id !== publishingId);
+  const now = Date.now();
+  const reviews = await Promise.all(
+    others.map(async (message) => {
+      const expiresAt = matchingDeadline(message.data());
+      if (expiresAt <= now) return;
+      const job = await tx.get(db.collection("spinJobs").doc(message.id));
+      return { job, expiresAt };
+    }),
+  );
+  const updatedAt = FieldValue.serverTimestamp();
+  tx.update(
+    previous.ref,
+    { ...report, updatedAt },
+    { lastUpdateTime: previous.updateTime },
+  );
+  for (const message of others)
+    tx.update(message.ref, { spinEvent: report, updatedAt });
+  for (const review of reviews)
+    if (review)
+      tx.set(review.job.ref, {
+        ...pendingSpinJob(review.expiresAt, review.job, now),
+        state: "waiting",
+        reviewEventId: report.id,
+        checkedRevision: revision,
+      });
 }
 
 export async function unlinkSpinEvent(db: Firestore, messageId: string) {
   return db.runTransaction(async (tx) => {
-    const rootRef = db.collection("messages").doc(messageId);
+    const rootRef = db.collection("pagerEvents").doc(messageId);
     const root = await tx.get(rootRef);
     if (!root.exists) throw new Error("Pager message not found");
     if (root.get("deleted") === true) return false;
-    const eventId = root.get("spinEventId");
+    const eventId = root.get("spinEvent.id");
     if (typeof eventId !== "string") return false;
-    const links = await tx.get(
-      db.collection("messages").where("spinEventId", "==", eventId),
-    );
+    const orphan = await orphanedSpinEvent(tx, root);
     const expiresAt = matchingDeadline(root.data()!);
     const jobRef = db.collection("spinJobs").doc(messageId);
     const job = await tx.get(jobRef);
-    const rejected = root.get("spinRejectedEventIds");
     tx.update(rootRef, {
-      spinEventId: FieldValue.delete(),
-      spinMatchStatus: FieldValue.delete(),
-      spinRejectedEventIds: [
-        ...new Set([...(Array.isArray(rejected) ? rejected : []), eventId]),
-      ],
+      spinEvent: FieldValue.delete(),
+      spinRejectedEventIds: FieldValue.arrayUnion(eventId),
       updatedAt: FieldValue.serverTimestamp(),
     });
-    if (
-      !links.docs.some(
-        (link) => link.id !== messageId && link.get("deleted") !== true,
-      )
-    )
-      tx.delete(db.collection("spinEvents").doc(eventId));
+    if (orphan) tx.delete(orphan);
     if (expiresAt > Date.now()) tx.set(jobRef, pendingSpinJob(expiresAt, job));
     else tx.delete(jobRef);
     return true;
@@ -165,61 +193,6 @@ export class SpinMatching {
     );
   }
 
-  // Seed only the recent matching horizon, never scan the entire history.
-  async seed() {
-    const cutoff = Date.now() - SPIN_MATCHING_HORIZON;
-    const messages = await this.db
-      .collection("messages")
-      .where("updatedAt", ">=", Timestamp.fromMillis(cutoff))
-      .get();
-    for (const message of messages.docs) {
-      if (!canSeed(message.data())) continue;
-      const ref = this.db.collection("spinJobs").doc(message.id);
-      await this.db.runTransaction(async (tx) => {
-        const [job, current] = await Promise.all([
-          tx.get(ref),
-          tx.get(message.ref),
-        ]);
-        const data = current.data();
-        if (job.exists || !data || !canSeed(data)) return;
-        tx.create(ref, {
-          ...pendingSpinJob(matchingDeadline(data)),
-          ...(data.spinEventId ? { reviewEventId: data.spinEventId } : {}),
-        });
-      });
-    }
-  }
-
-  async review(eventId: string) {
-    const messages = await this.db
-      .collection("messages")
-      .where("spinEventId", "==", eventId)
-      .get();
-    for (const message of messages.docs) {
-      const data = message.data();
-      if (data.deleted === true || !(matchingDeadline(data) > Date.now()))
-        continue;
-      const ref = this.db.collection("spinJobs").doc(message.id);
-      await this.db.runTransaction(async (tx) => {
-        const [job, current] = await Promise.all([
-          tx.get(ref),
-          tx.get(message.ref),
-        ]);
-        const data = current.data();
-        if (!data || data.spinEventId !== eventId || data.deleted === true)
-          return;
-        const expiresAt = matchingDeadline(data);
-        if (!(expiresAt > Date.now())) return;
-        tx.set(ref, {
-          ...pendingSpinJob(expiresAt, job),
-          state: "waiting",
-          reviewEventId: eventId,
-          checkedRevision: this.catalog.revision,
-        });
-      });
-    }
-  }
-
   private async claim(id: string): Promise<ClaimedSpin | null> {
     const ref = this.db.collection("spinJobs").doc(id);
     return this.db.runTransaction(async (tx) => {
@@ -254,7 +227,7 @@ export class SpinMatching {
           return null;
         }
       }
-      const message = await tx.get(this.db.collection("messages").doc(id));
+      const message = await tx.get(this.db.collection("pagerEvents").doc(id));
       const data = message.data();
       const receptions: PagerReception[] = Array.isArray(data?.receptions)
         ? data.receptions.filter(
@@ -267,8 +240,7 @@ export class SpinMatching {
       const receivedAt = receptions.at(-1)?.time;
       if (
         !data ||
-        ((data.spinEventId || job.reviewEventId) &&
-          data.spinEventId !== job.reviewEventId) ||
+        data.spinEvent?.id !== job.reviewEventId ||
         data.deleted === true ||
         data.type === "tone" ||
         typeof data.content !== "string" ||
@@ -285,9 +257,7 @@ export class SpinMatching {
         id,
         content: data.content,
         receivedAt,
-        ...(typeof data.spinEventId === "string"
-          ? { currentLinkId: data.spinEventId }
-          : {}),
+        currentLinkId: data.spinEvent?.id,
         rejectedEventIds: Array.isArray(data.spinRejectedEventIds)
           ? data.spinRejectedEventIds.filter(
               (id): id is string => typeof id === "string",
@@ -390,67 +360,47 @@ export class SpinMatching {
         });
         return;
       }
-      const messageRef = this.db.collection("messages").doc(job.id);
+      const messageRef = this.db.collection("pagerEvents").doc(job.id);
       const message = await tx.get(messageRef);
       if (
         !message.exists ||
         message.get("deleted") === true ||
-        (message.get("spinEventId") ?? undefined) !== job.currentLinkId
+        message.get("spinEvent.id") !== job.currentLinkId
       ) {
         tx.delete(ref);
         return;
       }
-      const eventRef = current.result
-        ? this.db.collection("spinEvents").doc(current.result.id)
-        : undefined;
-      const event = eventRef ? await tx.get(eventRef) : undefined;
       const oldId = job.currentLinkId;
       const changed = oldId !== current.result?.id;
-      const otherLinks =
-        oldId && changed
-          ? await tx.get(
-              this.db.collection("messages").where("spinEventId", "==", oldId),
-            )
-          : undefined;
-      if (eventRef && current.result) {
-        const report = {
-          ...publicSpinEvent(current.result),
-          updatedAt: FieldValue.serverTimestamp(),
-        };
-        if (!event?.exists) tx.create(eventRef, report);
-        else if (
-          hasSpinReport(current.result) &&
-          !hasSpinReport({ ...event.data(), id: event.id } as SpinEvent)
-        )
-          tx.update(eventRef, report);
+      const orphan = changed ? await orphanedSpinEvent(tx, message) : undefined;
+      let report = current.result && publicSpinEvent(current.result);
+      if (report) {
+        const event = await tx.get(
+          this.db.collection("spinEvents").doc(report.id),
+        );
+        if (!event.exists)
+          tx.create(event.ref, {
+            ...report,
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+        else {
+          const published = publicSpinEvent({
+            ...event.data(),
+            id: event.id,
+          } as SpinEvent);
+          if (hasSpinReport(report) && !hasSpinReport(published)) {
+            report = { ...published, ...report };
+            await updateSpinReport(tx, event, report, "", job.id);
+          } else report = published;
+        }
       }
-      const status =
-        current.result && !hasSpinReport(current.result)
-          ? "provisional"
-          : "confirmed";
-      const rejected = message.get("spinRejectedEventIds");
       tx.update(messageRef, {
-        spinEventId: current.result?.id ?? FieldValue.delete(),
-        spinMatchStatus: current.result ? status : FieldValue.delete(),
-        ...(oldId && changed
-          ? {
-              spinRejectedEventIds: [
-                ...new Set([
-                  ...(Array.isArray(rejected) ? rejected : []),
-                  oldId,
-                ]),
-              ],
-            }
-          : {}),
+        spinEvent: report ?? FieldValue.delete(),
+        ...(oldId &&
+          changed && { spinRejectedEventIds: FieldValue.arrayUnion(oldId) }),
         updatedAt: FieldValue.serverTimestamp(),
       });
-      if (
-        otherLinks &&
-        !otherLinks.docs.some(
-          (link) => link.id !== job.id && link.get("deleted") !== true,
-        )
-      )
-        tx.delete(this.db.collection("spinEvents").doc(oldId!));
+      if (orphan) tx.delete(orphan);
       const reviewNewPaging =
         current.reviewAfterPublish && current.expiresAt > Date.now();
       const removedLink = !current.result && oldId;
@@ -469,7 +419,7 @@ export class SpinMatching {
       else if (
         current.result &&
         current.expiresAt > Date.now() &&
-        status === "provisional"
+        !hasSpinReport(current.result)
       )
         tx.update(ref, {
           state: "waiting",

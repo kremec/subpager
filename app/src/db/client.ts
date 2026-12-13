@@ -2,7 +2,7 @@ import { openDatabaseSync } from "expo-sqlite";
 
 import { drizzle } from "drizzle-orm/expo-sqlite";
 
-export const expoDb = openDatabaseSync("subpager-history.db", {
+export const expoDb = openDatabaseSync("subpager-events.db", {
   enableChangeListener: true,
 });
 expoDb.execSync("PRAGMA secure_delete = ON");

@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 
-import type { PagerMessage, SpinEvent } from "@/pager/types";
+import type { PagerMessage } from "@/pager/types";
 import { useConnectionStore } from "@/stores/connection-store";
 import { useHistoryStore } from "@/stores/history-store";
 import { regionOf, showsContent } from "@shared/message-filters";
@@ -8,7 +8,6 @@ import { regionOf, showsContent } from "@shared/message-filters";
 export function useMessageHistory() {
   const uid = useHistoryStore((state) => state.uid);
   const messages = useHistoryStore((state) => state.messages);
-  const spinEvents = useHistoryStore((state) => state.spinEvents);
   const loading = useHistoryStore((state) => state.loading);
   const syncVersion = useHistoryStore((state) => state.syncVersion);
   const visible = useConnectionStore((state) => !!uid && state.hasAccess(uid));
@@ -40,7 +39,6 @@ export function useMessageHistory() {
   }, [visible, messages, preferences]);
   return {
     messages: visibleMessages,
-    spinEvents: visible ? spinEvents : new Map<string, SpinEvent>(),
     loading: visible && loading,
     syncVersion,
   };
