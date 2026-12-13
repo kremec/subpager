@@ -43,13 +43,14 @@ export function cacheApproval(
       return;
     }
     if (!preferences && owner?.uid !== uid) return;
-    db.transaction((tx) => {
-      tx.delete(messagesTable).run();
-      tx.delete(spinEventsTable).run();
-      tx.delete(syncStateTable).run();
-      tx.delete(approvalTable).run();
+    db.transaction((transaction) => {
+      transaction.delete(messagesTable).run();
+      transaction.delete(spinEventsTable).run();
+      transaction.delete(syncStateTable).run();
+      transaction.delete(approvalTable).run();
       if (preferences)
-        tx.insert(approvalTable)
+        transaction
+          .insert(approvalTable)
           .values({ uid, ...preferences })
           .run();
     });
@@ -110,10 +111,10 @@ export function cacheSpinEvent(
 
 export function cacheMessages(uid: string, changes: MessageChanges) {
   if (!cachedApproval(uid)) return false;
-  db.transaction((tx) => {
-    if (changes.reset) tx.delete(messagesTable).run();
+  db.transaction((transaction) => {
+    if (changes.reset) transaction.delete(messagesTable).run();
     for (const id of changes.removedIds) {
-      tx.delete(messagesTable).where(eq(messagesTable.id, id)).run();
+      transaction.delete(messagesTable).where(eq(messagesTable.id, id)).run();
     }
     for (const message of changes.messages) {
       const row = {
@@ -122,12 +123,14 @@ export function cacheMessages(uid: string, changes: MessageChanges) {
         spinEventId: message.spinEventId ?? null,
         spinMatchStatus: message.spinMatchStatus ?? null,
       };
-      tx.insert(messagesTable)
+      transaction
+        .insert(messagesTable)
         .values(row)
         .onConflictDoUpdate({ target: messagesTable.id, set: row })
         .run();
     }
-    tx.insert(syncStateTable)
+    transaction
+      .insert(syncStateTable)
       .values({ slot: 1, ...changes.cursor })
       .onConflictDoUpdate({ target: syncStateTable.slot, set: changes.cursor })
       .run();
