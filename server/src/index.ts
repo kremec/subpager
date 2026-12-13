@@ -5,7 +5,7 @@ import { FirebaseBackend, FirebaseWorker } from "./firebase";
 import { FirestoreJobsProcessor } from "./processor";
 import { createErrorReporter, logError, logInfo } from "./log";
 import { dirname, join } from "node:path";
-import { ReceptionMonitor } from "./downtime";
+import { ReceptionMonitor } from "./notifications/downtime";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 

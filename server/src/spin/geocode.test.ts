@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { geocodeSpinAddress, spinDistanceMetres } from "./spin-geocode";
+import { geocodeSpinAddress, spinDistanceMetres } from "./geocode";
 
 function candidate(
   name = "Pavšičeva ulica",

@@ -1,4 +1,4 @@
-import { isObject } from "./radio/decoder";
+import { isObject } from "../radio/decoder";
 
 export interface SpinAddress {
   address: string;

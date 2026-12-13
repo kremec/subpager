@@ -1,5 +1,5 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
-import { SpinLive } from "./spin-live";
+import { afterEach, expect, jest, spyOn, test } from "bun:test";
+import { SpinLive } from "./live";
 
 const separator = String.fromCharCode(30);
 
@@ -29,51 +29,15 @@ class Socket {
   }
 }
 
-const restore: (() => void)[] = [];
 afterEach(() => {
-  for (const callback of restore.splice(0).reverse()) callback();
+  jest.useRealTimers();
+  jest.restoreAllMocks();
 });
 
 function setup() {
-  let now = 0;
-  let timerId = 0;
-  const timers = new Map<
-    number,
-    { callback: () => void; at: number; interval?: number }
-  >();
-  const timer = (callback: () => void, delay: number, interval?: number) => {
-    const id = ++timerId;
-    timers.set(id, { callback, at: now + delay, interval });
-    return id as unknown as ReturnType<typeof setTimeout>;
-  };
-  const clock = spyOn(Date, "now").mockImplementation(() => now);
-  const timeout = spyOn(globalThis, "setTimeout").mockImplementation(((
-    callback: () => void,
-    delay: number,
-  ) => timer(callback, delay)) as typeof setTimeout);
-  const interval = spyOn(globalThis, "setInterval").mockImplementation(((
-    callback: () => void,
-    delay: number,
-  ) => timer(callback, delay, delay)) as typeof setInterval);
-  const clear = (id: unknown) => timers.delete(Number(id));
-  const clearTimeoutSpy = spyOn(globalThis, "clearTimeout").mockImplementation(
-    clear,
-  );
-  const clearIntervalSpy = spyOn(
-    globalThis,
-    "clearInterval",
-  ).mockImplementation(clear);
+  jest.useFakeTimers();
   const info = spyOn(console, "log").mockImplementation(() => {});
   const errors = spyOn(console, "error").mockImplementation(() => {});
-  restore.push(() => {
-    clock.mockRestore();
-    timeout.mockRestore();
-    interval.mockRestore();
-    clearTimeoutSpy.mockRestore();
-    clearIntervalSpy.mockRestore();
-    info.mockRestore();
-    errors.mockRestore();
-  });
   const sockets: Socket[] = [];
   const ids: string[] = [];
   let connections = 0;
@@ -87,7 +51,6 @@ function setup() {
       return socket as unknown as WebSocket;
     },
   );
-  restore.push(() => live.stop());
   live.start();
   return {
     live,
@@ -95,23 +58,8 @@ function setup() {
     socket: sockets[0]!,
     ids,
     connections: () => connections,
-    timers,
     info,
     errors,
-    advance: (duration: number) => {
-      const end = now + duration;
-      for (;;) {
-        const next = [...timers.entries()]
-          .filter(([, value]) => value.at <= end)
-          .sort((a, b) => a[1].at - b[1].at)[0];
-        if (!next) break;
-        now = next[1].at;
-        if (next[1].interval) next[1].at += next[1].interval;
-        else timers.delete(next[0]);
-        next[1].callback();
-      }
-      now = end;
-    },
   };
 }
 
@@ -126,7 +74,7 @@ test("handshake and numeric public group subscription precede incident callbacks
   expect(state.socket.closed).toBe(true);
   expect(state.connections()).toBe(0);
   expect(state.ids).toEqual([]);
-  state.advance(15_000);
+  jest.advanceTimersByTime(15_000);
   const socket = state.sockets[1]!;
   socket.onopen?.();
   expect(socket.sent).toEqual(['{"protocol":"json","version":1}' + separator]);
@@ -194,7 +142,7 @@ test("type 7 and error/close schedule one reconnect and stale sockets are ignore
   state.socket.receive({ type: 7, error: "private error" });
   state.socket.onerror?.();
   state.socket.onclose?.();
-  state.advance(15_000);
+  jest.advanceTimersByTime(15_000);
   expect(state.sockets).toHaveLength(2);
   state.sockets[1]!.subscribe();
   state.socket.receive({
@@ -214,30 +162,30 @@ test("type 7 and error/close schedule one reconnect and stale sockets are ignore
 
 test("handshake and subscription deadlines retry without a server close event", () => {
   const state = setup();
-  state.advance(10_000);
+  jest.advanceTimersByTime(10_000);
   expect(state.socket.closed).toBe(true);
-  state.advance(15_000);
+  jest.advanceTimersByTime(15_000);
   const socket = state.sockets[1]!;
   socket.onopen?.();
   socket.receive({});
   socket.receive({ type: 3, invocationId: "connection", result: "private" });
-  state.advance(10_000);
+  jest.advanceTimersByTime(10_000);
   expect(socket.closed).toBe(true);
-  state.advance(15_000);
+  jest.advanceTimersByTime(15_000);
   expect(state.sockets).toHaveLength(3);
 });
 
 test("keepalive pings stop and reconnect after 45 seconds without input", () => {
   const state = setup();
   state.socket.subscribe();
-  state.advance(30_000);
+  jest.advanceTimersByTime(30_000);
   expect(
     state.socket.sent.filter((frame) => frame.includes('"type":6')),
   ).toHaveLength(2);
   expect(state.socket.closed).toBe(false);
-  state.advance(15_000);
+  jest.advanceTimersByTime(15_000);
   expect(state.socket.closed).toBe(true);
-  state.advance(15_000);
+  jest.advanceTimersByTime(15_000);
   expect(state.sockets).toHaveLength(2);
 });
 
@@ -246,14 +194,14 @@ test("stop clears all timers, closes the socket and prevents pending reconnect",
   state.socket.subscribe();
   state.live.stop();
   expect(state.socket.closed).toBe(true);
-  expect(state.timers.size).toBe(0);
-  state.advance(120_000);
+  expect(jest.getTimerCount()).toBe(0);
+  jest.advanceTimersByTime(120_000);
   expect(state.sockets).toHaveLength(1);
   state.live.start();
   state.sockets[1]!.onerror?.();
   state.live.stop();
-  expect(state.timers.size).toBe(0);
-  state.advance(120_000);
+  expect(jest.getTimerCount()).toBe(0);
+  jest.advanceTimersByTime(120_000);
   expect(state.sockets).toHaveLength(2);
 });
 
@@ -279,7 +227,7 @@ test("oversized and malformed frames close without logging their contents", () =
   const state = setup();
   state.socket.onmessage?.({ data: "x".repeat(1_000_001) });
   expect(state.socket.closed).toBe(true);
-  state.advance(15_000);
+  jest.advanceTimersByTime(15_000);
   state.sockets[1]!.onmessage?.({ data: "private-invalid-json" + separator });
   expect(state.sockets[1]!.closed).toBe(true);
   expect(state.errors.mock.calls.join(" ")).not.toContain(

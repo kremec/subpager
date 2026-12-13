@@ -22,7 +22,7 @@
     "message:delete": "bun -e 'import { deleteMessage } from \"./scripts/tools\"; await deleteMessage(Bun.argv[1])'",
     "check": "tsc --noEmit",
     "test": "bun test",
-    "lint": "oxlint src scripts",
+    "lint": "oxlint src scripts test",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "start:sync": "SUBPAGER_NO_RADIO=1 bun src/index.ts"

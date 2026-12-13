@@ -1,4 +1,4 @@
-import { createErrorReporter, logError, logInfo } from "./log";
+import { createErrorReporter, logError, logInfo } from "../log";
 
 const separator = String.fromCharCode(30);
 const hubUrl = "wss://spin3.sos112.si/api/hub/lokacija";

@@ -72,7 +72,7 @@ test.skipIf(process.platform === "win32").each([
         mock.module(${JSON.stringify(join(import.meta.dir, "processor.ts"))}, () => ({
           FirestoreJobsProcessor: class { start() { processing = true; } async stop() {} }
         }));
-        mock.module(${JSON.stringify(join(import.meta.dir, "downtime.ts"))}, () => ({
+        mock.module(${JSON.stringify(join(import.meta.dir, "notifications/downtime.ts"))}, () => ({
           ReceptionMonitor: class { async check() {} }
         }));`,
       );

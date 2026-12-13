@@ -4,7 +4,7 @@ import {
   parseSpinDetail,
   parseSpinFeed,
   spinReportedAtUtc,
-} from "./spin-feed";
+} from "./feed";
 
 test.each([
   ["2026-10-11T12:40:50.853", "2026-10-11T10:40:50.853Z"],

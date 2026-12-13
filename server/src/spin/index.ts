@@ -5,24 +5,24 @@ import {
   type DocumentSnapshot,
   type Firestore,
 } from "firebase-admin/firestore";
-import type { PagerReception } from "./pager-group";
+import type { PagerReception } from "../pager-group";
 import {
   defaultModel,
   isOpenAIPaused,
   OpenAIError,
   openAIRetry,
   type HttpRequest,
-} from "./openai";
-import { createErrorReporter, logInfo } from "./log";
+} from "../openai";
+import { createErrorReporter, logInfo } from "../log";
 import {
   hasSpinReport,
   publicSpinEvent,
   spinRevision,
   type SpinEvent,
-} from "./spin-feed";
+} from "./feed";
 
-import { geocodeSpinAddress, type SpinAddress } from "./spin-geocode";
-import { requestSpinMatch, type SpinDecision } from "./spin-match";
+import { geocodeSpinAddress, type SpinAddress } from "./geocode";
+import { requestSpinMatch, type SpinDecision } from "./match";
 
 export const SPIN_MATCHING_HORIZON = 3 * 86_400_000;
 

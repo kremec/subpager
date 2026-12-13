@@ -1,12 +1,12 @@
 import type { Firestore } from "firebase-admin/firestore";
-import { PushDelivery } from "./delivery";
+import { PushDelivery } from "./notifications/delivery";
 import { LocationExtraction } from "./location";
 import { createErrorReporter, logInfo } from "./log";
 import { isOpenAIPaused } from "./openai";
 import { FirestoreUsers } from "./users";
 import { SpinMatching } from "./spin";
-import { SpinSync } from "./spin-sync";
-import { SpinLive } from "./spin-live";
+import { SpinSync } from "./spin/sync";
+import { SpinLive } from "./spin/live";
 
 export interface ProcessorOptions {
   openaiApiKey?: string;

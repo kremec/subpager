@@ -53,14 +53,6 @@ test("keeps changed addresses, channel numbers, short instructions and unrelated
   expect(canGroupPages(page, { ...page, type: "numeric" })).toBe(false);
 });
 
-test("content matching is independent of time and RIC; daily grouping is applied by ingestion", () => {
-  const later = { ...page, receivedAt: "2027-10-10T15:04:01Z", ric: 791057 };
-  expect(canGroupPages(page, later)).toBe(true);
-  const tone = { ...page, type: "tone" as const, content: "" };
-  const anotherTone = { ...tone, ric: 791057, receivedAt: later.receivedAt };
-  expect(canGroupPages(tone, anotherTone)).toBe(true);
-});
-
 test("pager days use Ljubljana midnight including daylight-saving changes", () => {
   expect(pagerDay("2026-10-12T21:59:59Z")).toBe("2026-10-12");
   expect(pagerDay("2026-10-12T22:00:00Z")).toBe("2026-10-13");

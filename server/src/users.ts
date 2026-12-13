@@ -3,7 +3,7 @@ import type {
   Firestore,
   QueryDocumentSnapshot,
 } from "firebase-admin/firestore";
-import type { PushRecipient } from "./delivery";
+import type { PushRecipient } from "./notifications/delivery";
 
 // Share one user subscription between ingestion and push authorization.
 export class FirestoreUsers {

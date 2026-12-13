@@ -5,8 +5,8 @@ import {
   type Transaction,
 } from "firebase-admin/firestore";
 import { queuePushJobs } from "./delivery";
-import type { RadioState } from "./radio";
-import { FirestoreUsers } from "./users";
+import type { RadioState } from "../radio";
+import { FirestoreUsers } from "../users";
 
 interface ReceptionHealth {
   outageSince: number | null;

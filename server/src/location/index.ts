@@ -1,6 +1,6 @@
 import { FieldValue, type Firestore } from "firebase-admin/firestore";
-import { isObject } from "./radio/decoder";
-import { createErrorReporter, logInfo } from "./log";
+import { isObject } from "../radio/decoder";
+import { createErrorReporter, logInfo } from "../log";
 import {
   defaultModel,
   isOpenAIPaused,
@@ -9,7 +9,7 @@ import {
   readOpenAIResponse,
   requestOpenAI,
   type HttpRequest,
-} from "./openai";
+} from "../openai";
 
 export interface LocationJob {
   active: boolean;
@@ -34,7 +34,7 @@ interface LocationResult {
 }
 
 const instructions = Bun.file(
-  new URL("./location-instructions.txt", import.meta.url),
+  new URL("./instructions.txt", import.meta.url),
 ).text();
 
 export function parseLocationResult(

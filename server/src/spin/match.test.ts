@@ -4,9 +4,9 @@ import {
   requestSpinMatch,
   type SpinDecision,
   type SpinPager,
-} from "./spin-match";
-import type { SpinEvent } from "./spin-feed";
-import type { SpinAddress } from "./spin-geocode";
+} from "./match";
+import type { SpinEvent } from "./feed";
+import type { SpinAddress } from "./geocode";
 
 const pager: SpinPager = {
   content: "IGNIS-GBL: Pozari v objektih Pavsiceva ulica 18",

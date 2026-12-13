@@ -1,4 +1,11 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import {
+  afterEach,
+  beforeEach,
+  expect,
+  setSystemTime,
+  spyOn,
+  test,
+} from "bun:test";
 import {
   mkdir,
   mkdtemp,
@@ -14,9 +21,9 @@ import {
   Timestamp,
   type Firestore,
 } from "firebase-admin/firestore";
-import { SPIN_MATCHING_HORIZON } from "./spin";
-import { SpinSync } from "./spin-sync";
-import { hasSpinReport } from "./spin-feed";
+import { SPIN_MATCHING_HORIZON } from "./index";
+import { SpinSync } from "./sync";
+import { hasSpinReport } from "./feed";
 
 const hour = 3_600_000;
 const now = Date.parse("2026-10-10T14:00:00Z");
@@ -24,12 +31,14 @@ const feedUrl = "https://spin3.sos112.si/javno/ODApi/184";
 let cachePath: string;
 
 beforeEach(async () => {
+  setSystemTime(now);
   cachePath = join(
     await mkdtemp(join(tmpdir(), "subpager-spin-")),
     "candidates.json",
   );
 });
 afterEach(async () => {
+  setSystemTime();
   await rm(dirname(cachePath), { recursive: true, force: true });
 });
 
@@ -125,7 +134,6 @@ function network(state: {
 }
 
 test("unmatched reports stay in a private local cache and unchanged RSS skips detail fetches", async () => {
-  const clock = spyOn(Date, "now").mockReturnValue(now);
   const db = database();
   const state = {
     xml: feed("Grosuplje"),
@@ -157,18 +165,16 @@ test("unmatched reports stay in a private local cache and unchanged RSS skips de
       1,
     );
     expect(changes).toBe(2);
-    clock.mockReturnValue(now + hour);
+    setSystemTime(now + hour);
     await sync.run();
     expect((await cached())[0]?.nextDetailAt).toBe(now + 2 * hour);
     expect(db.writes()).toBe(0);
   } finally {
     await sync.stop();
-    clock.mockRestore();
   }
 });
 
 test("partial reports with coordinates become candidates and coordinate edits change the revision", async () => {
-  const clock = spyOn(Date, "now").mockReturnValue(now);
   const db = database();
   const state = {
     xml: feed("Grosuplje"),
@@ -200,7 +206,7 @@ test("partial reports with coordinates become candidates and coordinate edits ch
     expect(db.documents.size).toBe(0);
     const revision = sync.revision;
     state.detail.value.wgsLatApprox = 45.957;
-    clock.mockReturnValue(now + hour);
+    setSystemTime(now + hour);
     await sync.run();
     expect(sync.events[0]?.latitude).toBe(45.957);
     expect(sync.revision).not.toBe(revision);
@@ -208,12 +214,10 @@ test("partial reports with coordinates become candidates and coordinate edits ch
     expect(db.writes()).toBe(0);
   } finally {
     await sync.stop();
-    clock.mockRestore();
   }
 });
 
 test("changed RSS enables matching and sparse regressions preserve the archived report", async () => {
-  const clock = spyOn(Date, "now").mockReturnValue(now);
   const db = database();
   const state = {
     xml: feed("Grosuplje"),
@@ -245,12 +249,10 @@ test("changed RSS enables matching and sparse regressions preserve the archived 
     expect(db.documents.size).toBe(0);
   } finally {
     await sync.stop();
-    clock.mockRestore();
   }
 });
 
 test("restart retains a report that left RSS and its scheduled detail follow-up", async () => {
-  const clock = spyOn(Date, "now").mockReturnValue(now);
   const db = database();
   const state = { xml: feed("Ob 15.22 je zagorel objekt."), detail: {} };
   const net = network(state);
@@ -272,7 +274,7 @@ test("restart retains a report that left RSS and its scheduled detail follow-up"
     expect(net.calls.filter((url) => url.includes("/lokacija/"))).toHaveLength(
       1,
     );
-    clock.mockReturnValue(now + 23 * hour);
+    setSystemTime(now + 23 * hour);
     state.detail = {
       value: {
         besedilo: "Ob 15.22 je zagorel objekt. Gasilci so ga pogasili.",
@@ -287,12 +289,10 @@ test("restart retains a report that left RSS and its scheduled detail follow-up"
   } finally {
     await sync.stop();
     await restarted?.stop();
-    clock.mockRestore();
   }
 });
 
 test("only existing confirmed documents receive public updates, including after a concurrent match", async () => {
-  const clock = spyOn(Date, "now").mockReturnValue(now);
   const db = database();
   const net = network({
     xml: feed("Ob 15.22 je zagorel objekt."),
@@ -325,12 +325,10 @@ test("only existing confirmed documents receive public updates, including after 
     );
   } finally {
     await sync.stop();
-    clock.mockRestore();
   }
 });
 
 test("a cached report cannot overwrite newer peer data or repeatedly publish missing fields", async () => {
-  const clock = spyOn(Date, "now").mockReturnValue(now);
   const db = database();
   const state = { xml: feed("First description."), detail: {} };
   const sync = new SpinSync(
@@ -349,7 +347,7 @@ test("a cached report cannot overwrite newer peer data or repeatedly publish mis
       longitude: 14,
       updatedAt: Timestamp.fromMillis(now + 1),
     });
-    clock.mockReturnValue(now + hour);
+    setSystemTime(now + hour);
     await sync.run();
     expect(db.writes()).toBe(0);
     expect(sync.events[0]?.description).toBe("Peer correction.");
@@ -364,7 +362,6 @@ test("a cached report cannot overwrite newer peer data or repeatedly publish mis
     expect(db.writes()).toBe(1);
   } finally {
     await sync.stop();
-    clock.mockRestore();
   }
 });
 
@@ -375,7 +372,6 @@ test.each([
 ] as const)(
   "newest coordinates survive merging local %s with peer %s",
   async (initial, peer, hours, latitude, description) => {
-    const clock = spyOn(Date, "now").mockReturnValue(now);
     const db = database();
     const state = {
       xml: feed(initial),
@@ -399,20 +395,18 @@ test.each([
         updatedAt: Timestamp.fromMillis(now + hour),
       });
       state.detail.value.wgsLatApprox = 46;
-      clock.mockReturnValue(now + hours * hour);
+      setSystemTime(now + hours * hour);
       await sync.run();
       const expected = { description, latitude, longitude: 14 };
       expect(db.documents.get("472569")).toMatchObject(expected);
       expect(sync.events[0]).toMatchObject(expected);
     } finally {
       await sync.stop();
-      clock.mockRestore();
     }
   },
 );
 
 test("report changes wait for linked-message review to be queued before updating the cloud report", async () => {
-  const clock = spyOn(Date, "now").mockReturnValue(now);
   const previous = {
     id: "472569",
     title: "Požar",
@@ -459,12 +453,10 @@ test("report changes wait for linked-message review to be queued before updating
   } finally {
     release();
     await sync.stop();
-    clock.mockRestore();
   }
 });
 
 test("failed review queueing leaves the cloud report unchanged and retries without fetching details again", async () => {
-  const clock = spyOn(Date, "now").mockReturnValue(now);
   const previous = {
     id: "472569",
     title: "Požar",
@@ -503,12 +495,10 @@ test("failed review queueing leaves the cloud report unchanged and retries witho
     );
   } finally {
     await sync.stop();
-    clock.mockRestore();
   }
 });
 
 test("municipality-only candidates cannot replace a confirmed narrative", async () => {
-  const clock = spyOn(Date, "now").mockReturnValue(now);
   const report = {
     id: "472569",
     title: "Požar",
@@ -524,14 +514,12 @@ test("municipality-only candidates cannot replace a confirmed narrative", async 
     expect(db.writes()).toBe(0);
   } finally {
     await sync.stop();
-    clock.mockRestore();
   }
 });
 
 test.each(["outage", "deletion"])(
   "%s during a confirmed update retains local data without creating a cloud document",
   async (failure) => {
-    const clock = spyOn(Date, "now").mockReturnValue(now);
     const db = database([
       {
         id: "472569",
@@ -573,13 +561,11 @@ test.each(["outage", "deletion"])(
       ).toHaveLength(1);
     } finally {
       await sync.stop();
-      clock.mockRestore();
     }
   },
 );
 
 test("failed local persistence keeps the previous catalog and complete cache until a retry succeeds", async () => {
-  const clock = spyOn(Date, "now").mockReturnValue(now);
   const db = database();
   const state = { xml: feed("Ob 15.22 je zagorel objekt."), detail: {} };
   const net = network(state);
@@ -604,13 +590,10 @@ test("failed local persistence keeps the previous catalog and complete cache unt
     expect((await cached())[0]?.description).toBe(sync.events[0]?.description);
   } finally {
     await sync.stop();
-    clock.mockRestore();
   }
 });
 
 test("retained IDs receive detail updates at 24 and 48 hours after leaving RSS", async () => {
-  let time = now;
-  const clock = spyOn(Date, "now").mockImplementation(() => time);
   const db = database([
     {
       id: "472569",
@@ -633,20 +616,20 @@ test("retained IDs receive detail updates at 24 and 48 hours after leaving RSS",
   try {
     await sync.run();
     state.xml = "<rss><channel /></rss>";
-    time = now + 23 * hour;
+    setSystemTime(now + 23 * hour);
     await sync.run();
     expect((await cached())[0]?.nextDetailAt).toBe(now + 47 * hour);
-    time = now + 47 * hour;
+    setSystemTime(now + 47 * hour);
     await sync.run();
     expect((await cached())[0]?.nextDetailAt).toBe(0);
-    time += hour;
+    setSystemTime(now + 48 * hour);
     await sync.run();
     expect(net.calls.filter((url) => url.includes("/lokacija/"))).toHaveLength(
       3,
     );
     expect(sync.events).toHaveLength(1);
     const revision = sync.revision;
-    time = now + SPIN_MATCHING_HORIZON;
+    setSystemTime(now + SPIN_MATCHING_HORIZON);
     await sync.run();
     expect(sync.events).toEqual([]);
     expect(sync.revision).not.toBe(revision);
@@ -656,12 +639,10 @@ test("retained IDs receive detail updates at 24 and 48 hours after leaving RSS",
     );
   } finally {
     await sync.stop();
-    clock.mockRestore();
   }
 });
 
 test("a failed detail fetch still archives RSS and schedules a five-minute retry", async () => {
-  const clock = spyOn(Date, "now").mockReturnValue(now);
   const db = database();
   const state = { xml: feed("Grosuplje"), detail: {}, detailStatus: 503 };
   const net = network(state);
@@ -675,12 +656,10 @@ test("a failed detail fetch still archives RSS and schedules a five-minute retry
     expect(sync.events).toEqual([]);
   } finally {
     await sync.stop();
-    clock.mockRestore();
   }
 });
 
 test("startup loads only recent local candidates and preserves confirmed historical reports", async () => {
-  const clock = spyOn(Date, "now").mockReturnValue(now);
   const events = [
     {
       id: "472569",
@@ -722,12 +701,10 @@ test("startup loads only recent local candidates and preserves confirmed histori
     expect(changes).toBe(1);
   } finally {
     await sync.stop();
-    clock.mockRestore();
   }
 });
 
 test("RSS items older than three days do not become candidates or cause repeated detail requests", async () => {
-  const clock = spyOn(Date, "now").mockReturnValue(now);
   const db = database();
   const net = network({
     xml: feed("Ob 15.22 je zagorel objekt.", now - 4 * 24 * hour),
@@ -743,13 +720,10 @@ test("RSS items older than three days do not become candidates or cause repeated
     expect(net.calls.some((url) => url.includes("/lokacija/"))).toBe(false);
   } finally {
     await sync.stop();
-    clock.mockRestore();
   }
 });
 
 test("failed feed polls expire old candidates and wake waiting jobs without granting initial readiness", async () => {
-  let time = now;
-  const clock = spyOn(Date, "now").mockImplementation(() => time);
   const db = database();
   const state = {
     xml: feed("Ob 15.22 je zagorel objekt."),
@@ -775,7 +749,7 @@ test("failed feed polls expire old candidates and wake waiting jobs without gran
     expect(sync.events).toHaveLength(1);
     const revision = sync.revision;
     state.feedStatus = 503;
-    time = now + SPIN_MATCHING_HORIZON;
+    setSystemTime(now + SPIN_MATCHING_HORIZON);
     await expect(sync.run()).rejects.toThrow("SPIN HTTP 503");
     expect(sync.ready).toBe(true);
     expect(sync.events).toEqual([]);
@@ -784,7 +758,6 @@ test("failed feed polls expire old candidates and wake waiting jobs without gran
     expect(await cached()).toEqual([]);
   } finally {
     await sync.stop();
-    clock.mockRestore();
   }
 });
 
@@ -841,7 +814,6 @@ async function waitFor(check: () => boolean) {
 }
 
 test("notices arriving during a slow read remain one coalesced pending batch", async () => {
-  const clock = spyOn(Date, "now").mockReturnValue(now);
   const timers = noticeTimers();
   const db = database();
   const net = liveNetwork();
@@ -876,12 +848,10 @@ test("notices arriving during a slow read remain one coalesced pending batch", a
     release();
     await sync.stop();
     timers.restore();
-    clock.mockRestore();
   }
 });
 
 test("failed live reads survive restart and back off while public unavailability is bounded", async () => {
-  const clock = spyOn(Date, "now").mockReturnValue(now);
   const timers = noticeTimers();
   const db = database();
   const net = liveNetwork();
@@ -924,12 +894,10 @@ test("failed live reads survive restart and back off while public unavailability
     await sync.stop();
     await restarted?.stop();
     timers.restore();
-    clock.mockRestore();
   }
 });
 
 test("a startup catalogue outage preserves both existing and newly noticed IDs", async () => {
-  const clock = spyOn(Date, "now").mockReturnValue(now);
   const timers = noticeTimers();
   const db = database();
   await writeFile(
@@ -950,30 +918,26 @@ test("a startup catalogue outage preserves both existing and newly noticed IDs",
   } finally {
     await sync.stop();
     timers.restore();
-    clock.mockRestore();
   }
 });
 
 test("hourly detail reads keep a changed municipality-only report partial", async () => {
-  const clock = spyOn(Date, "now").mockReturnValue(now);
   const db = database();
   const net = liveNetwork();
   const sync = new SpinSync(db.db, feedUrl, () => {}, cachePath, net.request);
   try {
     await sync.refresh(["472569"]);
     net.state.detail.value.obcinaNaziv = "Cerknica";
-    clock.mockReturnValue(now + hour);
+    setSystemTime(now + hour);
     await sync.run();
     expect(sync.events[0]?.description).toBe("Cerknica");
     expect(hasSpinReport(sync.events[0]!)).toBe(false);
   } finally {
     await sync.stop();
-    clock.mockRestore();
   }
 });
 
 test("a live incident missed by RSS is durable, deduplicated and refreshed after a region change", async () => {
-  const clock = spyOn(Date, "now").mockReturnValue(now);
   const db = database();
   const net = liveNetwork();
   let changes = 0;
@@ -1009,7 +973,7 @@ test("a live incident missed by RSS is durable, deduplicated and refreshed after
     net.state.detail.value.obcinaNaziv = "Cerknica";
     net.state.detail.value.besedilo =
       "Gasilci so pomagali poškodovanemu motoristu.";
-    clock.mockReturnValue(now + hour);
+    setSystemTime(now + hour);
     const restarted = new SpinSync(
       db.db,
       feedUrl,
@@ -1030,12 +994,10 @@ test("a live incident missed by RSS is durable, deduplicated and refreshed after
     }
   } finally {
     await sync.stop();
-    clock.mockRestore();
   }
 });
 
 test("public-detail unavailability preserves captured evidence and ignores old or invalid incidents", async () => {
-  const clock = spyOn(Date, "now").mockReturnValue(now);
   const db = database();
   const net = liveNetwork();
   const sync = new SpinSync(db.db, feedUrl, () => {}, cachePath, net.request);
@@ -1072,12 +1034,10 @@ test("public-detail unavailability preserves captured evidence and ignores old o
     expect(sync.revision).toBe(revision);
   } finally {
     await sync.stop();
-    clock.mockRestore();
   }
 });
 
 test("a live report update queues review and retries failed cloud publication without losing the new candidate", async () => {
-  const clock = spyOn(Date, "now").mockReturnValue(now);
   const db = database();
   const net = liveNetwork();
   let reviews = 0;
@@ -1119,12 +1079,10 @@ test("a live report update queues review and retries failed cloud publication wi
     expect(reviews).toBe(2);
   } finally {
     await sync.stop();
-    clock.mockRestore();
   }
 });
 
 test("reconnect recovery refreshes known full reports before their normal daily check", async () => {
-  const clock = spyOn(Date, "now").mockReturnValue(now);
   const db = database();
   const net = liveNetwork();
   net.state.detail.value.besedilo = "A full public report.";
@@ -1150,12 +1108,10 @@ test("reconnect recovery refreshes known full reports before their normal daily 
     );
   } finally {
     await sync.stop();
-    clock.mockRestore();
   }
 });
 
 test("hourly reconciliation and live updates cannot overwrite each other's cache writes", async () => {
-  const clock = spyOn(Date, "now").mockReturnValue(now);
   const db = database();
   const net = liveNetwork();
   let release = () => {};
@@ -1186,6 +1142,5 @@ test("hourly reconciliation and live updates cannot overwrite each other's cache
   } finally {
     release();
     await sync.stop();
-    clock.mockRestore();
   }
 });

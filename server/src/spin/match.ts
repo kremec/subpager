@@ -3,11 +3,11 @@ import {
   readOpenAIResponse,
   requestOpenAI,
   type HttpRequest,
-} from "./openai";
-import { logInfo } from "./log";
-import { isObject } from "./radio/decoder";
-import { hasSpinReport, type SpinEvent } from "./spin-feed";
-import { spinDistanceMetres, type SpinAddress } from "./spin-geocode";
+} from "../openai";
+import { logInfo } from "../log";
+import { isObject } from "../radio/decoder";
+import { hasSpinReport, type SpinEvent } from "./feed";
+import { spinDistanceMetres, type SpinAddress } from "./geocode";
 
 export interface SpinPager {
   id?: string;
