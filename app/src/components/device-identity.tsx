@@ -15,7 +15,6 @@ export const DeviceIdentity: FC = () => {
   const uid = useConnectionStore((state) => state.uid);
   const theme = useTheme();
   const [copied, setCopied] = useState(false);
-  const CopyIcon = copied ? IconCheck : IconCopy;
 
   async function copy() {
     if (!uid) return;
@@ -68,11 +67,16 @@ export const DeviceIdentity: FC = () => {
       >
         {uid ?? t("deviceIdCreating")}
       </Typography>
-      <CopyIcon
-        strokeWidth={1.8}
-        color={copied ? theme.colors.success : theme.colors.textSecondary}
-        size={20}
-      />
+      {copied && (
+        <IconCheck strokeWidth={1.8} color={theme.colors.success} size={20} />
+      )}
+      {!copied && (
+        <IconCopy
+          strokeWidth={1.8}
+          color={theme.colors.textSecondary}
+          size={20}
+        />
+      )}
     </Pressable>
   );
 };
