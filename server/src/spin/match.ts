@@ -1,23 +1,18 @@
-import type { SpinEvent } from "../../../shared/events";
+import type { PagerReception, SpinEvent } from "../../../shared/events";
 import { requestOpenAI } from "../openai";
 import { logInfo } from "../log";
 import { isObject } from "../radio/decoder";
 import { hasSpinReport } from "./feed";
-import { spinDistanceMetres, type SpinAddress } from "./geocode";
+import { geocodeSpinAddress, spinDistanceMetres } from "./geocode";
 
 export interface SpinPager {
   id: string;
   content: string;
-  receivedAt: string;
+  receptions: PagerReception[];
   location?: string | null;
-  unitName?: string;
-  currentLinkId?: string;
-}
-
-interface SpinDecision {
-  incidentId: string | null;
-  addressIndex: number | null;
-  currentLinkStatus: "absent" | "valid" | "invalid" | "uncertain";
+  locationAddress?: string;
+  reviewEventId?: string;
+  spinRejectedEventIds?: string[];
 }
 
 // SPIN publishes approximate coordinates. Early links remain provisional.
@@ -30,70 +25,39 @@ For an early incident without a narrative, prefer the best plausible match withi
 Address candidates are independently verified house addresses; their surrounding municipality and landmark context still comes from the original pager. When available, select the fitting addressIndex and require the incident within 300 metres. Otherwise addressIndex may be null. Use the entire context to choose between the same street/address in different towns. IGNIS-GBL denotes Gasilska brigada Ljubljana. Multiple nearby incidents do not automatically block a link: choose the best-supported compatible incident, returning null only if there is no meaningful basis to distinguish them. For a narrative match, addressIndex may be null.
 A supplied currentLinkId is a hypothesis, never a preference. currentLinkStatus is absent when no link is supplied, valid only when a complete narrative supports it, invalid when available evidence contradicts it, uncertain when evidence is insufficient or still partial. A missing source record is uncertain, not invalid. A valid current link must return its ID. After an invalid link, check the remaining incidents and select a supported replacement or null. Never force a replacement. A provisional current link may keep its ID with uncertain status.`;
 
-function distance(event: SpinEvent, address: SpinAddress) {
-  const { latitude, longitude } = event;
-  return latitude === undefined || longitude === undefined
-    ? Infinity
-    : spinDistanceMetres(address, { latitude, longitude });
-}
-
-function checkSpinDecision(
+export async function matchSpinEvent(
   pager: SpinPager,
   events: SpinEvent[],
-  addresses: SpinAddress[],
-  decision: SpinDecision,
-): SpinDecision {
-  const result = { ...decision };
-  if (
-    pager.currentLinkId &&
-    result.currentLinkStatus === "invalid" &&
-    result.incidentId === pager.currentLinkId
-  )
-    throw new Error("Rejected SPIN link cannot be selected again");
-  const current = events.find((event) => event.id === pager.currentLinkId);
-  if (
-    pager.currentLinkId &&
-    (!current ||
-      (result.currentLinkStatus === "valid" && !hasSpinReport(current)))
-  )
-    result.currentLinkStatus = "uncertain";
-  if (
-    pager.currentLinkId &&
-    result.incidentId !== pager.currentLinkId &&
-    result.currentLinkStatus !== "invalid"
-  )
-    result.incidentId = null;
-  const chosen = events.find((event) => event.id === result.incidentId);
-  if (chosen && !hasSpinReport(chosen)) {
-    const address =
-      result.addressIndex === null ? undefined : addresses[result.addressIndex];
-    const withinTime =
-      Math.abs(Date.parse(pager.receivedAt) - Date.parse(chosen.eventAt)) <=
-      partialMinutes * 60_000;
-    const withinPlace = address
-      ? distance(chosen, address) <= partialDistanceMetres
-      : result.addressIndex === null &&
-        (!addresses.length ||
-          addresses.some(
-            (value) => distance(chosen, value) <= partialDistanceMetres,
-          ));
-    if (!withinTime || !withinPlace) {
-      logInfo(
-        `SPIN provisional rejected for call ${pager.id}: incidentId=${chosen.id}; withinTime=${withinTime}; withinPlace=${withinPlace}`,
-      );
-      result.incidentId = null;
-    }
-  }
-  if (result.incidentId === null) result.addressIndex = null;
-  return result;
-}
-
-export async function requestSpinMatch(
-  pager: SpinPager,
-  events: SpinEvent[],
-  addresses: SpinAddress[],
   key: string,
-): Promise<SpinDecision> {
+) {
+  const { reviewEventId: currentLinkId } = pager;
+  const receivedAt = pager.receptions.at(-1)!.time;
+  const dispatch = Date.parse(receivedAt);
+  const minutesFromDispatch = (event: SpinEvent) =>
+    (dispatch - Date.parse(event.eventAt)) / 60_000;
+  const withinWindow = (event: SpinEvent) =>
+    Math.abs(minutesFromDispatch(event)) <= partialMinutes;
+  // Keep the current link for review even when it is too old for a new provisional match.
+  const candidates = events.filter(
+    (event) =>
+      !pager.spinRejectedEventIds?.includes(event.id) &&
+      (event.id === currentLinkId ||
+        hasSpinReport(event) ||
+        withinWindow(event)),
+  );
+  if (!candidates.length) return { invalid: false };
+
+  const query = pager.locationAddress ?? pager.location;
+  const addresses =
+    query && candidates.some((event) => !hasSpinReport(event))
+      ? await geocodeSpinAddress(query)
+      : [];
+  const units = pager.receptions.map((row) => row.unitName).filter(Boolean);
+  const unitName = [...new Set(units)].join(", ");
+  const statuses = currentLinkId
+    ? ["valid", "invalid", "uncertain"]
+    : ["absent"];
+  const addressIndices = [...addresses.keys(), null];
   const value = await requestOpenAI({
     key,
     maxOutputTokens: 1024,
@@ -101,19 +65,18 @@ export async function requestSpinMatch(
     data: {
       pager: {
         message: pager.content,
-        receivedAt: pager.receivedAt,
+        receivedAt,
         location: pager.location ?? null,
-        ...(pager.unitName ? { unitName: pager.unitName } : {}),
-        ...(addresses.length ? { verifiedAddressCandidates: addresses } : {}),
+        ...(unitName && { unitName }),
+        ...(addresses.length && { verifiedAddressCandidates: addresses }),
       },
-      currentLinkId: pager.currentLinkId ?? null,
-      incidents: events.map((event) => ({
+      currentLinkId: currentLinkId ?? null,
+      incidents: candidates.map((event) => ({
         ...event,
         hasNarrative: hasSpinReport(event),
-        minutesFromDispatch:
-          (Date.parse(pager.receivedAt) - Date.parse(event.eventAt)) / 60_000,
+        minutesFromDispatch: minutesFromDispatch(event),
         distancesMetres: addresses.map((address) =>
-          Math.round(distance(event, address)),
+          Math.round(spinDistanceMetres(event, address)),
         ),
       })),
     },
@@ -121,48 +84,55 @@ export async function requestSpinMatch(
     properties: {
       incidentId: {
         type: ["string", "null"],
-        enum: [...events.map((event) => event.id), null],
+        enum: [...candidates.map((event) => event.id), null],
       },
-      addressIndex: {
-        type: ["integer", "null"],
-        enum: [...addresses.map((_, index) => index), null],
-      },
-      currentLinkStatus: {
-        type: "string",
-        enum: pager.currentLinkId
-          ? ["valid", "invalid", "uncertain"]
-          : ["absent"],
-      },
+      addressIndex: { type: ["integer", "null"], enum: addressIndices },
+      currentLinkStatus: { type: "string", enum: statuses },
     },
   });
   if (
     !isObject(value) ||
     Object.keys(value).length !== 3 ||
-    !(
-      value.incidentId === null || events.some((e) => e.id === value.incidentId)
-    ) ||
+    typeof value.currentLinkStatus !== "string" ||
+    !statuses.includes(value.currentLinkStatus) ||
     !(
       value.addressIndex === null ||
-      (Number.isInteger(value.addressIndex) &&
-        typeof value.addressIndex === "number" &&
-        value.addressIndex >= 0 &&
-        value.addressIndex < addresses.length)
-    ) ||
-    !(pager.currentLinkId
-      ? ["valid", "invalid", "uncertain"].includes(
-          String(value.currentLinkStatus),
-        )
-      : value.currentLinkStatus === "absent")
+      (typeof value.addressIndex === "number" &&
+        addressIndices.includes(value.addressIndex))
+    )
   )
     throw new Error("Invalid SPIN match decision");
-  const decision = checkSpinDecision(
-    pager,
-    events,
-    addresses,
-    value as unknown as SpinDecision,
-  );
+
+  const chosen = candidates.find((event) => event.id === value.incidentId);
+  if (value.incidentId !== null && !chosen)
+    throw new Error("Invalid SPIN match decision");
+
+  // A missing report is not evidence that an existing link was wrong.
+  const invalid =
+    value.currentLinkStatus === "invalid" &&
+    candidates.some((event) => event.id === currentLinkId);
+  if (invalid && chosen?.id === currentLinkId)
+    throw new Error("Rejected SPIN link cannot be selected again");
+  let match = chosen;
+  if (currentLinkId && chosen?.id !== currentLinkId && !invalid)
+    match = undefined;
+  else if (chosen && !hasSpinReport(chosen)) {
+    const selected =
+      value.addressIndex === null
+        ? addresses
+        : [addresses[value.addressIndex]!];
+    if (
+      !withinWindow(chosen) ||
+      (selected.length &&
+        !selected.some(
+          (address) =>
+            spinDistanceMetres(chosen, address) <= partialDistanceMetres,
+        ))
+    )
+      match = undefined;
+  }
   logInfo(
-    `SPIN evidence for call ${pager.id}: addresses=${addresses.length}; proposed=${JSON.stringify(value)}; validated=${JSON.stringify(decision)}`,
+    `SPIN evidence for call ${pager.id}: addresses=${addresses.length}; proposed=${JSON.stringify(value)}; validated=${JSON.stringify({ incidentId: match?.id ?? null, invalid })}`,
   );
-  return decision;
+  return { match, invalid };
 }

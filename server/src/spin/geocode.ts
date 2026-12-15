@@ -1,6 +1,6 @@
 import { isObject } from "../radio/decoder";
 
-export interface SpinAddress {
+interface SpinAddress {
   address: string;
   latitude: number;
   longitude: number;
@@ -18,128 +18,121 @@ function normalized(value: string): string {
     .replace(/\s+/g, " ");
 }
 
+// The locator calls the street Nbrhd and the house number City.
+function verifiedAddress(
+  candidate: Record<string, unknown>,
+  street: string,
+  number: string,
+  town?: string,
+): SpinAddress | undefined {
+  const { attributes, location, address, score } = candidate;
+  if (
+    !isObject(attributes) ||
+    !isObject(location) ||
+    typeof address !== "string" ||
+    score !== 100 ||
+    attributes.Status !== "M" ||
+    typeof attributes.Nbrhd !== "string" ||
+    normalized(attributes.Nbrhd) !== street ||
+    typeof attributes.City !== "string" ||
+    normalized(attributes.City).replace(/\s/g, "") !== number ||
+    (town !== undefined &&
+      (typeof attributes.Subregion !== "string" ||
+        normalized(attributes.Subregion) !== town))
+  )
+    return;
+  const { x, y } = location;
+  if (
+    typeof x === "number" &&
+    typeof y === "number" &&
+    Math.abs(x) <= 180 &&
+    Math.abs(y) <= 90
+  )
+    return { address, latitude: y, longitude: x };
+}
+
+const cache = new Map<string, SpinAddress[]>();
+
 export async function geocodeSpinAddress(
   location: string,
 ): Promise<SpinAddress[]> {
-  const components = location.split(",").flatMap((component) => {
-    const match = /^(.+?)\s+(\d+\s*[a-z]?)$/i.exec(component.trim());
-    return match
-      ? [
-          {
-            text: component.trim(),
-            name: normalized(match[1]!),
-            number: normalized(match[2]!).replace(/\s/g, ""),
-          },
-        ]
-      : [];
-  });
-  if (!components.length) return [];
+  const cached = cache.get(location);
+  if (cached) return cached;
 
-  // Leave time in the worker lease for the model and Firestore commit.
+  // Share the deadline and repeated lookups across all parts of one address.
   const signal = AbortSignal.timeout(12_000);
-  async function read(path: string, params: Record<string, string>) {
+  const responses = new Map<string, Record<string, unknown>[]>();
+  async function read(
+    path: "suggest" | "findAddressCandidates",
+    params: Record<string, string>,
+  ) {
+    const key = path + ":" + (params.magicKey ?? params.text);
+    const previous = responses.get(key);
+    if (previous) return previous;
     const url = new URL(`${locator}/${path}`);
     url.search = new URLSearchParams({ f: "json", ...params }).toString();
-    const response = await fetch(url, {
-      signal,
-    });
+    const response = await fetch(url, { signal });
     if (!response.ok)
       throw new Error(`SPIN address geocoder HTTP ${response.status}`);
     const payload: unknown = await response.json();
-    if (!isObject(payload) || payload.error)
+    const rows =
+      isObject(payload) &&
+      !payload.error &&
+      (path === "suggest" ? payload.suggestions : payload.candidates);
+    if (!Array.isArray(rows))
       throw new Error("Invalid SPIN address geocoder response");
-    return payload;
+    const result = rows.filter(isObject);
+    responses.set(key, result);
+    return result;
   }
 
   const addresses = new Map<string, SpinAddress>();
-  const suggestions = new Map<string, Record<string, unknown>[]>();
-  const resolved = new Map<string, Record<string, unknown>[]>();
-  for (const component of components) {
-    for (const query of new Set([location.trim(), component.text])) {
-      if (!suggestions.has(query)) {
-        const payload = await read("suggest", {
-          text: query,
-          maxSuggestions: "20",
+  for (const part of location.split(",")) {
+    const match = /^(.+?)\s+(\d+\s*[a-z]?)$/i.exec(part.trim());
+    if (!match) continue;
+    const name = normalized(match[1]!);
+    const number = normalized(match[2]!).replace(/\s/g, "");
+    for (const text of new Set([location.trim(), part.trim()])) {
+      const suggestions = await read("suggest", { text, maxSuggestions: "20" });
+      for (const { text: SingleLine, magicKey } of suggestions) {
+        if (typeof SingleLine !== "string" || typeof magicKey !== "string")
+          continue;
+        const [street, house, town] = SingleLine.split(",").map(normalized);
+        if (!street || !house || house.replace(/\s/g, "") !== number) continue;
+        const prefixed = town && name === `${town} ${street}`;
+        if (name !== street && !prefixed) continue;
+        const candidates = await read("findAddressCandidates", {
+          SingleLine,
+          magicKey,
+          outSR: "4326",
+          outFields: "*",
+          maxLocations: "10",
         });
-        if (!Array.isArray(payload.suggestions))
-          throw new Error("Invalid SPIN address suggestions");
-        suggestions.set(query, payload.suggestions.filter(isObject));
-      }
-      for (const suggestion of suggestions.get(query)!) {
-        if (
-          typeof suggestion.text !== "string" ||
-          typeof suggestion.magicKey !== "string"
-        )
-          continue;
-        const [name, number, town] = suggestion.text.split(",");
-        const matchesTownPrefix =
-          !!name &&
-          !!town &&
-          component.name === `${normalized(town)} ${normalized(name)}`;
-        if (
-          !name ||
-          !number ||
-          (normalized(name) !== component.name && !matchesTownPrefix) ||
-          normalized(number).replace(/\s/g, "") !== component.number
-        )
-          continue;
-        if (!resolved.has(suggestion.magicKey)) {
-          const payload = await read("findAddressCandidates", {
-            SingleLine: suggestion.text,
-            magicKey: suggestion.magicKey,
-            outSR: "4326",
-            outFields: "*",
-            maxLocations: "10",
-          });
-          if (!Array.isArray(payload.candidates))
-            throw new Error("Invalid SPIN address candidates");
-          resolved.set(
-            suggestion.magicKey,
-            payload.candidates.filter(isObject),
+        for (const candidate of candidates) {
+          const address = verifiedAddress(
+            candidate,
+            street,
+            number,
+            prefixed ? town : undefined,
           );
-        }
-        for (const candidate of resolved.get(suggestion.magicKey)!) {
-          const attributes = candidate.attributes;
-          const point = candidate.location;
-          // This locator uses Nbrhd for the address name and City for its house number.
-          if (
-            !isObject(attributes) ||
-            !isObject(point) ||
-            typeof attributes.Nbrhd !== "string" ||
-            typeof attributes.City !== "string" ||
-            normalized(attributes.Nbrhd) !== normalized(name) ||
-            normalized(attributes.City).replace(/\s/g, "") !==
-              component.number ||
-            (matchesTownPrefix &&
-              (typeof attributes.Subregion !== "string" ||
-                normalized(attributes.Subregion) !== normalized(town!))) ||
-            attributes.Status !== "M" ||
-            candidate.score !== 100 ||
-            typeof candidate.address !== "string" ||
-            typeof point.y !== "number" ||
-            typeof point.x !== "number" ||
-            !Number.isFinite(point.y) ||
-            !Number.isFinite(point.x) ||
-            Math.abs(point.y) > 90 ||
-            Math.abs(point.x) > 180
-          )
-            continue;
-          addresses.set(candidate.address, {
-            address: candidate.address,
-            latitude: point.y,
-            longitude: point.x,
-          });
+          if (address) addresses.set(address.address, address);
         }
       }
     }
   }
-  return [...addresses.values()];
+  const result = [...addresses.values()];
+  if (result.length) {
+    if (cache.size >= 200) cache.delete(cache.keys().next().value!);
+    cache.set(location, result);
+  }
+  return result;
 }
 
 export function spinDistanceMetres(
-  a: { latitude: number; longitude: number },
+  a: { latitude?: number; longitude?: number },
   b: { latitude: number; longitude: number },
 ): number {
+  if (a.latitude === undefined || a.longitude === undefined) return Infinity;
   const radians = Math.PI / 180;
   const latitude = (b.latitude - a.latitude) * radians;
   const longitude = (b.longitude - a.longitude) * radians;

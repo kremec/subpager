@@ -4,14 +4,13 @@ import {
   type Transaction,
   type DocumentSnapshot,
 } from "firebase-admin/firestore";
-import type { PagerReception, SpinEvent } from "../../shared/events";
-import { extractLocation } from "./location";
+import type { SpinEvent } from "../../shared/events";
+import { extractLocation, type LocationResult } from "./location";
 import { createErrorReporter } from "./log";
 import { OpenAIError, openAIRetry } from "./openai";
 import { eventJob, linkSpinEvent } from "./spin";
 import { hasSpinReport } from "./spin/feed";
-import { geocodeSpinAddress, type SpinAddress } from "./spin/geocode";
-import { requestSpinMatch } from "./spin/match";
+import { matchSpinEvent, type SpinPager } from "./spin/match";
 import type { SpinSync } from "./spin/sync";
 
 export interface EventJob {
@@ -27,18 +26,12 @@ export interface EventJob {
   lastError?: string;
 }
 
-interface Claim extends EventJob {
-  id: string;
+interface Claim extends EventJob, SpinPager {
   claimId: string;
-  content: string;
-  receptions: PagerReception[];
-  location?: string | null;
-  locationAddress?: string;
-  spinRejectedEventIds?: string[];
 }
 
 type Result =
-  | { location: string | null; address: string | null }
+  | LocationResult
   | {
       revision: string;
       reports: string[];
@@ -48,7 +41,6 @@ type Result =
 
 export class EventJobs {
   private pending?: { job: Claim; result: Result };
-  private addresses = new Map<string, SpinAddress[]>();
   private report = createErrorReporter("Event processing");
 
   constructor(
@@ -133,41 +125,8 @@ export class EventJobs {
 
   private async match(job: Claim): Promise<Result> {
     const { events, reports, revision } = this.catalog!;
-    const candidates = events.filter(
-      (event) => !job.spinRejectedEventIds?.includes(event.id),
-    );
-    const query = job.locationAddress ?? job.location;
-    let addresses: SpinAddress[] = [];
-    if (query && candidates.some((event) => !hasSpinReport(event))) {
-      const cached = this.addresses.get(query);
-      addresses = cached ?? (await geocodeSpinAddress(query));
-      if (!cached && addresses.length) {
-        if (this.addresses.size >= 200)
-          this.addresses.delete(this.addresses.keys().next().value!);
-        this.addresses.set(query, addresses);
-      }
-    }
-    const decision = await requestSpinMatch(
-      {
-        id: job.id,
-        content: job.content,
-        location: job.location,
-        receivedAt: job.receptions.at(-1)!.time,
-        currentLinkId: job.reviewEventId,
-        unitName: [
-          ...new Set(job.receptions.map((row) => row.unitName).filter(Boolean)),
-        ].join(", "),
-      },
-      candidates,
-      addresses,
-      this.key,
-    );
-    return {
-      revision,
-      reports,
-      match: candidates.find((event) => event.id === decision.incidentId),
-      invalid: decision.currentLinkStatus === "invalid",
-    };
+    const decision = await matchSpinEvent(job, events, this.key);
+    return { revision, reports, ...decision };
   }
 
   // Commit only while we still own this claim. Requeues and deletions invalidate it.
@@ -191,8 +150,7 @@ export class EventJobs {
       const pager = this.db.collection("pagerEvents").doc(job.id);
       if ("location" in result) {
         tx.update(pager, {
-          location: result.location,
-          ...(result.address && { locationAddress: result.address }),
+          ...result,
           updatedAt: FieldValue.serverTimestamp(),
         });
         if (expired) tx.delete(current.ref);
