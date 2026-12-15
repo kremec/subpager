@@ -3,9 +3,9 @@ import { syncCursor } from "@/db/repositories/pager-repository";
 import { eventsTable } from "@/db/schema";
 import { useConnectionStore } from "@/stores/connection-store";
 import { t } from "@/translation/use-translation";
-import { pagerMessageSchema, type PagerMessage } from "@/types/pager-message";
+import { pagerEventSchema, type PagerEvent } from "@/types/events";
 import type { Preferences } from "@/types/settings";
-import { showsContent } from "@shared/message-filters";
+import { showsContent } from "@shared/event-filters";
 
 export function readFeed() {
   const { uid, hasAccess } = useConnectionStore.getState();
@@ -13,34 +13,32 @@ export function readFeed() {
   try {
     return {
       uid,
-      messages: pagerMessageSchema
+      events: pagerEventSchema
         .array()
         .parse(db.select().from(eventsTable).all()),
       loading: !syncCursor(),
     };
   } catch {
-    return { uid, messages: [], loading: false, error: t("historyReadFailed") };
+    return { uid, events: [], loading: false, error: t("historyReadFailed") };
   }
 }
 
 export function visibleFeedItems(
-  messages: PagerMessage[],
+  events: PagerEvent[],
   preferences: Preferences,
 ) {
   const { disabledRegions } = preferences;
-  const filtered: PagerMessage[] = [];
-  for (const message of messages) {
-    if (!showsContent(message.content, preferences)) continue;
+  const filtered: PagerEvent[] = [];
+  for (const event of events) {
+    if (!showsContent(event.content, preferences)) continue;
     const receptions = disabledRegions.length
-      ? message.receptions.filter(
-          (row) => !disabledRegions.includes(row.region),
-        )
-      : message.receptions;
+      ? event.receptions.filter((row) => !disabledRegions.includes(row.region))
+      : event.receptions;
     if (!receptions.length) continue;
     filtered.push(
-      receptions.length === message.receptions.length
-        ? message
-        : { ...message, receptions },
+      receptions.length === event.receptions.length
+        ? event
+        : { ...event, receptions },
     );
   }
   return filtered.sort(

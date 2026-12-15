@@ -26,14 +26,14 @@ export function regionOf(unit: { region?: string }): Region {
 }
 
 interface ContentPreferences {
-  showTestMessages?: boolean;
-  showVajaMessages?: boolean;
+  showTestEvents?: boolean;
+  showVajaEvents?: boolean;
 }
 
 export function showsContent(content: string, preferences: ContentPreferences) {
   const text = content.toLowerCase();
   return (
-    (preferences.showTestMessages !== false || !text.includes("test")) &&
-    (preferences.showVajaMessages !== false || !text.includes("vaja"))
+    (preferences.showTestEvents !== false || !text.includes("test")) &&
+    (preferences.showVajaEvents !== false || !text.includes("vaja"))
   );
 }

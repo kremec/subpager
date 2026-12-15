@@ -1,4 +1,4 @@
-import { isRegion } from "../../shared/message-filters";
+import { isRegion } from "../../shared/event-filters";
 import { dirname, join, resolve } from "node:path";
 import { loadConfig, initConfig } from "../src/config";
 import { RadioReceiver, replayWav, surveyGains } from "../src/radio";
@@ -302,12 +302,12 @@ export async function refreshEventUnitNames() {
   }
 }
 
-export async function unlinkSpin(messageId?: string) {
-  if (!messageId || !/^[A-Za-z0-9_-]+$/.test(messageId))
-    throw new Error("Usage: bun run spin:unlink MESSAGE_ID");
+export async function unlinkSpin(eventId?: string) {
+  if (!eventId || !/^[A-Za-z0-9_-]+$/.test(eventId))
+    throw new Error("Usage: bun run spin:unlink EVENT_ID");
   const { client } = await cloudClient();
   try {
-    const removed = await unlinkSpinEvent(client.db, messageId);
+    const removed = await unlinkSpinEvent(client.db, eventId);
     console.log(
       removed
         ? "SPIN link removed; recent pager queued for rematching."
@@ -318,11 +318,11 @@ export async function unlinkSpin(messageId?: string) {
   }
 }
 
-export async function deleteMessage(messageId?: string) {
-  if (!messageId) throw new Error("Usage: bun run message:delete MESSAGE_ID");
+export async function deleteEvent(eventId?: string) {
+  if (!eventId) throw new Error("Usage: bun run event:delete EVENT_ID");
   const { client } = await cloudClient();
   try {
-    await client.deleteMessage(messageId);
+    await client.deleteEvent(eventId);
     console.log("Pager deleted; its deletion will sync to cached phones.");
   } finally {
     await client.db.terminate();

@@ -1,4 +1,4 @@
-import { showsContent, type Region } from "../../../shared/message-filters";
+import { showsContent, type Region } from "../../../shared/event-filters";
 import type { PushSession } from "./pager-notification";
 import {
   FieldValue,
@@ -28,7 +28,7 @@ export interface PushRecipient {
 export interface PushJob {
   active: boolean;
   state: PushState;
-  messageId?: string;
+  eventId?: string;
   kind?: "downtime";
   title: string;
   body: string;
@@ -155,7 +155,7 @@ export class PushDelivery {
     return state === "receipt" ? recipient.receiptExpiresAt! : job.expiresAt;
   }
 
-  private message(job: ClaimedPush, recipient: PushRecipient) {
+  private expoMessage(job: ClaimedPush, recipient: PushRecipient) {
     const base = {
       to: recipient.expoPushToken,
       priority: "high",
@@ -165,7 +165,7 @@ export class PushDelivery {
     const pager =
       job.pagerSessionId && revision
         ? {
-            messageId: job.messageId,
+            eventId: job.eventId,
             pagerSessionId: job.pagerSessionId,
             pagerRevision: job.session?.revision ?? revision,
           }
@@ -197,8 +197,8 @@ export class PushDelivery {
       pager &&
       iosPagerAlerts &&
       showsContent(job.body, {
-        showTestMessages: false,
-        showVajaMessages: false,
+        showTestEvents: false,
+        showVajaEvents: false,
       })
         ? iosPagerAlerts
         : null;
@@ -210,7 +210,7 @@ export class PushDelivery {
         pager ??
         (job.kind === "downtime"
           ? { kind: "downtime" }
-          : { messageId: job.messageId }),
+          : { eventId: job.eventId }),
       // iOS supplies the default critical sound when none is specified.
       ...(interruptionLevel !== "critical" && { sound: "default" }),
       ...(interruptionLevel && { interruptionLevel, relevanceScore: 1 }),
@@ -236,10 +236,10 @@ export class PushDelivery {
         return null;
       // Retried sends must not replace a title that already contains more units.
       const latestSession =
-        stored.state === "pending" && stored.pagerSessionId && stored.messageId
+        stored.state === "pending" && stored.pagerSessionId && stored.eventId
           ? ((
               await tx.get(
-                this.db.collection("pushSessions").doc(stored.messageId),
+                this.db.collection("pushSessions").doc(stored.eventId),
               )
             ).data() as PushSession | undefined)
           : undefined;
@@ -363,7 +363,7 @@ export class PushDelivery {
             recipient.lastError =
               job.kind === "downtime"
                 ? "Device approval, token or downtime preference changed"
-                : "Device approval, token or message preference changed";
+                : "Device approval, token or event preference changed";
             return false;
           }
           if (this.deadline(job, recipient) > Date.now()) return true;
@@ -378,7 +378,7 @@ export class PushDelivery {
           this.nextSendAt = Date.now() + 167;
           const tickets = await this.post(
             "send",
-            recipients.map((recipient) => this.message(job, recipient)),
+            recipients.map((recipient) => this.expoMessage(job, recipient)),
           );
           if (!Array.isArray(tickets))
             throw new Error("Invalid Expo ticket or receipt response");

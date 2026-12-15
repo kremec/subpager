@@ -6,19 +6,19 @@ import { openURL } from "expo-linking";
 import { showErrorToast } from "@/components/ui/toast";
 import { Typography } from "@/components/ui/typography";
 import { t } from "@/translation/use-translation";
-import type { PagerMessage } from "@/types/pager-message";
+import type { PagerEvent } from "@/types/events";
 
-interface MessageContentProps {
-  message: PagerMessage;
+interface EventContentProps {
+  pagerEvent: PagerEvent;
   onShare: () => void;
 }
 
-export const MessageContent: FC<MessageContentProps> = (props) => {
-  const { message, onShare } = props;
-  const span = message.location;
+export const EventContent: FC<EventContentProps> = (props) => {
+  const { pagerEvent, onShare } = props;
+  const span = pagerEvent.location;
   return (
     <Typography>
-      {span ? span.before : message.content}
+      {span ? span.before : pagerEvent.content}
       {span && (
         <Text
           accessibilityRole="link"

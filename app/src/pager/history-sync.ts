@@ -10,17 +10,17 @@ import {
   type QuerySnapshot,
 } from "firebase/firestore";
 
-import { cacheMessages, syncCursor } from "@/db/repositories/pager-repository";
+import { cacheEvents, syncCursor } from "@/db/repositories/pager-repository";
 import { getFirebase } from "@/pager/firebase";
 import { useConnectionStore } from "@/stores/connection-store";
 import { t } from "@/translation/use-translation";
-import type { StoredMessage } from "@/types/pager-message";
+import type { StoredEvent } from "@/types/events";
 
 function readBatch(
   documents: readonly QueryDocumentSnapshot[],
   cursor: Timestamp,
 ) {
-  const messages: StoredMessage[] = [];
+  const events: StoredEvent[] = [];
   const removedIds: string[] = [];
   for (const item of documents) {
     const data = item.data();
@@ -30,7 +30,7 @@ function readBatch(
       removedIds.push(item.id);
       continue;
     }
-    messages.push({
+    events.push({
       id: item.id,
       receptions: data.receptions,
       content: data.content,
@@ -38,38 +38,40 @@ function readBatch(
       spinEvent: data.spinEvent ?? null,
     });
   }
-  return { messages, removedIds, cursor };
+  return { events, removedIds, cursor };
 }
 
 function watchHistory(uid: string) {
   const { hasAccess, fail } = useConnectionStore.getState();
   const events = collection(getFirebase().database, "pagerEvents");
-  const since = syncCursor();
-  let cursor = new Timestamp(since?.seconds ?? 0, since?.nanoseconds ?? 0);
-  const feed = since ? query(events, where("updatedAt", ">=", cursor)) : events;
-  let first = true;
+  const saved = syncCursor();
+  let cursor = new Timestamp(saved?.seconds ?? 0, saved?.nanoseconds ?? 0);
+  const feed = query(events, where("updatedAt", ">=", cursor));
+
+  // Use changes only after the full query result is safely in SQLite.
+  let synced = false;
 
   function receive(snapshot: QuerySnapshot) {
     if (!hasAccess(uid)) return;
     if (snapshot.metadata.fromCache) {
-      // Replay the full query when the server confirms the cached snapshot.
-      first = true;
+      synced = false;
       return;
     }
-    const documents = first
-      ? snapshot.docs
-      : snapshot
+    const documents = synced
+      ? snapshot
           .docChanges()
           .filter((change) => change.type !== "removed")
-          .map((change) => change.doc);
-    if (!documents.length && !first) return;
+          .map((change) => change.doc)
+      : snapshot.docs;
+    if (synced && !documents.length) return;
+
     try {
       const batch = readBatch(documents, cursor);
-      cacheMessages({ ...batch, reset: first && !since });
+      cacheEvents(batch);
       cursor = batch.cursor;
-      first = false;
+      synced = true;
     } catch {
-      first = true;
+      synced = false;
       fail(t("historySaveFailed"));
     }
   }
@@ -84,12 +86,11 @@ export function startHistory(uid: string) {
   const { hasAccess, fail } = useConnectionStore.getState();
 
   function update(state: typeof AppState.currentState) {
-    if (state !== "active") {
+    if (state !== "active" || !hasAccess(uid)) {
       unsubscribe?.();
       unsubscribe = undefined;
       return;
     }
-    if (!hasAccess(uid)) return;
     try {
       unsubscribe ??= watchHistory(uid);
     } catch {

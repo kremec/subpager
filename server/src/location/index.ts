@@ -153,8 +153,8 @@ export class LocationExtraction {
         (job.state === "pending" && this.pausedUntil > now)
       )
         return null;
-      const message = await tx.get(this.db.collection("pagerEvents").doc(id));
-      if (!message.exists || message.get("deleted") === true) {
+      const event = await tx.get(this.db.collection("pagerEvents").doc(id));
+      if (!event.exists || event.get("deleted") === true) {
         tx.delete(ref);
         return null;
       }
@@ -168,7 +168,7 @@ export class LocationExtraction {
       const claimed = {
         ...job,
         id,
-        content: message.get("content") as string,
+        content: event.get("content") as string,
         attempts: job.attempts + 1,
         leaseUntil: now + 60_000,
       };
@@ -220,11 +220,10 @@ export class LocationExtraction {
         current.attempts !== job.attempts
       )
         return;
-      const messageRef = this.db.collection("pagerEvents").doc(job.id);
-      const message = await tx.get(messageRef);
-      if (!message.exists)
-        throw new Error("Location destination message is missing");
-      if (message.get("deleted") === true) {
+      const eventRef = this.db.collection("pagerEvents").doc(job.id);
+      const event = await tx.get(eventRef);
+      if (!event.exists) throw new Error("Pager event is missing");
+      if (event.get("deleted") === true) {
         tx.delete(jobRef);
         return;
       }
@@ -232,9 +231,9 @@ export class LocationExtraction {
       const spin = await tx.get(spinRef);
       const { location, address } = validateLocation(
         { location: current.result, address: current.address ?? null },
-        message.get("content"),
+        event.get("content"),
       );
-      tx.update(messageRef, {
+      tx.update(eventRef, {
         location,
         locationAddress: address,
         updatedAt: FieldValue.serverTimestamp(),

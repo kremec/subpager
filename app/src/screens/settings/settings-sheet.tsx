@@ -4,7 +4,7 @@ import { View } from "react-native";
 import { DeviceIdentity } from "@/components/device-identity";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
 import { Typography } from "@/components/ui/typography";
-import { MessageSettingsSection } from "@/screens/settings/components/message-settings-section";
+import { EventSettingsSection } from "@/screens/settings/components/event-settings-section";
 import { RegionSettingsSection } from "@/screens/settings/components/region-settings-section";
 import { useTheme } from "@/theme/use-theme";
 import { t } from "@/translation/use-translation";
@@ -31,7 +31,7 @@ export const SettingsSheet: FC<SettingsSheetProps> = (props) => {
         }}
       >
         <Typography variant="title">{t("feedAndNotifications")}</Typography>
-        <MessageSettingsSection />
+        <EventSettingsSection />
         <RegionSettingsSection />
         <DeviceIdentity />
       </View>

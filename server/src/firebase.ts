@@ -1,4 +1,4 @@
-import type { PagerReception } from "../../shared/pager-event";
+import type { PagerReception } from "../../shared/events";
 import { cert, initializeApp, type ServiceAccount } from "firebase-admin/app";
 import {
   FieldPath,
@@ -8,7 +8,7 @@ import {
   type Transaction,
   type Firestore,
 } from "firebase-admin/firestore";
-import { regionOf, type Region } from "../../shared/message-filters";
+import { regionOf, type Region } from "../../shared/event-filters";
 import { dispatchRegion } from "./dispatch-region";
 import { FirestoreUsers } from "./users";
 import type { Config } from "./config";
@@ -46,7 +46,7 @@ export interface CloudDevice {
   label?: string;
   expoPushToken?: string | null;
 }
-export interface FirebaseMessage extends Omit<Page, "ric" | "receivedAt"> {
+export interface PagerEvent extends Omit<Page, "ric" | "receivedAt"> {
   receptions: PagerReception[];
 }
 
@@ -57,14 +57,14 @@ function unitDetails(unit: DocumentSnapshot) {
   return { ...(unitName && { unitName }), ...(region && { region }) };
 }
 
-function matchEvent(events: DocumentSnapshot[], message: FirebaseMessage) {
+function matchEvent(events: DocumentSnapshot[], event: PagerEvent) {
   const matches = [];
   for (const doc of events) {
-    const candidate = doc.data() as FirebaseMessage | undefined;
-    if (!candidate || !canGroupPages(candidate, message)) continue;
+    const candidate = doc.data() as PagerEvent | undefined;
+    if (!candidate || !canGroupPages(candidate, event)) continue;
     const { receptions } = candidate;
     // Deleted events still suppress echoes, but never gain new rows.
-    if (isEcho(receptions, message.receptions[0]!)) return "echo";
+    if (isEcho(receptions, event.receptions[0]!)) return "echo";
     if (doc.get("deleted") !== true)
       matches.push({ doc, content: candidate.content, receptions });
   }
@@ -99,7 +99,7 @@ export class FirebaseBackend {
   // Even two receivers finding no match must contend on the same day.
   private async readDay(tx: Transaction, day: string) {
     const index = await tx.get(this.db.collection("pagerDays").doc(day));
-    const ids = index.get("messageIds") as string[] | undefined;
+    const ids = index.get("eventIds") as string[] | undefined;
     const events = ids?.length
       ? await tx.getAll(
           ...ids.map((id) => this.db.collection("pagerEvents").doc(id)),
@@ -112,10 +112,10 @@ export class FirebaseBackend {
     const raw = parseReception(input);
     if (!raw) throw new FirebaseInputError("Invalid pager reception");
     if (raw.type === "tone") return;
-    const { sourceId: messageId, ric, receivedAt, ...fields } = raw;
+    const { sourceId, ric, receivedAt, ...fields } = raw;
     const receivedTime = Date.parse(receivedAt);
     const reception = { ric, time: new Date(receivedTime).toISOString() };
-    const message: FirebaseMessage = {
+    const event: PagerEvent = {
       ...fields,
       content: normalizeContent(raw.content),
       receptions: [reception],
@@ -124,28 +124,28 @@ export class FirebaseBackend {
     await this.users.ready();
     const now = Date.now();
     await this.db.runTransaction(async (transaction) => {
-      const messageRef = this.db.collection("pagerEvents").doc(messageId);
-      const existing = await transaction.get(messageRef);
+      const sourceRef = this.db.collection("pagerEvents").doc(sourceId);
+      const existing = await transaction.get(sourceRef);
       if (existing.exists) {
         if (existing.get("deleted") === true) return;
-        const stored = existing.data() as FirebaseMessage;
+        const stored = existing.data() as PagerEvent;
         if (
           pagerDay(stored.receptions[0]!.time) !== day ||
           !isEcho(stored.receptions, reception) ||
-          stored.function !== message.function ||
-          stored.type !== message.type ||
-          // Previously stored messages used spaces for line breaks.
+          stored.function !== event.function ||
+          stored.type !== event.type ||
+          // Previously stored events used spaces for line breaks.
           normalizeContent(stored.content, " ") !==
             normalizeContent(raw.content, " ")
         )
           throw new FirebaseInputError(
-            `Source ID ${messageId} has conflicting content`,
+            `Source ID ${sourceId} has conflicting content`,
           );
         return;
       }
 
       const { index, events } = await this.readDay(transaction, day);
-      const match = matchEvent(events, message);
+      const match = matchEvent(events, event);
       if (match === "echo") return;
       // The echo window can straddle midnight. Only suppress a duplicate;
       // different units and later pages still group by local calendar day.
@@ -156,11 +156,11 @@ export class FirebaseBackend {
         const adjacent = pagerDay(edge);
         if (adjacent === day) continue;
         const other = await this.readDay(transaction, adjacent);
-        if (matchEvent(other.events, message) === "echo") return;
+        if (matchEvent(other.events, event) === "echo") return;
       }
       const source = match?.doc;
       const receptions = match?.receptions ?? [];
-      const eventId = source?.id ?? messageId;
+      const eventId = source?.id ?? sourceId;
 
       const batch = notificationBatch(receptions, receivedTime);
       const fresh = receivedTime + notificationTtlMs > now;
@@ -171,7 +171,7 @@ export class FirebaseBackend {
               | PushSession
               | undefined)
           : undefined;
-      const infer = batch === "new" && message.content.trim();
+      const infer = batch === "new" && event.content.trim();
       const spinRef = this.db.collection("spinJobs").doc(eventId);
       const spinJob =
         infer && source ? await transaction.get(spinRef) : undefined;
@@ -190,11 +190,11 @@ export class FirebaseBackend {
       } else {
         transaction.set(
           index.ref,
-          { messageIds: FieldValue.arrayUnion(messageId) },
+          { eventIds: FieldValue.arrayUnion(sourceId) },
           { merge: true },
         );
-        transaction.create(messageRef, {
-          ...message,
+        transaction.create(sourceRef, {
+          ...event,
           receptions: [namedReception],
           updatedAt: FieldValue.serverTimestamp(),
         });
@@ -230,7 +230,7 @@ export class FirebaseBackend {
       const session = nextPushSession(
         previousSession,
         batch,
-        messageId,
+        sourceId,
         receptions,
         namedReception,
       );
@@ -240,7 +240,7 @@ export class FirebaseBackend {
       // Give the first alert a head start when one upload includes several units.
       const nextAttempt =
         now + (session.revision > 1 ? notificationReplacementDelayMs : 0);
-      const body = match?.content ?? message.content;
+      const body = match?.content ?? event.content;
       const region = regionOf(namedReception);
       const recipients = this.users.recipients(
         undefined,
@@ -251,7 +251,7 @@ export class FirebaseBackend {
       // Keep the window even if only a later unit has subscribers.
       transaction.set(pushSessionRef, session);
       queuePushJobs(this.db, transaction, {
-        messageId: eventId,
+        eventId,
         recipients,
         title: session.title,
         region,
@@ -265,23 +265,24 @@ export class FirebaseBackend {
     });
   }
 
-  async deleteMessage(messageId: string) {
-    if (!/^[A-Za-z0-9_-]+$/.test(messageId))
-      throw new FirebaseInputError("Invalid message ID");
+  async deleteEvent(eventId: string) {
+    if (!/^[A-Za-z0-9_-]+$/.test(eventId))
+      throw new FirebaseInputError("Invalid event ID");
     await this.db.runTransaction(async (transaction) => {
-      const [message, pushes] = await Promise.all([
-        transaction.get(this.db.collection("pagerEvents").doc(messageId)),
+      const [snapshot, pushes] = await Promise.all([
+        transaction.get(this.db.collection("pagerEvents").doc(eventId)),
         transaction.get(
           this.db.collection("pushJobs").where("active", "==", true),
         ),
       ]);
-      if (!message.exists) throw new FirebaseInputError("Message is missing");
-      if (message.get("deleted") !== true) {
-        const orphan = await orphanedSpinEvent(transaction, message);
+      if (!snapshot.exists)
+        throw new FirebaseInputError("Pager event is missing");
+      if (snapshot.get("deleted") !== true) {
+        const orphan = await orphanedSpinEvent(transaction, snapshot);
         if (orphan) transaction.delete(orphan);
         // Retain only the fields needed to identify echoes.
-        const event = message.data() as FirebaseMessage;
-        transaction.set(message.ref, {
+        const event = snapshot.data() as PagerEvent;
+        transaction.set(snapshot.ref, {
           type: event.type,
           function: event.function,
           content: event.content,
@@ -290,11 +291,11 @@ export class FirebaseBackend {
           updatedAt: FieldValue.serverTimestamp(),
         });
       }
-      transaction.delete(this.db.collection("locationJobs").doc(messageId));
-      transaction.delete(this.db.collection("spinJobs").doc(messageId));
-      transaction.delete(this.db.collection("pushSessions").doc(messageId));
+      transaction.delete(this.db.collection("locationJobs").doc(eventId));
+      transaction.delete(this.db.collection("spinJobs").doc(eventId));
+      transaction.delete(this.db.collection("pushSessions").doc(eventId));
       for (const push of pushes.docs)
-        if (push.get("messageId") === messageId) transaction.delete(push.ref);
+        if (push.get("eventId") === eventId) transaction.delete(push.ref);
     });
   }
 
@@ -324,14 +325,14 @@ export class FirebaseBackend {
       units.docs.map((unit) => [unit.id, unitDetails(unit)]),
     );
     const pageSize = 100;
-    const messages = this.db
+    const events = this.db
       .collection("pagerEvents")
       .orderBy(FieldPath.documentId())
       .limit(pageSize);
     let cursor: string | undefined;
     let updated = 0;
     do {
-      const query = cursor ? messages.startAfter(cursor) : messages;
+      const query = cursor ? events.startAfter(cursor) : events;
       const page = await this.db.runTransaction(async (transaction) => {
         const { docs } = await transaction.get(query);
         let changed = 0;

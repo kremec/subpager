@@ -132,7 +132,7 @@ async function main() {
           tick();
         } catch (error) {
           logError(
-            `Message storage failed: ${error instanceof Error ? error.message : "Unexpected error"}`,
+            `Reception storage failed: ${error instanceof Error ? error.message : "Unexpected error"}`,
           );
           void stop(1);
         }

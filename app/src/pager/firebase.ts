@@ -22,8 +22,8 @@ import {
 
 import { t } from "@/translation/use-translation";
 import type { PushRegistration } from "@/types/connection";
-import type { MessagePreference } from "@/types/settings";
-import { regions } from "@shared/message-filters";
+import type { EventPreference } from "@/types/settings";
+import { regions } from "@shared/event-filters";
 
 export function getFirebase() {
   const config = Constants.expoConfig?.extra
@@ -48,13 +48,13 @@ export function registerDevice(uid: string, registration: PushRegistration) {
   return setDoc(deviceDocument(uid), registration, { merge: true });
 }
 
-export function saveMessagePreference(
+export function saveEventPreference(
   uid: string,
-  preference: MessagePreference,
+  preference: EventPreference,
   enabled: boolean,
 ) {
   const user = deviceDocument(uid);
-  if (preference === "showTestMessages" || preference === "showVajaMessages")
+  if (preference === "showTestEvents" || preference === "showVajaEvents")
     return setDoc(user, { [preference]: enabled }, { merge: true });
 
   const selected = preference === "allRegions" ? regions : [preference];

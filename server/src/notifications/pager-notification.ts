@@ -1,5 +1,5 @@
-import type { PagerReception } from "../../../shared/pager-event";
-import { regionOf, type Region } from "../../../shared/message-filters";
+import type { PagerReception } from "../../../shared/events";
+import { regionOf, type Region } from "../../../shared/event-filters";
 
 export interface PushSession {
   id: string;
@@ -47,7 +47,7 @@ function notificationTitle(reception: PagerReception) {
 export function nextPushSession(
   previous: PushSession | undefined,
   batch: ReturnType<typeof notificationBatch>,
-  messageId: string,
+  sourceId: string,
   receptions: PagerReception[],
   reception: PagerReception,
 ): PushSession | undefined {
@@ -55,7 +55,7 @@ export function nextPushSession(
   if (!previous || time - previous.start > notificationBatchMs) {
     if (!previous && batch !== "new") return;
     return {
-      id: messageId,
+      id: sourceId,
       start: time,
       title: notificationTitle(reception),
       rowRegions: [regionOf(reception)],

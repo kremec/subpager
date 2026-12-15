@@ -1,9 +1,9 @@
-import type { PagerReception } from "../../shared/pager-event";
+import type { PagerReception } from "../../shared/events";
 import type { Page } from "./radio/decoder";
 
 export const echoWindowMs = 60_000;
 
-// Callers already matched the message text, type and function.
+// Callers already matched the page text, type and function.
 export function isEcho(
   receptions: PagerReception[],
   reception: PagerReception,

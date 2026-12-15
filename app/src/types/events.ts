@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { regions } from "@shared/message-filters";
+import { regions } from "@shared/event-filters";
 
 const dateTime = new Intl.DateTimeFormat("en-GB", {
   dateStyle: "short",
@@ -46,7 +46,7 @@ const spinEventSchema = z
         : null,
   }));
 
-export const pagerMessageSchema = z
+export const pagerEventSchema = z
   .object({
     id: z.string(),
     content: z.string(),
@@ -54,11 +54,11 @@ export const pagerMessageSchema = z
     location: z.string().nullable(),
     spinEvent: spinEventSchema.nullable(),
   })
-  .transform((message) => {
-    const { content, location } = message;
+  .transform((event) => {
+    const { content, location } = event;
     const start = location ? content.indexOf(location) : -1;
     return {
-      ...message,
+      ...event,
       location:
         location && start >= 0
           ? {
@@ -71,13 +71,12 @@ export const pagerMessageSchema = z
     };
   });
 
-export type StoredMessage = z.input<typeof pagerMessageSchema>;
-export type PagerMessage = z.infer<typeof pagerMessageSchema>;
+export type StoredEvent = z.input<typeof pagerEventSchema>;
+export type PagerEvent = z.infer<typeof pagerEventSchema>;
 export type SpinEvent = z.infer<typeof spinEventSchema>;
 
-export type MessageChanges = {
-  messages: StoredMessage[];
+export type EventChanges = {
+  events: StoredEvent[];
   removedIds: string[];
   cursor: { seconds: number; nanoseconds: number };
-  reset: boolean;
 };

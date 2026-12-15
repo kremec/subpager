@@ -6,14 +6,14 @@ import { Button } from "@/components/ui/button";
 import { IconName } from "@/components/ui/icon";
 import { Switch } from "@/components/ui/switch";
 import { SettingsSectionCard } from "@/screens/settings/components/settings-section-card";
-import { useMessagePreferences } from "@/screens/settings/use-message-preferences";
+import { useEventPreferences } from "@/screens/settings/use-event-preferences";
 import { useTheme } from "@/theme/use-theme";
 import { t } from "@/translation/use-translation";
-import { regions } from "@shared/message-filters";
+import { regions } from "@shared/event-filters";
 
 export const RegionSettingsSection: FC = () => {
   const theme = useTheme();
-  const { preferences, disabled, savePreference } = useMessagePreferences();
+  const { preferences, disabled, savePreference } = useEventPreferences();
   const { disabledRegions } = preferences;
   const allEnabled = disabledRegions.length === 0;
 

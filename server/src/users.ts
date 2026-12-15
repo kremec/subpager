@@ -1,4 +1,4 @@
-import { showsContent, type Region } from "../../shared/message-filters";
+import { showsContent, type Region } from "../../shared/event-filters";
 import type {
   Firestore,
   QueryDocumentSnapshot,

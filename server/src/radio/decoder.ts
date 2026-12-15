@@ -1,10 +1,10 @@
-export type MessageType = "alpha" | "numeric" | "tone";
+export type PageType = "alpha" | "numeric" | "tone";
 
 export interface Page {
   receivedAt: string;
   ric: number;
   function: number;
-  type: MessageType;
+  type: PageType;
   content: string;
 }
 

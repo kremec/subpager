@@ -1,6 +1,6 @@
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
-import type { PagerReception, SpinEvent } from "@shared/pager-event";
+import type { PagerReception, SpinEvent } from "@shared/events";
 
 export const eventsTable = sqliteTable("events", {
   id: text().primaryKey().notNull(),

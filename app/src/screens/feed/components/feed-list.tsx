@@ -6,7 +6,7 @@ import { LegendList } from "@legendapp/list/react-native";
 import { Icon, IconName } from "@/components/ui/icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { Typography } from "@/components/ui/typography";
-import { MessageRow } from "@/screens/feed/components/message-row";
+import { EventRow } from "@/screens/feed/components/event-row";
 import {
   type FeedListOptions,
   useFeedList,
@@ -22,14 +22,14 @@ export const FeedList: FC<FeedListProps> = (props) => {
   const { loading, query } = props;
   const theme = useTheme();
   const { listProps, showBackToTop, scrollToTop } = useFeedList(props);
-  let emptyMessage = loading ? t("feedLoading") : t("feedNoMessages");
+  let emptyMessage = loading ? t("feedLoading") : t("feedNoEvents");
   if (query?.trim()) emptyMessage = t("feedNoMatches");
 
   return (
     <View style={{ flex: 1 }}>
       <LegendList
         {...listProps}
-        renderItem={({ item }) => <MessageRow message={item} />}
+        renderItem={({ item }) => <EventRow pagerEvent={item} />}
         recycleItems
         scrollEventThrottle={16}
         keyboardShouldPersistTaps="handled"

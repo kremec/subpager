@@ -45,7 +45,7 @@ export function useFeedItems() {
 
   const items = useMemo(() => {
     if (!feed || feed.uid !== uid) return [];
-    return visibleFeedItems(feed.messages, preferences);
+    return visibleFeedItems(feed.events, preferences);
   }, [feed, uid, preferences]);
   return { items, loading: !error && !!feed?.loading, synced };
 }

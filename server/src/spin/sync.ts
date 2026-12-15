@@ -1,4 +1,4 @@
-import type { SpinEvent } from "../../../shared/pager-event";
+import type { SpinEvent } from "../../../shared/events";
 import { mkdir, open, readFile, rename } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { Firestore } from "firebase-admin/firestore";

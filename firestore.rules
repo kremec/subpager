@@ -13,7 +13,7 @@ service cloud.firestore {
     match /users/{uid} {
       allow get: if owner(uid);
       allow update: if owner(uid) && approved()
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['expoPushToken', 'androidPagerRows', 'iosPagerAlerts', 'showTestMessages', 'showVajaMessages', 'disabledRegions'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['expoPushToken', 'androidPagerRows', 'iosPagerAlerts', 'showTestEvents', 'showVajaEvents', 'disabledRegions'])
         && (!('disabledRegions' in request.resource.data) || (
           request.resource.data.disabledRegions is list
           && request.resource.data.disabledRegions.size() <= 14
@@ -23,8 +23,8 @@ service cloud.firestore {
           ])))
         && (!('androidPagerRows' in request.resource.data) || request.resource.data.androidPagerRows is bool)
         && (!('iosPagerAlerts' in request.resource.data) || request.resource.data.iosPagerAlerts in [null, 'time-sensitive', 'critical'])
-        && (!('showTestMessages' in request.resource.data) || request.resource.data.showTestMessages is bool)
-        && (!('showVajaMessages' in request.resource.data) || request.resource.data.showVajaMessages is bool)
+        && (!('showTestEvents' in request.resource.data) || request.resource.data.showTestEvents is bool)
+        && (!('showVajaEvents' in request.resource.data) || request.resource.data.showVajaEvents is bool)
         && (!('expoPushToken' in request.resource.data) || request.resource.data.expoPushToken == null
           || (request.resource.data.expoPushToken is string
             && request.resource.data.expoPushToken.size() <= 256

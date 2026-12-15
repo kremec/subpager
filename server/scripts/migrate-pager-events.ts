@@ -1,18 +1,25 @@
-import type { SpinEvent } from "../../shared/pager-event";
+import type { SpinEvent } from "../../shared/events";
 import { isDeepStrictEqual } from "node:util";
-import type { DocumentData, Firestore } from "firebase-admin/firestore";
+import {
+  FieldValue,
+  type DocumentData,
+  type Firestore,
+  type QueryDocumentSnapshot,
+} from "firebase-admin/firestore";
 import { loadConfig } from "../src/config";
 import { FirebaseBackend } from "../src/firebase";
 import { normalizeContent, pagerDay } from "../src/pager-group";
 import { publicSpinEvent } from "../src/spin/feed";
 
-// Run with receivers stopped. Re-running after a partial copy only creates missing documents.
+// Run with receivers stopped. Safe to resume after a partial copy.
 export async function migratePagerEvents(db: Firestore, apply: boolean) {
-  const [messages, reports, events, days] = await Promise.all([
+  const [messages, reports, events, days, users, pushes] = await Promise.all([
     db.collection("messages").get(),
     db.collection("spinEvents").get(),
     db.collection("pagerEvents").get(),
     db.collection("pagerDays").get(),
+    db.collection("users").get(),
+    db.collection("pushJobs").where("active", "==", true).get(),
   ]);
   const spin = new Map(
     reports.docs.map((doc) => [
@@ -47,21 +54,53 @@ export async function migratePagerEvents(db: Firestore, apply: boolean) {
     }
     writes.set(`pagerEvents/${doc.id}`, event);
   }
-  for (const [day, messageIds] of byDay)
-    writes.set(`pagerDays/${day}`, { messageIds });
+  for (const [day, eventIds] of byDay)
+    writes.set(`pagerDays/${day}`, { eventIds });
+  const updates = new Map<QueryDocumentSnapshot, DocumentData>();
+  function renameFields(
+    doc: QueryDocumentSnapshot,
+    fields: Record<string, string>,
+  ) {
+    const data = { ...doc.data() };
+    const patch: DocumentData = {};
+    for (const [oldKey, key] of Object.entries(fields)) {
+      if (!(oldKey in data)) continue;
+      data[key] ??= data[oldKey];
+      delete data[oldKey];
+      patch[key] = data[key];
+      patch[oldKey] = FieldValue.delete();
+    }
+    if (Object.keys(patch).length) updates.set(doc, patch);
+    return data;
+  }
+
+  for (const doc of users.docs)
+    renameFields(doc, {
+      showTestMessages: "showTestEvents",
+      showVajaMessages: "showVajaEvents",
+    });
+  for (const doc of pushes.docs) renameFields(doc, { messageId: "eventId" });
   for (const doc of [...events.docs, ...days.docs]) {
-    if (!isDeepStrictEqual(writes.get(doc.ref.path), doc.data()))
+    const data =
+      doc.ref.parent.id === "pagerDays"
+        ? renameFields(doc, { messageIds: "eventIds" })
+        : doc.data();
+    if (!isDeepStrictEqual(writes.get(doc.ref.path), data))
       throw new Error(`Conflicting document: ${doc.ref.path}`);
     writes.delete(doc.ref.path);
   }
   console.log(
-    `${messages.size} events, ${linked} linked, ${byDay.size} days, ${writes.size} to create`,
+    `${messages.size} events, ${linked} linked, ${byDay.size} days, ${writes.size} to create, ${updates.size} to update`,
   );
-  if (!apply || !writes.size) return;
+  if (!apply || (!writes.size && !updates.size)) return;
   const writer = db.bulkWriter();
   const pending = Array.from(writes, ([path, data]) =>
     writer.create(db.doc(path), data),
   );
+  for (const [doc, data] of updates)
+    pending.push(
+      writer.update(doc.ref, data, { lastUpdateTime: doc.updateTime }),
+    );
   await Promise.all([...pending, writer.close()]);
 }
 

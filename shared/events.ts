@@ -1,4 +1,4 @@
-import type { Region } from "./message-filters";
+import type { Region } from "./event-filters";
 
 export interface PagerReception {
   ric: number;

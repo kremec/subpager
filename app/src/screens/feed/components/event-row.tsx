@@ -3,20 +3,20 @@ import { Pressable, Share, View } from "react-native";
 
 import { showErrorToast } from "@/components/ui/toast";
 import { Typography } from "@/components/ui/typography";
-import { MessageContent } from "@/screens/feed/components/message-content";
+import { EventContent } from "@/screens/feed/components/event-content";
 import { SpinReport } from "@/screens/feed/components/spin-report";
 import { useTheme } from "@/theme/use-theme";
 import { t } from "@/translation/use-translation";
-import type { PagerMessage } from "@/types/pager-message";
+import type { PagerEvent } from "@/types/events";
 
-interface MessageRowProps {
-  message: PagerMessage;
+interface EventRowProps {
+  pagerEvent: PagerEvent;
 }
 
-export const MessageRow: FC<MessageRowProps> = (props) => {
-  const { message } = props;
+export const EventRow: FC<EventRowProps> = (props) => {
+  const { pagerEvent } = props;
   const theme = useTheme();
-  const { content, receptions, location, spinEvent } = message;
+  const { content, receptions, location, spinEvent } = pagerEvent;
   const share = () => {
     const units = receptions.map(
       ({ unitName, timeLabel }) => `• ${unitName} — ${timeLabel}`,
@@ -55,7 +55,7 @@ export const MessageRow: FC<MessageRowProps> = (props) => {
     >
       <View
         accessible
-        accessibilityActions={[{ name: "share", label: t("shareMessage") }]}
+        accessibilityActions={[{ name: "share", label: t("shareEvent") }]}
         onAccessibilityAction={(event) => {
           if (event.nativeEvent.actionName === "share") share();
         }}
@@ -84,10 +84,10 @@ export const MessageRow: FC<MessageRowProps> = (props) => {
           </View>
         ))}
       </View>
-      {!!content && <MessageContent message={message} onShare={share} />}
+      {!!content && <EventContent pagerEvent={pagerEvent} onShare={share} />}
       {spinEvent && (
         <SpinReport
-          key={`${message.id}:${spinEvent.id}`}
+          key={`${pagerEvent.id}:${spinEvent.id}`}
           event={spinEvent}
           onShare={share}
         />

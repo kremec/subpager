@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { XMLParser, XMLValidator } from "fast-xml-parser";
-import type { SpinEvent } from "../../../shared/pager-event";
+import type { SpinEvent } from "../../../shared/events";
 
 export function spinRevision(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");

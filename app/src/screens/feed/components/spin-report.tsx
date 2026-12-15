@@ -13,7 +13,7 @@ import { showErrorToast } from "@/components/ui/toast";
 import { Typography } from "@/components/ui/typography";
 import { useTheme } from "@/theme/use-theme";
 import { t } from "@/translation/use-translation";
-import type { SpinEvent } from "@/types/pager-message";
+import type { SpinEvent } from "@/types/events";
 
 interface SpinReportProps {
   event: SpinEvent;

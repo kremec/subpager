@@ -1,4 +1,4 @@
-import type { SpinEvent } from "../../../shared/pager-event";
+import type { SpinEvent } from "../../../shared/events";
 import {
   defaultModel,
   readOpenAIResponse,

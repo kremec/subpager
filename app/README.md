@@ -33,7 +33,7 @@ Deploy rules and indexes from the repository root after signing into the Firebas
 bunx firebase-tools deploy --only firestore --project subpager-subbyte
 ```
 
-`firestore.rules` permits a device to read its own approval. Only approved devices can read messages and linked reports or register their own Expo token. Clients can update their own push token, the `androidPagerRows` and `iosPagerAlerts` capabilities, `disabledRegions` and the boolean `showTestMessages` and `showVajaMessages` preferences; they cannot change approval or labels, write messages or access the private RIC catalog or jobs. All dispatch regions (ReCO) are enabled by default, including Unassigned for units without a known region. Disabling a region hides its unit rows in the feed, search, shared text and notification titles. Calls with no selected units disappear. The two content switches apply across all selected regions and default to enabled. Disabling one hides events whose message content contains `test` or `vaja`, respectively, without regard to case, and excludes the device from matching push notifications, including queued sends. Confirmed preferences are cached for offline history. The receiver uses the official Firebase Admin SDK with a private service account. See the receiver README for configuration.
+`firestore.rules` permits a device to read its own approval. Only approved devices can read events and linked reports or register their own Expo token. Clients can update their own push token, the `androidPagerRows` and `iosPagerAlerts` capabilities, `disabledRegions` and the boolean `showTestEvents` and `showVajaEvents` preferences; they cannot change approval or labels, write events or access the private RIC catalog or jobs. All dispatch regions (ReCO) are enabled by default, including Unassigned for units without a known region. Disabling a region hides its unit rows in the feed, search, shared text and notification titles. Calls with no selected units disappear. The two content switches apply across all selected regions and default to enabled. Disabling one hides events whose text contains `test` or `vaja`, respectively, without regard to case, and excludes the device from matching push notifications, including queued sends. Confirmed preferences are cached for offline history. The receiver uses the official Firebase Admin SDK with a private service account. See the receiver README for configuration.
 
 The app creates an anonymous account and displays its ID in onboarding and settings. Run these commands from `../server/`:
 
@@ -49,21 +49,21 @@ Only the server can grant access. A returning device can open cached history off
 
 ## History and locations
 
-One listener reads `pagerEvents`. The first sync downloads the full feed. Later connections resume from the last Firestore timestamp, including ties. SQLite saves the changed `events` rows and the `sync_state` cursor in one transaction. Each event includes its receptions, location and optional public SPIN report. The listener pauses in the background. Use the receiver's `message:delete` command so offline devices receive deletion markers.
+One listener reads `pagerEvents`. The first sync downloads the full feed. Later connections resume from the last Firestore timestamp, including ties. SQLite saves the changed `events` rows and the `sync_state` cursor in one transaction. Each event includes its receptions, location and optional public SPIN report. The listener pauses in the background. Use the receiver's `event:delete` command so offline devices receive deletion markers.
 
-The feed shows the oldest reception first within each event and sorts events by their latest visible reception. Search matches message text, RICs, unit names and SPIN reports without case or accent differences.
+The feed shows the oldest reception first within each event and sorts events by their latest visible reception. Search matches event text, RICs, unit names and SPIN reports without case or accent differences.
 
 This version starts with a fresh cache. Clear app data or reinstall to remove previous database files; a new anonymous account needs approval.
 
 The receiver resolves unit names from its private Firestore catalog and saves the matching `unitName` with each reception. The app caches only the names it receives with events and displays the RIC when a name is missing.
 
-The receiver transaction saves each message and queues private `pushJobs` and `locationJobs`. Push jobs contain up to 100 recipients with separate ticket and retry state. A shared users listener avoids rereading the device roster per message. Separate listeners process jobs without repeated polling reads. The receiver must be running to finish background work. Durable retry times and leases allow recovery after restart. The receiver has no SQLite database, HTTP API, domain or tunnel.
+The receiver transaction saves each event and queues private `pushJobs` and `locationJobs`. Push jobs contain up to 100 recipients with separate ticket and retry state. A shared users listener avoids rereading the device roster per event. Separate listeners process jobs without repeated polling reads. The receiver must be running to finish background work. Durable retry times and leases allow recovery after restart. The receiver has no SQLite database, HTTP API, domain or tunnel.
 
 See the [pager event migration](../server/README.md#pager-event-migration) before updating the app and receivers.
 
-Location extraction uses OpenAI Responses with `gpt-6-luna`, no reasoning and structured output containing an exact message substring or null. Set `OPENAI_API_KEY` in the receiver ignored `.env`. API billing is separate from ChatGPT subscriptions. Extraction does not delay the initial feed or push. Completed results update canonical messages without sending another alert.
+Location extraction uses OpenAI Responses with `gpt-6-luna`, no reasoning and structured output containing an exact substring of the pager text or null. Set `OPENAI_API_KEY` in the receiver ignored `.env`. API billing is separate from ChatGPT subscriptions. Extraction does not delay the initial feed or push. Completed results update canonical events without sending another alert.
 
-Underlined location text opens Google Maps with Slovenia as context. Extraction does not verify coordinates or guarantee a correct Maps result. Message rows do not open a detail screen. Times use the phone timezone, day/month/year and a 24-hour clock. Connection errors appear as toasts.
+Underlined location text opens Google Maps with Slovenia as context. Extraction does not verify coordinates or guarantee a correct Maps result. Event rows do not open a detail screen. Times use the phone timezone, day/month/year and a 24-hour clock. Connection errors appear as toasts.
 
 ## Push delivery
 
@@ -79,9 +79,9 @@ Deploy the updated Firestore rules before releasing the app. Each device registe
 
 The original Firebase checkpoints are app `1cac205` and receiver `39829c3`. The final Convex checkpoints are app `def4ee6` and receiver `6462a62`. The temporary migration archives were removed after verifying Firestore.
 
-On 2026-10-09, all 22 messages, 14 completed locations, original Firebase approvals and device tokens were imported into Firestore and checked against the migration archive. No notification or model jobs were created. Server SQLite remains removed. The receiver outbox holds only unacknowledged receptions and removes them after Firestore confirms ingestion.
+On 2026-10-09, all 22 events, 14 completed locations, original Firebase approvals and device tokens were imported into Firestore and checked against the migration archive. No notification or model jobs were created. Server SQLite remains removed. The receiver outbox holds only unacknowledged receptions and removes them after Firestore confirms ingestion.
 
-A subsequent atomic migration restored the original message IDs `1–22` and remapped duplicate references while preserving all message fields and locations. New messages and push jobs now use Firestore automatic document IDs without counters; location jobs reuse message IDs. The Convex project and temporary migration archives have been deleted. The two original device labels were recovered from thread history and restored. Approval and token records were then merged into `users/{uid}`, and the deployed rules now use that collection. Older app bundles that read `members` and `devices` require an update.
+A subsequent atomic migration restored the original event IDs `1–22` and remapped duplicate references while preserving all event fields and locations. New events and push jobs now use Firestore automatic document IDs without counters; location jobs reuse event IDs. The Convex project and temporary migration archives have been deleted. The two original device labels were recovered from thread history and restored. Approval and token records were then merged into `users/{uid}`, and the deployed rules now use that collection. Older app bundles that read `members` and `devices` require an update.
 
 ## Google Play internal releases
 
@@ -115,10 +115,10 @@ The existing Android signing, Play submission, FCM credentials and Firebase clie
 
 ## End-to-end acceptance checks
 
-These require an explicitly approved cloud setup and an installed phone build. They have not been performed by the code checks. Use neutral test content for transport checks; do not insert test messages into live pager history.
+These require an explicitly approved cloud setup and an installed phone build. They have not been performed by the code checks. Use neutral test content for transport checks; do not insert test events into live pager history.
 
 - Open an unapproved installation. Confirm its UID is stable after restarting and history stays blocked. Approve the UID and confirm history and notification registration become available without signing in.
-- Receive a real call while the app is open, locked and closed. Compare message content, time and RIC with the receiver. Tap an alert and confirm the feed loads.
+- Receive a real call while the app is open, locked and closed. Compare event content, time and RIC with the receiver. Tap an alert and confirm the feed loads.
 - Confirm alerts arrive for all RICs and that their title shows the RIC and reception time, with received content in the body.
 - Disable notification permission and resume. Confirm the device token becomes null while history keeps syncing. Enable permission, resume and confirm new alerts resume without replaying old ones.
 - Open a previously approved app without internet. Confirm its last synced feed remains readable. Restore internet and confirm the feed updates.
