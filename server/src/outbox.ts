@@ -76,8 +76,6 @@ export class Outbox {
   }
 
   private syncDirectory() {
-    // Windows cannot open directories with Node's file-descriptor API.
-    if (process.platform === "win32") return;
     const descriptor = openSync(this.directory, "r");
     try {
       fsyncSync(descriptor);

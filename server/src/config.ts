@@ -19,13 +19,7 @@ export const defaultConfig: Config = {
     gain: "auto",
     ppm: 0,
     rtlFmPath: "rtl_fm",
-    multimonPath: resolve(
-      import.meta.dir,
-      "../bin",
-      process.platform === "win32"
-        ? "multimon-ng-1.6.1.exe"
-        : "multimon-ng-1.6.1",
-    ),
+    multimonPath: resolve(import.meta.dir, "../bin/multimon-ng-1.6.1"),
   },
   clips: {
     enabled: true,
@@ -126,7 +120,7 @@ export async function loadConfig(
     config.firebase.serviceAccountPath,
   );
   for (const key of ["rtlFmPath", "multimonPath"] as const) {
-    if (config.radio[key].includes("/") || config.radio[key].includes("\\"))
+    if (config.radio[key].includes("/"))
       config.radio[key] = resolve(dirname(file), config.radio[key]);
   }
   return config;

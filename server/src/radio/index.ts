@@ -136,20 +136,8 @@ export class RadioReceiver {
         : 0,
     );
     this.framer = new PcmFramer();
-    const decoder = spawn(this.options.multimonPath, multimonArgs(), {
-      stdio: "pipe",
-      windowsHide: true,
-    });
-    const rtl = spawn(this.options.rtlFmPath, rtlFmArgs(this.options), {
-      stdio: "pipe",
-      windowsHide: true,
-      // macOS libc otherwise buffers 512 KiB on Bun's socket-based stdout,
-      // delaying 22050 Hz PCM by about 12 seconds. No extra utility is needed.
-      env:
-        process.platform === "darwin"
-          ? { ...process.env, STDBUF1: "U", _STDBUF_O: "0" }
-          : process.env,
-    });
+    const decoder = spawn(this.options.multimonPath, multimonArgs());
+    const rtl = spawn(this.options.rtlFmPath, rtlFmArgs(this.options));
     this.decoder = decoder;
     this.rtl = rtl;
     const audio = rtl.stdout.pipe(new PagerLowPass());

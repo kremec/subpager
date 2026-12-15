@@ -1,40 +1,8 @@
-import { resolve } from "node:path";
 import { isRegion } from "../../shared/event-filters";
 import { initConfig, loadConfig } from "../src/config";
 import { FirebaseBackend, type RicUnit } from "../src/firebase";
 import { isObject, isRic } from "../src/radio/decoder";
 import { unlinkSpinEvent } from "../src/spin";
-
-async function setup(option?: string) {
-  if (option !== undefined && option !== "--configure-usb")
-    throw new Error("Usage: bun run setup [--configure-usb]");
-  const install =
-    process.platform === "win32"
-      ? [
-          "powershell.exe",
-          "-NoProfile",
-          "-ExecutionPolicy",
-          "Bypass",
-          "-File",
-          resolve(import.meta.dir, "setup.ps1"),
-        ]
-      : [
-          "bash",
-          resolve(import.meta.dir, "setup.sh"),
-          ...(option ? [option] : []),
-        ];
-  const child = Bun.spawn(install, {
-    stdin: "inherit",
-    stdout: "inherit",
-    stderr: "inherit",
-  });
-  const code = await child.exited;
-  if (code !== 0) throw new Error(`Radio installation failed (${code})`);
-  if (
-    !(await Bun.file(process.env.SUBPAGER_CONFIG ?? "./config.json").exists())
-  )
-    console.log(`Created ${await initConfig()}`);
-}
 
 async function withFirebase<T>(run: (client: FirebaseBackend) => Promise<T>) {
   const client = await FirebaseBackend.open((await loadConfig()).firebase);
@@ -71,9 +39,6 @@ const [command, arg, label] = Bun.argv.slice(2);
 switch (command) {
   case "init":
     console.log(await initConfig());
-    break;
-  case "setup":
-    await setup(arg);
     break;
   case "member:approve":
   case "member:revoke": {

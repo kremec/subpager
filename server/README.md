@@ -14,9 +14,9 @@ Start with approximately 43 cm of whip above the base. This is a quarter wavelen
 
 The [University of Ljubljana receiver study](https://www.lait.fe.uni-lj.si/gradiva/dk/lab/ZARE-rupnik-2020.pdf) documents ZA-RE paging at 173.250 MHz using POCSAG1200. One receiver captures reachable transmitters, not every national call.
 
-## Install and run
+## Install and run on Linux
 
-Install [Bun](https://bun.sh/docs/installation), then run from the repository root:
+On Debian or Ubuntu, install [Bun](https://bun.sh/docs/installation), then run from the repository root:
 
 ```sh
 bun install
@@ -26,15 +26,13 @@ bun run setup
 bun run start
 ```
 
-`bun run setup` selects `scripts/setup.sh` on macOS/Linux or `scripts/setup.ps1` on Windows. Setup installs the native tools and creates ignored `config.json` if absent. It preserves an existing config.
+Setup uses apt to install the receiver and build tools, builds `bin/multimon-ng-1.6.1`, and creates `config.json` only if missing. On other Linux distributions, install `rtl-sdr` and `multimon-ng 1.6.1` manually, run `bun run init` from `server/`, and set `radio.multimonPath` to the installed decoder.
 
-On macOS, install Homebrew and Apple command line tools first. Setup installs Homebrew `librtlsdr` and builds the pinned decoder as `bin/multimon-ng-1.6.1`. On Debian/Ubuntu, setup installs the receiver and build packages with apt. For non-root USB permissions, run `bun run setup --configure-usb`, then unplug/replug the receiver. If Linux's DVB driver owns the dongle, follow the [Nooelec Ubuntu guide](https://www.nooelec.com/store/downloads/dl/file/id/72/product/0/nesdr_installation_manual_for_ubuntu.pdf). Do not run the server as root.
-
-On Windows x64, setup downloads and checks the official decoder archive. Install RTL-SDR separately with `pacman -S --needed mingw-w64-ucrt-x86_64-rtl-sdr` in MSYS2 UCRT64. Use [Zadig through Nooelec's guide](https://www.nooelec.com/store/qs) to bind only the NESDR interface to WinUSB. Set `radio.rtlFmPath` to `C:/msys64/ucrt64/bin/rtl_fm.exe` and `radio.multimonPath` to the absolute `bin/multimon-ng-1.6.1.exe` path. Keep native DLLs with their executables. The `bin/` directory holds only the decoder executable and required DLLs, without a version marker. Windows reception has not been tested here.
+For non-root USB permissions on Debian or Ubuntu, run `bun run setup --configure-usb`, then unplug/replug the receiver. If Linux's DVB driver owns the dongle, follow the [Nooelec Ubuntu guide](https://www.nooelec.com/store/downloads/dl/file/id/72/product/0/nesdr_installation_manual_for_ubuntu.pdf). Do not run the server as root.
 
 ## Deploy to the TV box
 
-Edit and test on the Mac, then run from the repository root:
+From the repository root on your development machine:
 
 ```sh
 bun run server:deploy
@@ -86,7 +84,7 @@ Set `SUBPAGER_USB_RECOVERY=1` in the box's existing `.env` and deploy the server
 `bun run init` creates config without installing anything. Set `SUBPAGER_CONFIG` to select a config file; it defaults to `./config.json`. Paths are relative to the config file; executable names without a slash use PATH. `radio.frequencyHz` defaults to `173250000`, `gain` to `"auto"`, and `ppm` to `0`. There is no squelch or de-emphasis. The frequency offset printed by rtl_fm is its internal center-spike avoidance, not a reason to change the configured channel.
 
 ```sh
-SUBPAGER_CONFIG=/path/config.json bun run start # macOS/Linux
+SUBPAGER_CONFIG=/path/config.json bun run start
 bun run start:sync                             # sync and monitor other receivers without a radio
 bun run member:approve DEVICE_UID "Name"
 bun run member:revoke DEVICE_UID
@@ -98,32 +96,13 @@ bun run event:delete EVENT_ID                  # remove a pager event from synce
 
 Use `event:delete` instead of hard-deleting a pager event. It retains the event body, type, function and reception RICs and times for echo detection, sets `deleted: true` with a fresh `updatedAt`, and removes the event's location, SPIN link, push session and active jobs. Keep deletion markers so offline phones can catch up. Already sent notifications cannot be recalled.
 
-In PowerShell, select config with `$env:SUBPAGER_CONFIG = "C:/path/config.json"`, then run the same package script.
-
-## Running manually on this MacBook
-
-Reconnect the receiver and antenna, then open Terminal:
-
-```sh
-cd ~/Projects/prod/subpager/server
-bun run start
-```
-
-Keep that terminal open. Startup shows `Subpager Firestore`, followed by `Receiver PCM resumed`; the second line confirms that audio samples arrived. Received calls print their source ID and RIC. Stop with Ctrl+C before disconnecting the receiver/antenna. Reconnect and run the same start command when ready. Config changes require a restart. There is no local listener to probe; use the receiver's terminal output.
-
-This MacBook currently has AC system sleep disabled, so `bun run start` is enough while plugged in with the lid open. If the power settings change, or you need to prevent idle sleep on battery, use temporary idle-sleep prevention:
-
-```sh
-caffeinate -i bun run start
-```
-
-macOS's built-in [caffeinate](https://github.com/apple-oss-distributions/PowerManagement/blob/main/caffeinate/caffeinate.8) prevents idle system sleep only while that command runs. The display can turn off and lock. Keep the lid open; closing it or choosing Sleep can stop reception. Ctrl+C stops the server and its sleep-prevention wrapper. No service, login item, automatic startup or permanent power setting is installed.
+Startup logs `Subpager Firestore`, then `Receiver PCM resumed` when audio samples arrive. Restart the receiver after changing configuration.
 
 The receiver watchdog restarts its native processes after 30 seconds without PCM while the server is running. Quiet traffic alone is not a failure: audio samples continue on an idle channel. Missed transmissions while stopped, asleep or disconnected cannot be recovered.
 
 ## Outbox and recordings
 
-Each reception gets a locally generated Firestore automatic document ID before it is written to `outbox`, default `./data/outbox`. The receiver writes one private JSON file per unsent page, syncs its contents, renames it atomically and syncs the directory on POSIX systems. Windows uses the file sync and atomic rename because Node cannot sync directories there. Complete temporary files left before a rename are recovered at startup. Incomplete temporary files are renamed with an `.incomplete` suffix and their paths are logged. Their bytes are retained without blocking reception or valid queued uploads. A storage failure stops reception with an error.
+Each reception gets a locally generated Firestore automatic document ID before it is written to `outbox`, default `./data/outbox`. The receiver writes one private JSON file per unsent page, syncs its contents, renames it atomically and syncs the directory. Complete temporary files left before a rename are recovered at startup. Incomplete temporary files are renamed with an `.incomplete` suffix and their paths are logged. Their bytes are retained without blocking reception or valid queued uploads. A storage failure stops reception with an error.
 
 Uploads use batches of at most 100 pages, ordered by reception time with document ID ties. One upload runs at a time. Each file is deleted as soon as Firestore acknowledges its page, so an interrupted batch resumes at the first unacknowledged page. A connection failure, lost acknowledgement or restart retains the same document ID, so Firestore transactions can recognize retries without creating duplicate events or notification jobs. Malformed files and conflicting source IDs are renamed with a `.rejected` suffix for inspection; later pages continue uploading. Upload failures back off from 15 seconds to five minutes. Shutdown waits for an upload already in flight. Run only one receiver process against an outbox. When moving computers, copy pending outbox files before starting reception on the new computer.
 
@@ -250,19 +229,11 @@ A standalone low-rate `rtl_test` failed too and blocked inside a kernel USB rese
 
 Restarting the process, resetting the affected EHCI/OHCI pair, holding its GPIO-backed `usb1-vbus` regulator logically disabled for 10 seconds, and resetting the shared USB PHY/controllers did not recover this failure. No permanent driver, kernel, boot or recovery configuration was changed. The service was restored after each test. A logical regulator state is not a voltage measurement. Do not install an automatic controller-reset loop on the basis of these unsuccessful tests.
 
-The same receiver then failed on two Mac USB ports, with accessory access already allowed. macOS initially detected 480 Mbps but repeatedly logged hardware connection loss and configuration-descriptor transaction errors. A finite `rtl_sdr` capture configured the tuner but timed out after 15 seconds without samples. The receiver later fell back to 12 Mbps on the Mac too. Disconnecting the antenna and leaving the dongle unpowered for five minutes did not recover it. These observations point to an unstable receiver or physical connection; they do not identify the exact hardware defect.
-
 Recovery succeeded on the box by temporarily unbinding only the affected EHCI controller, `5200000.usb`, while retaining its OHCI companion, `5200400.usb`. A standalone Bun FFI probe initialized librtlsdr at 250,000 samples/second, then used a second unclaimed libusb handle to set the volatile EPA maximum packet size to 64 bytes. The vendor transfer wrote `[0x40, 0x00]` to address `0x2158`, index `0x0110`, and verified the bytes with read index `0x0100`. Ten synchronous reads transferred 163,840 I/Q bytes successfully at 12 Mbps. Rebinding EHCI and restoring the service then recovered normal 480 Mbps operation; the original `rtl_fm` logged `Receiver PCM resumed` at 19:13:38 UTC. No custom receiver binary or permanent controller setting was installed. Temporary build dependencies were removed.
 
 This was one successful recovery, not proof of a permanent hardware repair. Stop the service before any probe, bound blocking native reads with an external forced-kill timeout, and restore the controller and service with an exit trap. A process timeout may still wait for a kernel USB reset to finish. Do not substitute the standard 1.014 million-sample capture at 12 Mbps: this diagnostic explicitly reduced both the sample rate and the USB packet size. The initialization warning about an unlocked tuner PLL occurred while sample-rate setup retuned the initial zero frequency, before the explicit pager-frequency tune; it does not establish a failure at 173.250 MHz.
 
-The tested probe and restoration scripts are archived on the Mac in `~/Downloads/subpager-radio-usb-recovery-scripts-2026-10-10/`. The shell script targets the controller used in this incident; verify the receiver's physical controller before reusing it. Normal capture continued for more than five minutes and resumed again after the backend logging deployment. Firestore job listeners now log successful connections and include the SDK error message on disconnect, so an index build failure can be distinguished from a current radio failure.
-
-## Verified reception
-
-On 2026-10-07 this Mac captured three live calls, IDs 1–3, with RICs `0790241`, `0705002` and `0790521`. Each SQLite recording reproduced its exact RIC, function, type and text through native replay. This establishes reception, not coverage or missed-call rate. Reference traffic and live Slovenian diacritics remain unverified. Hardware uses automatic gain, 0 PPM, librtlsdr 2.0.3 and multimon-ng 1.6.1.
-
-A macOS 524288-byte stdout buffer previously delayed PCM by about 12 seconds. The receiver's macOS-only unbuffered environment removed that measured delay. A separate USB transfer error recovered automatically after about 33 seconds; its physical cause is unresolved. The old debug captures were removed; these findings remain here.
+The tested probe and restoration scripts are archived on the development machine in `~/Downloads/subpager-radio-usb-recovery-scripts-2026-10-10/`. The shell script targets the controller used in this incident; verify the receiver's physical controller before reusing it. Normal capture continued for more than five minutes and resumed again after the backend logging deployment. Firestore job listeners now log successful connections and include the SDK error message on disconnect, so an index build failure can be distinguished from a current radio failure.
 
 ## Event fields
 
@@ -272,7 +243,7 @@ Incoming 22050-Hz PCM passes through a causal fourth-order Butterworth low-pass 
 
 On 2026-10-12, offline tests recovered all 26 expected calls from 20 saved valid clips, including cancellations. The three noise-only `SF`, ` #` and address-only events were reproduced exactly from their original captured PCM by prepending noise to establish the decoder's clock phase. Prefix-only controls emitted nothing; output occurred around 7.9 seconds into the original clips, matching their original receipt position. The installed server decoder reproduced all three without the app, Firestore or SPIN. Its synchronization search can mistake noise for valid error-corrected codewords. The filter suppressed these three reproductions and reduced 81 false calls to zero in one constructed 2.99-hour noise stream. In added-noise tests with three seeds per valid clip, the filter recovered 78 of 78 expected calls versus zero of 78 without it at added RMS 2500. These are bounded offline results, not a real-world false-positive rate or a guarantee against missed or false calls. Filtering cannot repair USB disconnects or recover information absent from the RF signal.
 
-`function` is the transmitted two-bit function value, 0–3, often called A–D. Its meaning depends on pager programming; it is not a known incident priority or unit label. All three verified calls used 3. `type` is `alpha` for text, `numeric` for numeric payload, or `tone` for an address-only alert with no content. The configured decoder forces alphanumeric interpretation for local paging, so `type` and function are not interchangeable. See the [pinned decoder implementation](https://github.com/EliasOenal/multimon-ng/blob/1.6.1/pocsag.c).
+`function` is the transmitted two-bit function value, 0–3, often called A–D. Its meaning depends on pager programming; it is not a known incident priority or unit label. `type` is `alpha` for text, `numeric` for numeric payload, or `tone` for an address-only alert with no content. The configured decoder forces alphanumeric interpretation for local paging, so `type` and function are not interchangeable. See the [pinned decoder implementation](https://github.com/EliasOenal/multimon-ng/blob/1.6.1/pocsag.c).
 
 Numeric RIC remains the transmitted destination address and can filter history. Optional unit names come from the separately maintained Firestore RIC mappings.
 
