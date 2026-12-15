@@ -31,52 +31,6 @@ export function wavHeader(pcmBytes: number): Buffer {
   return header;
 }
 
-/** Accept PCM WAV with optional metadata chunks, but never silently resample. */
-export function wavPcm(wav: Buffer): Buffer {
-  if (
-    wav.length < 12 ||
-    wav.toString("latin1", 0, 4) !== "RIFF" ||
-    wav.toString("latin1", 8, 12) !== "WAVE"
-  ) {
-    throw new Error("Expected a RIFF WAV file");
-  }
-  const end = wav.readUInt32LE(4) + 8;
-  if (end > wav.length) throw new Error("Truncated WAV file");
-  let validFormat = false;
-  let pcm: Buffer | undefined;
-  for (let position = 12; position !== end;) {
-    if (end - position < 8) throw new Error("Truncated WAV chunk header");
-    const name = wav.toString("latin1", position, position + 4);
-    const size = wav.readUInt32LE(position + 4);
-    const start = position + 8;
-    if (start + size + (size % 2) > end) throw new Error("Truncated WAV chunk");
-    if (name === "fmt ") {
-      if (
-        size < 16 ||
-        wav.readUInt16LE(start) !== 1 ||
-        wav.readUInt16LE(start + 2) !== 1 ||
-        wav.readUInt32LE(start + 4) !== SAMPLE_RATE ||
-        wav.readUInt32LE(start + 8) !== BYTES_PER_SECOND ||
-        wav.readUInt16LE(start + 12) !== 2 ||
-        wav.readUInt16LE(start + 14) !== 16
-      ) {
-        throw new Error("Replay requires PCM16 mono WAV at 22050 Hz");
-      }
-      validFormat = true;
-    }
-    if (name === "data") {
-      if (pcm) throw new Error("WAV contains multiple data chunks");
-      pcm = wav.subarray(start, start + size);
-    }
-    position = start + size + (size % 2);
-  }
-  if (!validFormat || !pcm)
-    throw new Error("WAV is missing its format or data chunk");
-  if (pcm.length % 2)
-    throw new Error("WAV contains an incomplete 16-bit sample");
-  return pcm;
-}
-
 /** A fixed byte ring avoids retaining a large backing Buffer through small slices. */
 export class PcmRing {
   private readonly data: Buffer;

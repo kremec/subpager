@@ -36,13 +36,6 @@ const instructions = Bun.file(
   new URL("./instructions.txt", import.meta.url),
 ).text();
 
-export function parseLocationResult(
-  text: string,
-  content: string,
-): LocationResult {
-  return validateLocation(JSON.parse(text), content);
-}
-
 function validateLocation(value: unknown, content: string): LocationResult {
   if (
     !isObject(value) ||
@@ -92,12 +85,11 @@ function validateLocation(value: unknown, content: string): LocationResult {
   );
 }
 
-export async function requestLocationOutput(
+async function requestLocationOutput(
   content: string,
   key: string,
-  model = defaultModel,
-  request: HttpRequest = fetch,
-  prompt?: string,
+  model: string,
+  request: HttpRequest,
 ): Promise<string> {
   const payload = await requestOpenAI({
     key,
@@ -106,7 +98,7 @@ export async function requestLocationOutput(
     input: [
       {
         role: "developer",
-        content: [{ type: "input_text", text: prompt ?? (await instructions) }],
+        content: [{ type: "input_text", text: await instructions }],
       },
       {
         role: "user",
@@ -268,7 +260,7 @@ export class LocationExtraction {
       logInfo(
         `OpenAI location result for call ${job.id}; model=${this.model}; durationMs=${Math.round(performance.now() - startedAt)}; result=${output}`,
       );
-      result = parseLocationResult(output, job.content);
+      result = validateLocation(JSON.parse(output), job.content);
     } catch (error) {
       await this.fail(
         job,

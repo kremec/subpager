@@ -8,12 +8,10 @@ export interface Page {
   content: string;
 }
 
-export type Gain = number | "auto";
-
 export interface RadioConfig {
   frequencyHz: number;
   device: string | number;
-  gain: Gain;
+  gain: number | "auto";
   ppm: number;
   rtlFmPath: string;
   multimonPath: string;

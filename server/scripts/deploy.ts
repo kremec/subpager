@@ -1,7 +1,5 @@
 import { $ } from "bun";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 
 const root = resolve(import.meta.dir, "../..");
 const files = [
@@ -47,12 +45,6 @@ const host = process.env.SUBPAGER_DEPLOY_HOST ?? "subpager-server";
 if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(host))
   throw new Error("SUBPAGER_DEPLOY_HOST must be an SSH host name or alias");
 console.log(`Deploying server to ${host}...`);
-const temporary = await mkdtemp(join(tmpdir(), "subpager-deploy-"));
-try {
-  const archive = join(temporary, "server.tar.gz");
-  await $`tar -czf ${archive} --exclude='*.test.ts' -C ${root} ${files}`;
-  await $`ssh -T -o BatchMode=yes -o ConnectTimeout=10 ${host} ${deploy} < ${archive}`;
-} finally {
-  await rm(temporary, { recursive: true });
-}
+const archive = await $`tar -czf - -C ${root} ${files}`.arrayBuffer();
+await $`ssh -T -o BatchMode=yes -o ConnectTimeout=10 ${host} ${deploy} < ${archive}`;
 console.log(`Deployed. Run ssh ${host} to view startup logs.`);

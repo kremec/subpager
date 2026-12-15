@@ -16,18 +16,19 @@ The [University of Ljubljana receiver study](https://www.lait.fe.uni-lj.si/gradi
 
 ## Install and run
 
-Install [Bun](https://bun.sh/docs/installation), then run from this directory:
+Install [Bun](https://bun.sh/docs/installation), then run from the repository root:
 
 ```sh
 bun install
+cd server
 bun run setup
-bun run doctor
+# Configure Firebase in config.json before starting.
 bun run start
 ```
 
-`bun run setup` selects `scripts/setup.sh` on macOS/Linux or `scripts/setup.ps1` on Windows. Setup installs the native tools and creates ignored `config.json` if absent. It preserves an existing config. Doctor checks dependencies and a finite USB I/Q capture; it cannot prove pager coverage. Stop the listener before any other command uses the dongle.
+`bun run setup` selects `scripts/setup.sh` on macOS/Linux or `scripts/setup.ps1` on Windows. Setup installs the native tools and creates ignored `config.json` if absent. It preserves an existing config.
 
-On macOS, install Homebrew and Apple command line tools first. Setup installs Homebrew `librtlsdr` and builds the pinned decoder as `bin/multimon-ng-1.6.1`. On Debian/Ubuntu, setup installs the receiver and build packages with apt. For non-root USB permissions, run `bun run setup:usb`, then unplug/replug the receiver. If Linux's DVB driver owns the dongle, follow the [Nooelec Ubuntu guide](https://www.nooelec.com/store/downloads/dl/file/id/72/product/0/nesdr_installation_manual_for_ubuntu.pdf). Do not run the server as root.
+On macOS, install Homebrew and Apple command line tools first. Setup installs Homebrew `librtlsdr` and builds the pinned decoder as `bin/multimon-ng-1.6.1`. On Debian/Ubuntu, setup installs the receiver and build packages with apt. For non-root USB permissions, run `bun run setup --configure-usb`, then unplug/replug the receiver. If Linux's DVB driver owns the dongle, follow the [Nooelec Ubuntu guide](https://www.nooelec.com/store/downloads/dl/file/id/72/product/0/nesdr_installation_manual_for_ubuntu.pdf). Do not run the server as root.
 
 On Windows x64, setup downloads and checks the official decoder archive. Install RTL-SDR separately with `pacman -S --needed mingw-w64-ucrt-x86_64-rtl-sdr` in MSYS2 UCRT64. Use [Zadig through Nooelec's guide](https://www.nooelec.com/store/qs) to bind only the NESDR interface to WinUSB. Set `radio.rtlFmPath` to `C:/msys64/ucrt64/bin/rtl_fm.exe` and `radio.multimonPath` to the absolute `bin/multimon-ng-1.6.1.exe` path. Keep native DLLs with their executables. The `bin/` directory holds only the decoder executable and required DLLs, without a version marker. Windows reception has not been tested here.
 
@@ -87,20 +88,17 @@ Set `SUBPAGER_USB_RECOVERY=1` in the box's existing `.env` and deploy the server
 ```sh
 SUBPAGER_CONFIG=/path/config.json bun run start # macOS/Linux
 bun run start:sync                             # sync and monitor other receivers without a radio
-bun run record /tmp/page.wav 60
-bun run replay /tmp/page.wav
-bun run calibrate 120                          # manual gain comparison
 bun run member:approve DEVICE_UID "Name"
 bun run member:revoke DEVICE_UID
 bun run member:list
 bun run ric:sync /path/ric-units.json            # replace cloud RIC mappings and refresh event names and regions
-bun run ric:refresh-events                      # refresh event names and regions from the existing Firebase catalog
+bun run ric:sync --refresh                      # refresh event names and regions from the existing Firebase catalog
 bun run event:delete EVENT_ID                  # remove a pager event from synced history
 ```
 
 Use `event:delete` instead of hard-deleting a pager event. It retains the event body, type, function and reception RICs and times for echo detection, sets `deleted: true` with a fresh `updatedAt`, and removes the event's location, SPIN link, push session and active jobs. Keep deletion markers so offline phones can catch up. Already sent notifications cannot be recalled.
 
-Arguments are positional: `record [output] [seconds]`, `calibrate [seconds] [report]`, `replay FILE` and `ric:sync FILE`. Record defaults to `./data/manual.wav` for 60 seconds; calibrate defaults to 120 seconds per gain and `./data/gain-survey.json`. In PowerShell, select config with `$env:SUBPAGER_CONFIG = "C:/path/config.json"`, then run the same package script. Record and calibrate need exclusive USB access. Replay uses the installed native decoder without USB and prints raw decoded pages. It does not queue or upload pages and sends no alerts. WAV input must be PCM16 mono at 22050 Hz. Manual captures refuse to overwrite existing paths and need manual cleanup. Gain surveys cannot rank gains from silence or unequal traffic. Automated tests create their own temporary inputs.
+In PowerShell, select config with `$env:SUBPAGER_CONFIG = "C:/path/config.json"`, then run the same package script.
 
 ## Running manually on this MacBook
 
@@ -111,7 +109,7 @@ cd ~/Projects/prod/subpager/server
 bun run start
 ```
 
-Keep that terminal open. Startup shows `Subpager Firestore`, followed by `Receiver PCM resumed`; the second line confirms that audio samples arrived. Received calls print their source ID and RIC. Stop with Ctrl+C before disconnecting the receiver/antenna or running doctor, record or calibrate. Reconnect and run the same start command when ready. Config changes require a restart. There is no local listener to probe; use the receiver's terminal output.
+Keep that terminal open. Startup shows `Subpager Firestore`, followed by `Receiver PCM resumed`; the second line confirms that audio samples arrived. Received calls print their source ID and RIC. Stop with Ctrl+C before disconnecting the receiver/antenna. Reconnect and run the same start command when ready. Config changes require a restart. There is no local listener to probe; use the receiver's terminal output.
 
 This MacBook currently has AC system sleep disabled, so `bun run start` is enough while plugged in with the lid open. If the power settings change, or you need to prevent idle sleep on battery, use temporary idle-sleep prevention:
 
@@ -192,8 +190,6 @@ The server updates `pagerEvents.updatedAt` whenever an event changes, including 
 
 Add `OPENAI_API_KEY` to the receiver's ignored `.env` file to enable location extraction. Bun loads `.env` automatically. Optional `EXPO_ACCESS_TOKEN` enables enhanced Expo push security. Keep both values out of Git and restart the receiver after changing them. Missing model credentials do not block reception, event upload or push processing.
 
-From the repository root, run `bun server/scripts/benchmark-location.ts` with a separate `OPENAI_BENCHMARK_API_KEY` set in your environment. It checks exact location and postal address spans on synthetic events using the receiver's model and validator, and exits nonzero on a mismatch. Pass an older instructions file as the sole argument to benchmark that prompt with the same validator. No Firestore reads or writes are performed.
-
 The app silently creates a Firebase anonymous identity. Approve the device ID shown in its settings:
 
 ```sh
@@ -216,9 +212,7 @@ The command replaces the admin-only `ricUnits` catalog: `ricUnits/{RIC}` contain
 
 Use the [ReCO name](https://www.gov.si/drzavna-uprava/organi-v-sestavi/uprava-za-zascito-in-resevanje/o-upravi/urad-za-obvescanje-in-alarmiranje/) from [the shared list](../shared/event-filters.ts), or `unknown` to explicitly leave a unit unassigned. For older entries without a region, [the receiver](src/dispatch-region.ts) recognizes known fire association labels using [regional coverage](https://www.gov.si/drzavna-uprava/organi-v-sestavi/uprava-za-zascito-in-resevanje/o-upravi/urad-za-regijsko-delovanje/). Unrecognized or conflicting names stay Unassigned. Add explicit assignments when extending the directory to new areas.
 
-After updating the catalog, `ric:sync` refreshes existing events. It updates the `updatedAt` cursor only for changed events and queues no jobs. Rerun a failed import to finish synchronization, or run `bun run ric:refresh-events` to refresh from Firebase without a mapping file. Run mapping imports and refreshes one at a time.
-
-Run `bun run ric:refresh-events` to refresh names and regions from the current catalog without importing a new mapping file.
+After updating the catalog, `ric:sync` refreshes existing events. It updates the `updatedAt` cursor only for changed events and queues no jobs. Rerun a failed import to finish synchronization, or run `bun run ric:sync --refresh` to refresh from Firebase without a mapping file. Run mapping imports and refreshes one at a time.
 
 ### SPIN incident reports
 
@@ -245,7 +239,7 @@ For an existing installation using `messages`, switch all receivers and phones t
 1. Run `bun scripts/migrate-pager-events.ts` for a read-only check. Resolve missing reports or conflicting documents before proceeding.
 2. Finish pending pushes, stop all old receivers and sync workers, then back up Firestore.
 3. Run `bun scripts/migrate-pager-events.ts --apply`. It copies events with their original IDs and timestamps, builds `pagerDays.eventIds`, and renames the TEST/VAJA preferences to `showTestEvents` and `showVajaEvents`. Active push jobs use `eventId`. The source `messages` collection stays intact. Repeat the dry run and confirm zero pending writes before restarting anything.
-4. Run `bun run ric:refresh-events` to populate historical regions. Deploy the root Firestore indexes and rules, then start the updated receivers and install the matching app. The new rules disable the previous feed.
+4. Run `bun run ric:sync --refresh` to populate historical regions. Deploy the root Firestore indexes and rules, then start the updated receivers and install the matching app. The new rules disable the previous feed.
 5. After verifying the cutover, retire the old `messages` collection. Do not rerun the migration against a live feed.
 
 ### USB enumeration failures on the box
@@ -272,9 +266,9 @@ A macOS 524288-byte stdout buffer previously delayed PCM by about 12 seconds. Th
 
 ## Event fields
 
-The receiver stores decoded text with real line breaks. It converts rendered `<CR>`/`<LF>` markers and raw line endings to LF and trims surrounding whitespace and trailing `<EOT>`/`<NUL>` padding. Grouping treats line breaks and spaces alike. Each decoded recording's JSON metadata contains the raw calls; its WAV contains the exact PCM audio supplied to the decoder for replay. New events and push jobs use Firestore automatic document IDs. Each source ID is generated once before saving the reception to the outbox; retries reuse that ID and read its document directly. The event and its jobs commit in one transaction, with location jobs reusing the event ID. No counters are needed. Existing history retains its original IDs `1–22`. Firebase user UIDs and numeric RIC values retain their original format.
+The receiver stores decoded text with real line breaks. It converts rendered `<CR>`/`<LF>` markers and raw line endings to LF and trims surrounding whitespace and trailing `<EOT>`/`<NUL>` padding. Grouping treats line breaks and spaces alike. Each decoded recording's JSON metadata contains the raw calls; its WAV contains the exact PCM audio supplied to the decoder on that receiver. New events and push jobs use Firestore automatic document IDs. Each source ID is generated once before saving the reception to the outbox; retries reuse that ID and read its document directly. The event and its jobs commit in one transaction, with location jobs reusing the event ID. No counters are needed. Existing history retains its original IDs `1–22`. Firebase user UIDs and numeric RIC values retain their original format.
 
-Incoming 22050-Hz PCM passes through a causal fourth-order Butterworth low-pass at 1200 Hz before both recording and decoding. The filter retains its state across native chunks and resets when the receiver relaunches. Node streams preserve backpressure, and byte framing handles split samples. WAV sidecars identify the filter; replay does not filter saved audio again. Receiver gain, frequency and native decoder error correction are unchanged.
+Incoming 22050-Hz PCM passes through a causal fourth-order Butterworth low-pass at 1200 Hz before both recording and decoding. The filter retains its state across native chunks and resets when the receiver relaunches. Node streams preserve backpressure, and byte framing handles split samples. WAV sidecars identify the filter. Receiver gain, frequency and native decoder error correction are unchanged.
 
 On 2026-10-12, offline tests recovered all 26 expected calls from 20 saved valid clips, including cancellations. The three noise-only `SF`, ` #` and address-only events were reproduced exactly from their original captured PCM by prepending noise to establish the decoder's clock phase. Prefix-only controls emitted nothing; output occurred around 7.9 seconds into the original clips, matching their original receipt position. The installed server decoder reproduced all three without the app, Firestore or SPIN. Its synchronization search can mistake noise for valid error-corrected codewords. The filter suppressed these three reproductions and reduced 81 false calls to zero in one constructed 2.99-hour noise stream. In added-noise tests with three seeds per valid clip, the filter recovered 78 of 78 expected calls versus zero of 78 without it at added RMS 2500. These are bounded offline results, not a real-world false-positive rate or a guarantee against missed or false calls. Filtering cannot repair USB disconnects or recover information absent from the RF signal.
 

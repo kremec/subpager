@@ -65,7 +65,7 @@ else
 fi
 
 printf '\nDecoder installed at %s\n' "$decoder_path"
-printf '%s\n' 'Set radio.multimonPath to this path. Run bun run doctor next.'
+printf '%s\n' 'Set radio.multimonPath to this path.'
 if [[ "$configure_usb" == false ]]; then
   printf '%s\n' 'No USB permissions, drivers or kernel settings have been changed by this script.'
 fi

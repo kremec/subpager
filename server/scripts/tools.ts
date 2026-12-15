@@ -1,13 +1,13 @@
+import { resolve } from "node:path";
 import { isRegion } from "../../shared/event-filters";
-import { dirname, join, resolve } from "node:path";
-import { loadConfig, initConfig } from "../src/config";
-import { RadioReceiver, replayWav, surveyGains } from "../src/radio";
-import { parseDecoderLine, type Page } from "../src/radio/decoder";
+import { initConfig, loadConfig } from "../src/config";
 import { FirebaseBackend, type RicUnit } from "../src/firebase";
 import { isObject, isRic } from "../src/radio/decoder";
 import { unlinkSpinEvent } from "../src/spin";
 
-export async function setup(configureUsb = false) {
+async function setup(option?: string) {
+  if (option !== undefined && option !== "--configure-usb")
+    throw new Error("Usage: bun run setup [--configure-usb]");
   const install =
     process.platform === "win32"
       ? [
@@ -21,7 +21,7 @@ export async function setup(configureUsb = false) {
       : [
           "bash",
           resolve(import.meta.dir, "setup.sh"),
-          ...(configureUsb ? ["--configure-usb"] : []),
+          ...(option ? [option] : []),
         ];
   const child = Bun.spawn(install, {
     stdin: "inherit",
@@ -34,236 +34,19 @@ export async function setup(configureUsb = false) {
     !(await Bun.file(process.env.SUBPAGER_CONFIG ?? "./config.json").exists())
   )
     console.log(`Created ${await initConfig()}`);
-  console.log(
-    "Run bun run doctor after connecting the receiver. See README.md for driver-specific steps.",
-  );
 }
 
-export async function doctor() {
-  const config = await loadConfig();
-  let active: Bun.Subprocess<"ignore", "pipe", "pipe"> | undefined;
-  let cancelled = false;
-  const cancel = () => {
-    cancelled = true;
-    active?.kill("SIGKILL");
-  };
-  process.once("SIGINT", cancel);
-  process.once("SIGTERM", cancel);
+async function withFirebase<T>(run: (client: FirebaseBackend) => Promise<T>) {
+  const client = await FirebaseBackend.open((await loadConfig()).firebase);
   try {
-    let failed = false;
-    for (const [name, path] of [
-      ["rtl_fm", config.radio.rtlFmPath],
-      ["multimon-ng", config.radio.multimonPath],
-    ] as const) {
-      const found =
-        path.includes("/") || path.includes("\\")
-          ? await Bun.file(path).exists()
-          : !!Bun.which(path);
-      console.log(`${name}: ${found ? path : "NOT INSTALLED"}`);
-      failed ||= !found;
-    }
-    console.log(
-      `Frequency: ${config.radio.frequencyHz} Hz, gain: ${config.radio.gain}, PPM: ${config.radio.ppm}`,
-    );
-    console.log(`Outbox: ${config.outbox}; clips: ${config.clips.directory}`);
-    if (!failed && !cancelled) {
-      const decoder = (active = Bun.spawn(
-        [config.radio.multimonPath, "--help"],
-        {
-          stdout: "pipe",
-          stderr: "pipe",
-          timeout: 10000,
-          killSignal: "SIGKILL",
-        },
-      ));
-      const [stdout, stderr] = await Promise.all([
-        new Response(decoder.stdout).text(),
-        new Response(decoder.stderr).text(),
-        decoder.exited,
-      ]);
-      const help = stdout + stderr;
-      if (cancelled) return;
-      if (!help.includes("--json")) {
-        console.error(
-          "Decoder does not advertise --json; install multimon-ng 1.6.1.",
-        );
-        failed = true;
-      }
-    }
-    if (cancelled) return;
-    const rtlFm = Bun.which(config.radio.rtlFmPath) ?? config.radio.rtlFmPath;
-    const rtlSdr = join(
-      dirname(rtlFm),
-      process.platform === "win32" ? "rtl_sdr.exe" : "rtl_sdr",
-    );
-    if (await Bun.file(rtlSdr).exists()) {
-      if (cancelled) return;
-      console.log(
-        "Checking USB/tuning with a finite 4096-sample I/Q capture. Stop the server first so it releases the dongle.",
-      );
-      const result = (active = Bun.spawn(
-        [
-          rtlSdr,
-          "-d",
-          config.radio.device,
-          "-f",
-          String(config.radio.frequencyHz),
-          "-s",
-          "1024000",
-          "-n",
-          "4096",
-          "-",
-        ],
-        {
-          stdout: "pipe",
-          stderr: "pipe",
-          timeout: 10000,
-          killSignal: "SIGKILL",
-        },
-      ));
-      const [exit, samples, stderr] = await Promise.all([
-        result.exited,
-        new Response(result.stdout).arrayBuffer(),
-        new Response(result.stderr).text(),
-      ]);
-      if (cancelled) return;
-      console.log(stderr.trim());
-      const ok = exit === 0 && samples.byteLength === 8192;
-      console.log(
-        `USB sample check: ${ok ? "passed" : "FAILED"} (${samples.byteLength} bytes, exit ${exit})`,
-      );
-      failed ||= !ok;
-    } else {
-      console.error("rtl_sdr is unavailable; USB access has not been checked.");
-      failed = true;
-    }
-    if (failed) process.exitCode = 1;
-    console.log(
-      "This checks tools and USB only. A received known call is required to verify RF settings.",
-    );
-  } finally {
-    process.off("SIGINT", cancel);
-    process.off("SIGTERM", cancel);
-    if (active && active.exitCode === null) active.kill("SIGKILL");
-    await active?.exited;
-    if (cancelled) process.exitCode = 130;
-  }
-}
-
-export async function calibrate(
-  secondsValue?: string,
-  output = "./data/gain-survey.json",
-) {
-  const config = await loadConfig();
-  const seconds = duration(secondsValue, 120);
-  const reportPath = resolve(output);
-  const controller = new AbortController();
-  const cancel = () => controller.abort();
-  process.once("SIGINT", cancel);
-  process.once("SIGTERM", cancel);
-  try {
-    const report = await surveyGains({
-      ...config.radio,
-      durationSeconds: seconds,
-      reportPath,
-      onLog: console.log,
-      signal: controller.signal,
-    });
-    console.log(report.conclusion);
-    console.log(`Saved survey: ${reportPath}`);
-  } finally {
-    process.off("SIGINT", cancel);
-    process.off("SIGTERM", cancel);
-  }
-}
-
-export async function record(
-  output = "./data/manual.wav",
-  secondsValue?: string,
-) {
-  const config = await loadConfig();
-  const seconds = duration(secondsValue, 60);
-  const receiver = new RadioReceiver({ ...config.radio, onLog: console.log });
-  const stop = () => {
-    void receiver.stop();
-  };
-  process.once("SIGINT", stop);
-  process.once("SIGTERM", stop);
-  try {
-    await receiver.start();
-    const clip = await receiver.recordWav(resolve(output), seconds * 1000);
-    console.log(`Saved ${clip.bytes} bytes to ${clip.path}`);
-  } finally {
-    await receiver.stop();
-    process.off("SIGINT", stop);
-    process.off("SIGTERM", stop);
-  }
-}
-
-export async function replay(filePath?: string) {
-  const config = await loadConfig();
-  if (!filePath) throw new Error("Usage: bun run replay FILE");
-  let count = 0;
-  const consume = (call: Page) => {
-    console.log(JSON.stringify(call));
-    count++;
-  };
-  if (filePath.toLowerCase().endsWith(".wav"))
-    await replayWav(resolve(filePath), config.radio, consume);
-  else {
-    const file = Bun.file(filePath);
-    if (file.size > 16 * 1024 * 1024)
-      throw new Error("JSONL fixture exceeds 16 MiB");
-    for (const line of (await file.text()).split(/\r?\n/)) {
-      if (!line.trim()) continue;
-      const call = parseDecoderLine(line);
-      if (!call) throw new Error("Invalid POCSAG JSONL record");
-      consume(call);
-    }
-  }
-  console.log(`Replayed ${count} decoded calls. Push alerts were disabled.`);
-}
-
-async function cloudClient() {
-  const config = await loadConfig();
-  return { client: await FirebaseBackend.open(config.firebase) };
-}
-
-export async function setMember(
-  uid: string | undefined,
-  approved: boolean,
-  label?: string,
-) {
-  if (!uid || !/^[A-Za-z0-9_-]{1,128}$/.test(uid))
-    throw new Error(
-      `Usage: bun run member:${approved ? "approve" : "revoke"} DEVICE_UID [LABEL]`,
-    );
-  const { client } = await cloudClient();
-  try {
-    await client.setMember(uid, approved, label);
-  } finally {
-    await client.db.terminate();
-  }
-  console.log(
-    `${approved ? "Approved" : "Revoked"} ${uid} for history and notifications.`,
-  );
-}
-
-export async function listMembers() {
-  const { client } = await cloudClient();
-  try {
-    for (const device of await client.devices())
-      console.log(
-        `${device.uid}\t${device.label ?? ""}\t${device.approved ? "approved" : "revoked"}\t${device.expoPushToken ? "push enabled" : "push disabled"}`,
-      );
+    return await run(client);
   } finally {
     await client.db.terminate();
   }
 }
 
-export async function syncRicUnits(filePath?: string) {
-  if (!filePath) throw new Error("Usage: bun run ric:sync MAPPINGS_JSON_FILE");
-  const value: unknown = await Bun.file(resolve(filePath)).json();
+async function readUnits(path: string) {
+  const value: unknown = await Bun.file(path).json();
   if (
     !Array.isArray(value) ||
     value.some(
@@ -281,57 +64,64 @@ export async function syncRicUnits(filePath?: string) {
   const units = value as RicUnit[];
   if (new Set(units.map((unit) => unit.ric)).size !== units.length)
     throw new Error("Mappings contain duplicate RICs");
-  const { client } = await cloudClient();
-  try {
-    const updated = await client.syncRicUnits(units);
+  return units;
+}
+
+const [command, arg, label] = Bun.argv.slice(2);
+switch (command) {
+  case "init":
+    console.log(await initConfig());
+    break;
+  case "setup":
+    await setup(arg);
+    break;
+  case "member:approve":
+  case "member:revoke": {
+    if (!arg || !/^[A-Za-z0-9_-]{1,128}$/.test(arg))
+      throw new Error(`Usage: bun run ${command} DEVICE_UID [LABEL]`);
+    const approved = command === "member:approve";
+    await withFirebase((client) => client.setMember(arg, approved, label));
     console.log(
-      `RIC mappings: synchronized ${units.length}; refreshed ${updated} events.`,
+      `${approved ? "Approved" : "Revoked"} ${arg} for history and notifications.`,
     );
-  } finally {
-    await client.db.terminate();
+    break;
   }
-}
-
-export async function refreshEventUnitNames() {
-  const { client } = await cloudClient();
-  try {
-    const updated = await client.refreshEventUnitNames();
+  case "member:list": {
+    const devices = await withFirebase((client) => client.devices());
+    for (const device of devices)
+      console.log(
+        `${device.uid}\t${device.label ?? ""}\t${device.approved ? "approved" : "revoked"}\t${device.expoPushToken ? "push enabled" : "push disabled"}`,
+      );
+    break;
+  }
+  case "ric:sync": {
+    if (!arg || label)
+      throw new Error("Usage: bun run ric:sync FILE | --refresh");
+    const units = arg === "--refresh" ? undefined : await readUnits(arg);
+    const updated = await withFirebase((client) =>
+      units ? client.syncRicUnits(units) : client.refreshEventUnitNames(),
+    );
     console.log(`RIC mappings: refreshed ${updated} events.`);
-  } finally {
-    await client.db.terminate();
+    break;
   }
-}
-
-export async function unlinkSpin(eventId?: string) {
-  if (!eventId || !/^[A-Za-z0-9_-]+$/.test(eventId))
-    throw new Error("Usage: bun run spin:unlink EVENT_ID");
-  const { client } = await cloudClient();
-  try {
-    const removed = await unlinkSpinEvent(client.db, eventId);
+  case "spin:unlink": {
+    if (!arg || !/^[A-Za-z0-9_-]+$/.test(arg))
+      throw new Error("Usage: bun run spin:unlink EVENT_ID");
+    const removed = await withFirebase((client) =>
+      unlinkSpinEvent(client.db, arg),
+    );
     console.log(
       removed
         ? "SPIN link removed; recent pager queued for rematching."
         : "Pager has no SPIN link.",
     );
-  } finally {
-    await client.db.terminate();
+    break;
   }
-}
-
-export async function deleteEvent(eventId?: string) {
-  if (!eventId) throw new Error("Usage: bun run event:delete EVENT_ID");
-  const { client } = await cloudClient();
-  try {
-    await client.deleteEvent(eventId);
+  case "event:delete":
+    if (!arg) throw new Error("Usage: bun run event:delete EVENT_ID");
+    await withFirebase((client) => client.deleteEvent(arg));
     console.log("Pager deleted; its deletion will sync to cached phones.");
-  } finally {
-    await client.db.terminate();
-  }
-}
-
-function duration(value: string | undefined, fallback: number) {
-  const seconds = value === undefined ? fallback : Number(value);
-  if (!Number.isFinite(seconds) || seconds < 1 || seconds > 3600)
-    throw new Error("Seconds must be between 1 and 3600");
-  return seconds;
+    break;
+  default:
+    throw new Error("Unknown command. Run bun run to list commands.");
 }
