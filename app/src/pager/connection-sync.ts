@@ -31,11 +31,8 @@ function syncDevice(snapshot: DocumentSnapshot) {
       .saveApproval(approved ? { uid, preferences } : null);
   } catch {
     if (approved) {
-      useConnectionStore.setState({
-        approved: false,
-        registration: undefined,
-        error: t("settingsSaveFailed"),
-      });
+      useConnectionStore.setState({ approved: false, registration: undefined });
+      useConnectionStore.getState().fail(t("settingsSaveFailed"));
       return;
     }
     showErrorToast(t("historyClearFailed"));
@@ -44,7 +41,7 @@ function syncDevice(snapshot: DocumentSnapshot) {
     approved,
     preferences,
     registration: approved ? registrationSchema.parse(data) : undefined,
-    error: null,
+    failed: false,
   });
   if (!approved) clearNotifications();
 }
@@ -58,7 +55,7 @@ function watchDevice(uid: string) {
     approved: !!saved,
     preferences: saved ?? preferencesSchema.parse({}),
     registration: undefined,
-    error: null,
+    failed: false,
   });
 
   let stopHistory = saved ? startHistory(uid) : undefined;

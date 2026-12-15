@@ -7,23 +7,15 @@ import { Icon, IconName } from "@/components/ui/icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { Typography } from "@/components/ui/typography";
 import { EventRow } from "@/screens/feed/components/event-row";
-import {
-  type FeedListOptions,
-  useFeedList,
-} from "@/screens/feed/use-feed-list";
+import { type FeedListProps, useFeedList } from "@/screens/feed/use-feed-list";
 import { useTheme } from "@/theme/use-theme";
 import { t } from "@/translation/use-translation";
 
-interface FeedListProps extends FeedListOptions {
-  loading: boolean;
-}
-
 export const FeedList: FC<FeedListProps> = (props) => {
-  const { loading, query } = props;
+  const { items, query } = props;
   const theme = useTheme();
   const { listProps, showBackToTop, scrollToTop } = useFeedList(props);
-  let emptyMessage = loading ? t("feedLoading") : t("feedNoEvents");
-  if (query?.trim()) emptyMessage = t("feedNoMatches");
+  const emptyMessage = query?.trim() ? t("feedNoMatches") : t("feedNoEvents");
 
   return (
     <View style={{ flex: 1 }}>
@@ -48,7 +40,7 @@ export const FeedList: FC<FeedListProps> = (props) => {
             }}
           >
             <Typography variant="titleSmall" style={{ textAlign: "center" }}>
-              {emptyMessage}
+              {items ? emptyMessage : t("feedLoading")}
             </Typography>
           </View>
         }

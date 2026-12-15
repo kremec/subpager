@@ -4,8 +4,8 @@ import { type LegendListRef } from "@legendapp/list/react-native";
 
 import type { PagerEvent } from "@/types/events";
 
-export interface FeedListOptions {
-  items: PagerEvent[];
+export interface FeedListProps {
+  items: PagerEvent[] | undefined;
   query?: string;
   listRef?: RefObject<LegendListRef | null>;
   synced?: boolean;
@@ -25,8 +25,8 @@ const eventText = (event: PagerEvent) => {
   ].join(" ");
 };
 
-export function useFeedList(options: FeedListOptions) {
-  const { items, query, listRef, synced } = options;
+export function useFeedList(options: FeedListProps) {
+  const { items = [], query, listRef, synced } = options;
   const localList = useRef<LegendListRef>(null);
   const list = listRef ?? localList;
   const terms = normalize(query ?? "")

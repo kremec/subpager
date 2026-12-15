@@ -1,8 +1,8 @@
 import { type FC } from "react";
-import { Pressable, Share, View } from "react-native";
+import { Pressable, View } from "react-native";
 
-import { showErrorToast } from "@/components/ui/toast";
 import { Typography } from "@/components/ui/typography";
+import { shareEvent } from "@/feed/event-actions";
 import { EventContent } from "@/screens/feed/components/event-content";
 import { SpinReport } from "@/screens/feed/components/spin-report";
 import { useTheme } from "@/theme/use-theme";
@@ -16,30 +16,8 @@ interface EventRowProps {
 export const EventRow: FC<EventRowProps> = (props) => {
   const { pagerEvent } = props;
   const theme = useTheme();
-  const { content, receptions, location, spinEvent } = pagerEvent;
-  const share = () => {
-    const units = receptions.map(
-      ({ unitName, timeLabel }) => `• ${unitName} — ${timeLabel}`,
-    );
-    const sections = [content, [t("shareReceivedBy"), ...units].join("\n")];
-    if (location) sections.push(t("shareMap", { url: location.url }));
-    if (spinEvent) {
-      const { label, timeLabel, description, url, mapUrl } = spinEvent;
-      sections.push(
-        [
-          t("shareSpin", { location: label, time: timeLabel }),
-          description,
-          url,
-          mapUrl && t("shareApproximateLocation", { url: mapUrl }),
-        ]
-          .filter(Boolean)
-          .join("\n"),
-      );
-    }
-    void Share.share({ message: sections.filter(Boolean).join("\n\n") }).catch(
-      () => showErrorToast(t("shareFailed")),
-    );
-  };
+  const { content, receptions, spinEvent } = pagerEvent;
+  const share = () => shareEvent(pagerEvent);
 
   return (
     <Pressable

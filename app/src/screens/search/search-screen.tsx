@@ -16,7 +16,7 @@ import { t } from "@/translation/use-translation";
 
 export const SearchScreen: FC = () => {
   const theme = useTheme();
-  const { items, loading } = useFeedItems();
+  const { items } = useFeedItems();
   const [query, setQuery] = useState("");
   const list = useRef<LegendListRef>(null);
   const changeQuery = (text: string) => {
@@ -71,7 +71,7 @@ export const SearchScreen: FC = () => {
           )}
         </View>
       </ScreenHeader>
-      <FeedList items={items} loading={loading} query={query} listRef={list} />
+      <FeedList items={items} query={query} listRef={list} />
     </Screen>
   );
 };

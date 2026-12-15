@@ -16,8 +16,9 @@ interface OnboardingScreenProps {
 export const OnboardingScreen: FC<OnboardingScreenProps> = (props) => {
   const { onContinue } = props;
   const uid = useConnectionStore((state) => state.uid);
-  const error = useConnectionStore((state) => state.error);
-  const retry = useConnectionStore((state) => state.retry);
+  const retry = useConnectionStore((state) =>
+    state.failed ? state.retry : undefined,
+  );
   const theme = useTheme();
 
   useEffect(() => {
@@ -53,11 +54,11 @@ export const OnboardingScreen: FC<OnboardingScreenProps> = (props) => {
               {t("onboardingTitle")}
             </Typography>
             <Typography color={theme.colors.textSecondary}>
-              {error ?? t("onboardingDescription")}
+              {retry ? t("connectionFailed") : t("onboardingDescription")}
             </Typography>
           </View>
           {!!uid && <DeviceIdentity />}
-          {error && <Button onPress={retry}>{t("retryConnection")}</Button>}
+          {retry && <Button onPress={retry}>{t("retryConnection")}</Button>}
         </ScrollView>
       </View>
     </Screen>

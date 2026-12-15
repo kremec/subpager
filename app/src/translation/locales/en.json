@@ -35,7 +35,6 @@
   "shareApproximateLocation": "Approximate location: %{url}",
   "shareFailed": "Could not share event.",
   "openMap": "Open %{location} in Google Maps",
-  "openMapFailed": "Could not open Google Maps.",
   "openLinkFailed": "Could not open link.",
   "spinShow": "Show SPIN report for %{location}",
   "spinHide": "Hide SPIN report for %{location}",

@@ -11,7 +11,7 @@ export function useFeedItems() {
     state.approved ? state.uid : null,
   );
   const preferences = useConnectionStore((state) => state.preferences);
-  const error = useConnectionStore((state) => state.error);
+  const failed = useConnectionStore((state) => state.failed);
   const [feed, setFeed] = useState(readFeed);
   const [synced, setSynced] = useState(false);
 
@@ -47,5 +47,5 @@ export function useFeedItems() {
     if (!feed || feed.uid !== uid) return [];
     return visibleFeedItems(feed.events, preferences);
   }, [feed, uid, preferences]);
-  return { items, loading: !error && !!feed?.loading, synced };
+  return { items: feed?.loading && !failed ? undefined : items, synced };
 }

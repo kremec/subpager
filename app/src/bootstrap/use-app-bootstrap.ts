@@ -6,9 +6,7 @@ import { startConnection } from "@/pager/connection-sync";
 import { useConnectionStore } from "@/stores/connection-store";
 
 export function useAppBootstrap() {
-  const ready = useConnectionStore(
-    (state) => !!state.uid || state.error !== null,
-  );
+  const ready = useConnectionStore((state) => !!state.uid || state.failed);
   const attempt = useConnectionStore((state) => state.attempt);
 
   useEffect(() => {
@@ -24,8 +22,8 @@ export function useAppBootstrap() {
       });
 
     const listener = AppState.addEventListener("change", (state) => {
-      const { error, retry } = useConnectionStore.getState();
-      if (state === "active" && error) retry();
+      const { failed, retry } = useConnectionStore.getState();
+      if (state === "active" && failed) retry();
     });
     return () => {
       active = false;

@@ -1,16 +1,15 @@
 import { type FC, useState } from "react";
 import { Pressable, View } from "react-native";
 
-import { openURL } from "expo-linking";
-
 import {
   IconChevronDown,
   IconChevronUp,
   IconMapPin,
 } from "@tabler/icons-react-native";
 
-import { showErrorToast } from "@/components/ui/toast";
+import { IconButton } from "@/components/ui/icon-button";
 import { Typography } from "@/components/ui/typography";
+import { openEventLink } from "@/feed/event-actions";
 import { useTheme } from "@/theme/use-theme";
 import { t } from "@/translation/use-translation";
 import type { SpinEvent } from "@/types/events";
@@ -22,117 +21,94 @@ interface SpinReportProps {
 
 export const SpinReport: FC<SpinReportProps> = (props) => {
   const { event, onShare } = props;
-  const theme = useTheme();
+  const { colors, radius, spacing } = useTheme();
   const [expanded, setExpanded] = useState(false);
-  const { label: location, description, mapUrl } = event;
-  const hasDescription = !!description;
-  const Header = hasDescription ? Pressable : View;
-  const Chevron = expanded ? IconChevronUp : IconChevronDown;
-  const open = (url: string) => {
-    void openURL(url).catch(() => showErrorToast(t("openLinkFailed")));
-  };
+  const { label: location, description, timeLabel, url, mapUrl } = event;
+  const heading = (
+    <View
+      style={{
+        padding: spacing.md,
+        paddingBottom: description ? spacing.md : 0,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: spacing.md,
+      }}
+    >
+      {!!description && expanded && (
+        <IconChevronUp size={14} color={colors.textSecondary} />
+      )}
+      {!!description && !expanded && (
+        <IconChevronDown size={14} color={colors.textSecondary} />
+      )}
+      <Typography variant="bodySmall" numberOfLines={2} style={{ flex: 1 }}>
+        {location}
+      </Typography>
+      <Typography variant="caption" color={colors.textSecondary}>
+        {timeLabel}
+      </Typography>
+    </View>
+  );
+
   return (
     <View
       style={{
-        borderRadius: theme.radius.sm,
-        backgroundColor: theme.colors.backgroundElement,
+        borderRadius: radius.sm,
+        backgroundColor: colors.backgroundElement,
       }}
     >
-      <Header
-        accessibilityRole={hasDescription ? "button" : undefined}
-        accessibilityLabel={
-          hasDescription
-            ? t(expanded ? "spinHide" : "spinShow", { location })
-            : undefined
-        }
-        accessibilityState={hasDescription ? { expanded } : undefined}
-        onPress={
-          hasDescription ? () => setExpanded((value) => !value) : undefined
-        }
-        onLongPress={hasDescription ? onShare : undefined}
-        style={{
-          padding: theme.spacing.md,
-          paddingBottom: hasDescription ? theme.spacing.md : 0,
-          flexDirection: "row",
-          alignItems: "center",
-          gap: theme.spacing.md,
-        }}
-      >
-        {hasDescription && (
-          <Chevron
-            size={14}
-            color={theme.colors.textSecondary}
-            strokeWidth={2}
-          />
-        )}
-        <Typography variant="bodySmall" numberOfLines={2} style={{ flex: 1 }}>
-          {location}
-        </Typography>
-        <Typography variant="caption" color={theme.colors.textSecondary}>
-          {event.timeLabel}
-        </Typography>
-      </Header>
-      {hasDescription && expanded && (
-        <View
-          style={{
-            paddingHorizontal: theme.spacing.md,
-          }}
+      {!description && heading}
+      {!!description && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t(expanded ? "spinHide" : "spinShow", {
+            location,
+          })}
+          accessibilityState={{ expanded }}
+          onPress={() => setExpanded(!expanded)}
+          onLongPress={onShare}
         >
-          <Typography>{description}</Typography>
-        </View>
+          {heading}
+        </Pressable>
       )}
-      {(!hasDescription || expanded) && (
+      {(!description || expanded) && (
         <View
-          style={{
-            paddingHorizontal: theme.spacing.md,
-            paddingBottom: theme.spacing.sm,
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "space-between",
-          }}
+          style={{ paddingHorizontal: spacing.md, paddingBottom: spacing.sm }}
         >
-          <Pressable
-            accessibilityRole="link"
-            accessibilityLabel={t("spinOpen", { location })}
-            onPress={() => open(event.url)}
-            onLongPress={onShare}
-            hitSlop={{ top: 6, bottom: 6 }}
-            style={({ pressed }) => ({
-              minWidth: 44,
-              minHeight: 32,
-              justifyContent: "center",
-              opacity: pressed ? 0.55 : 1,
-            })}
+          {!!description && <Typography>{description}</Typography>}
+          <View
+            style={{ flexDirection: "row", justifyContent: "space-between" }}
           >
-            <Typography
-              variant="bodySmall"
-              style={{ textDecorationLine: "underline" }}
-            >
-              SPIN
-            </Typography>
-          </Pressable>
-          {mapUrl && (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={t("spinOpenMap", { location })}
-              onPress={() => open(mapUrl)}
+            <IconButton
+              plain
+              size={32}
+              style={{ width: "auto", minWidth: 44, alignItems: "flex-start" }}
+              hitSlop={6}
+              accessibilityRole="link"
+              accessibilityLabel={t("spinOpen", { location })}
+              onPress={() => openEventLink(url)}
               onLongPress={onShare}
-              hitSlop={{ top: 6, bottom: 6 }}
-              style={({ pressed }) => ({
-                minWidth: 44,
-                minHeight: 32,
-                alignItems: "flex-end",
-                justifyContent: "center",
-                opacity: pressed ? 0.55 : 1,
-              })}
             >
-              <IconMapPin
-                strokeWidth={1.8}
-                size={18}
-                color={theme.colors.text}
-              />
-            </Pressable>
-          )}
+              <Typography
+                variant="bodySmall"
+                style={{ textDecorationLine: "underline" }}
+              >
+                SPIN
+              </Typography>
+            </IconButton>
+            {mapUrl && (
+              <IconButton
+                plain
+                size={32}
+                style={{ width: 44, alignItems: "flex-end" }}
+                hitSlop={6}
+                accessibilityLabel={t("spinOpenMap", { location })}
+                onPress={() => openEventLink(mapUrl)}
+                onLongPress={onShare}
+              >
+                <IconMapPin strokeWidth={1.8} size={18} color={colors.text} />
+              </IconButton>
+            )}
+          </View>
         </View>
       )}
     </View>

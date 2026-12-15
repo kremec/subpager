@@ -15,6 +15,6 @@ export const connectionSchema = z.object({
   approved: z.boolean().default(false),
   preferences: preferencesSchema.default(preferencesSchema.parse({})),
   registration: registrationSchema.optional(),
-  error: z.string().nullable().default(null),
+  failed: z.boolean().default(false),
   attempt: z.number().default(0),
 });

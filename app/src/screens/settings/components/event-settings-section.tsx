@@ -5,13 +5,15 @@ import { ListRow } from "@/components/list-row";
 import { IconName } from "@/components/ui/icon";
 import { Switch } from "@/components/ui/switch";
 import { SettingsSectionCard } from "@/screens/settings/components/settings-section-card";
-import { useEventPreferences } from "@/screens/settings/use-event-preferences";
+import { useConnectionStore } from "@/stores/connection-store";
 import { useTheme } from "@/theme/use-theme";
 import { t } from "@/translation/use-translation";
 
 export const EventSettingsSection: FC = () => {
   const theme = useTheme();
-  const { preferences, disabled, savePreference } = useEventPreferences();
+  const preferences = useConnectionStore((state) => state.preferences);
+  const disabled = useConnectionStore((state) => !state.registration);
+  const savePreference = useConnectionStore((state) => state.savePreference);
 
   return (
     <SettingsSectionCard

@@ -17,28 +17,27 @@ export const AppRoot: FC = () => {
   const { colors, themeName } = useTheme();
   useNotificationResponse(onboarded);
 
-  if (!ready) {
-    return <AppLoadingScreen />;
-  }
-
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <Stack
-        screenOptions={{
-          headerShown: false,
-          orientation: "portrait",
-          statusBarStyle: themeName === "dark" ? "light" : "dark",
-          contentStyle: { backgroundColor: colors.background },
-        }}
-      >
-        <Stack.Protected guard={onboarded}>
-          <Stack.Screen name="index" />
-          <Stack.Screen name="search" />
-        </Stack.Protected>
-        <Stack.Protected guard={!onboarded}>
-          <Stack.Screen name="onboarding" />
-        </Stack.Protected>
-      </Stack>
+      {!ready && <AppLoadingScreen />}
+      {ready && (
+        <Stack
+          screenOptions={{
+            headerShown: false,
+            orientation: "portrait",
+            statusBarStyle: themeName === "dark" ? "light" : "dark",
+            contentStyle: { backgroundColor: colors.background },
+          }}
+        >
+          <Stack.Protected guard={onboarded}>
+            <Stack.Screen name="index" />
+            <Stack.Screen name="search" />
+          </Stack.Protected>
+          <Stack.Protected guard={!onboarded}>
+            <Stack.Screen name="onboarding" />
+          </Stack.Protected>
+        </Stack>
+      )}
       <Toast />
     </GestureHandlerRootView>
   );
