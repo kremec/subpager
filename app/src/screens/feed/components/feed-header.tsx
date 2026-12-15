@@ -9,7 +9,7 @@ import { SettingsSheet } from "@/screens/settings/settings-sheet";
 import { useTheme } from "@/theme/use-theme";
 import { t } from "@/translation/use-translation";
 
-export const HistoryHeader: FC = () => {
+export const FeedHeader: FC = () => {
   const theme = useTheme();
   const [menuVisible, setMenuVisible] = useState(false);
   return (

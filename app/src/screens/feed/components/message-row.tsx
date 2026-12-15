@@ -13,8 +13,8 @@ import {
 } from "@/pager/format-message";
 import { messageLocation } from "@/pager/message-location";
 import type { PagerMessage } from "@/pager/types";
-import { MessageContent } from "@/screens/history/components/message-content";
-import { SpinReport } from "@/screens/history/components/spin-report";
+import { MessageContent } from "@/screens/feed/components/message-content";
+import { SpinReport } from "@/screens/feed/components/spin-report";
 import { useTheme } from "@/theme/use-theme";
 import { t } from "@/translation/use-translation";
 

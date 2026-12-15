@@ -9,14 +9,14 @@ import { ScreenHeader } from "@/components/screen-header";
 import { Icon, IconName } from "@/components/ui/icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { Screen } from "@/components/ui/screen";
-import { useMessageHistory } from "@/pager/use-message-history";
-import { MessageList } from "@/screens/history/components/message-list";
+import { useFeedItems } from "@/feed/use-feed-items";
+import { FeedList } from "@/screens/feed/components/feed-list";
 import { useTheme } from "@/theme/use-theme";
 import { t } from "@/translation/use-translation";
 
 export const SearchScreen: FC = () => {
   const theme = useTheme();
-  const { messages, loading } = useMessageHistory();
+  const { items, loading } = useFeedItems();
   const [query, setQuery] = useState("");
   const list = useRef<LegendListRef>(null);
   const changeQuery = (text: string) => {
@@ -71,12 +71,7 @@ export const SearchScreen: FC = () => {
           )}
         </View>
       </ScreenHeader>
-      <MessageList
-        messages={messages}
-        loading={loading}
-        query={query}
-        listRef={list}
-      />
+      <FeedList items={items} loading={loading} query={query} listRef={list} />
     </Screen>
   );
 };

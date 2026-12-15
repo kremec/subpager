@@ -6,22 +6,22 @@ import { LegendList } from "@legendapp/list/react-native";
 import { Icon, IconName } from "@/components/ui/icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { Typography } from "@/components/ui/typography";
-import { MessageRow } from "@/screens/history/components/message-row";
+import { MessageRow } from "@/screens/feed/components/message-row";
 import {
-  type MessageListOptions,
-  useMessageList,
-} from "@/screens/history/use-message-list";
+  type FeedListOptions,
+  useFeedList,
+} from "@/screens/feed/use-feed-list";
 import { useTheme } from "@/theme/use-theme";
 import { t } from "@/translation/use-translation";
 
-interface MessageListProps extends MessageListOptions {
+interface FeedListProps extends FeedListOptions {
   loading: boolean;
 }
 
-export const MessageList: FC<MessageListProps> = (props) => {
+export const FeedList: FC<FeedListProps> = (props) => {
   const { loading, query } = props;
   const theme = useTheme();
-  const { listProps, showBackToTop, scrollToTop } = useMessageList(props);
+  const { listProps, showBackToTop, scrollToTop } = useFeedList(props);
   let emptyMessage = loading ? t("feedLoading") : t("feedNoMessages");
   if (query?.trim()) emptyMessage = t("feedNoMatches");
 

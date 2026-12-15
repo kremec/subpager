@@ -1,11 +1,5 @@
 import type { PagerReception, SpinEvent } from "@shared/pager-event";
 
-export interface MessagePreferences {
-  showTestMessages: boolean;
-  showVajaMessages: boolean;
-  disabledRegions: string[];
-}
-
 export interface PagerMessage {
   id: string;
   receptions: PagerReception[];

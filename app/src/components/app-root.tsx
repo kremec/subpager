@@ -1,13 +1,13 @@
-import { type FC } from "react";
+import { type FC, useEffect } from "react";
 
-import { Stack } from "expo-router";
+import * as Notifications from "expo-notifications";
+import { router, Stack } from "expo-router";
 
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 
 import { useAppBootstrap } from "@/bootstrap/use-app-bootstrap";
 import { AppLoadingScreen } from "@/components/app-loading-screen";
 import { Toast } from "@/components/ui/toast";
-import { useNotifications } from "@/notifications/use-notifications";
 import { useConnectionStore } from "@/stores/connection-store";
 import { useTheme } from "@/theme/use-theme";
 
@@ -15,7 +15,13 @@ export const AppRoot: FC = () => {
   const { ready } = useAppBootstrap();
   const onboarded = useConnectionStore((state) => state.approved);
   const { colors, themeName } = useTheme();
-  useNotifications();
+  const response = Notifications.useLastNotificationResponse();
+
+  useEffect(() => {
+    if (!onboarded || !response) return;
+    router.replace("/");
+    Notifications.clearLastNotificationResponse();
+  }, [onboarded, response]);
 
   if (!ready) {
     return <AppLoadingScreen />;

@@ -3,6 +3,7 @@ import { AppState } from "react-native";
 
 import { showErrorToast } from "@/components/ui/toast";
 import { migrateDatabase } from "@/db/database-migration";
+import { startNotificationLifecycle } from "@/notifications/notification-lifecycle";
 import { startConnection } from "@/pager/connection-sync";
 import { startHistory } from "@/pager/history-sync";
 import { useConnectionStore } from "@/stores/connection-store";
@@ -15,6 +16,9 @@ export function useAppBootstrap() {
   const error = useConnectionStore((state) => state.error);
   const retry = useConnectionStore((state) => state.retry);
   const approvedUid = approved ? uid : null;
+  const notificationUid = useConnectionStore((state) =>
+    state.registration ? state.uid : null,
+  );
 
   useEffect(() => {
     if (migrated) return startConnection();
@@ -33,7 +37,13 @@ export function useAppBootstrap() {
     };
   }, [migrated, attempt]);
 
-  useEffect(() => startHistory(approvedUid), [approvedUid]);
+  useEffect(() => {
+    if (approvedUid) return startHistory(approvedUid);
+  }, [approvedUid]);
+
+  useEffect(() => {
+    if (notificationUid) return startNotificationLifecycle(notificationUid);
+  }, [notificationUid]);
 
   useEffect(() => {
     if (!error) return;

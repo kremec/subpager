@@ -11,10 +11,8 @@ export function clearHistory() {
   });
 }
 
-export function cachedHistory() {
-  const cursor = db.select().from(syncStateTable).get();
-  const messages = db.select().from(eventsTable).all();
-  return { messages, cursor };
+export function syncCursor() {
+  return db.select().from(syncStateTable).get();
 }
 
 export function cacheMessages(changes: MessageChanges) {

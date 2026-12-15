@@ -3,20 +3,17 @@ import { type RefObject, useMemo, useRef, useState } from "react";
 import { type LegendListRef } from "@legendapp/list/react-native";
 
 import type { PagerMessage } from "@/pager/types";
-import {
-  indexMessages,
-  searchMessages,
-} from "@/screens/history/search-messages";
+import { indexMessages, searchMessages } from "@/screens/feed/search-messages";
 
-export interface MessageListOptions {
-  messages: PagerMessage[];
+export interface FeedListOptions {
+  items: PagerMessage[];
   query?: string;
   listRef: RefObject<LegendListRef | null>;
   onScrollBeginDrag?: () => void;
 }
 
-export function useMessageList(options: MessageListOptions) {
-  const { messages, query, listRef: list, onScrollBeginDrag } = options;
+export function useFeedList(options: FeedListOptions) {
+  const { items, query, listRef: list, onScrollBeginDrag } = options;
   const [scrollScope, setScrollScope] = useState({ query });
   // Revisiting a query starts a new scroll history.
   if (scrollScope.query !== query) setScrollScope({ query });
@@ -25,12 +22,12 @@ export function useMessageList(options: MessageListOptions) {
 
   const searching = query !== undefined;
   const index = useMemo(
-    () => (searching ? indexMessages(messages) : undefined),
-    [messages, searching],
+    () => (searching ? indexMessages(items) : undefined),
+    [items, searching],
   );
   const filtered = useMemo(
-    () => (index && query?.trim() ? searchMessages(index, query) : messages),
-    [messages, index, query],
+    () => (index && query?.trim() ? searchMessages(index, query) : items),
+    [items, index, query],
   );
   const onScroll = () => {
     const state = list.current?.getState();

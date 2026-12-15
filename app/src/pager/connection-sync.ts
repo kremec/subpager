@@ -1,115 +1,103 @@
-import * as Notifications from "expo-notifications";
-
 import { onAuthStateChanged, signInAnonymously } from "firebase/auth";
-import { doc, onSnapshot } from "firebase/firestore";
+import { doc, onSnapshot, type DocumentSnapshot } from "firebase/firestore";
 
 import { showErrorToast } from "@/components/ui/toast";
+import { clearNotifications } from "@/notifications/notification-lifecycle";
 import { getFirebase } from "@/pager/firebase";
-import {
-  defaultPreferences,
-  useConnectionStore,
-} from "@/stores/connection-store";
+import { useConnectionStore } from "@/stores/connection-store";
 import { useSettingsStore } from "@/stores/settings-store";
 import { t } from "@/translation/use-translation";
+import { registrationSchema } from "@/types/connection";
+import { preferencesSchema } from "@/types/settings";
+
+function syncDevice(snapshot: DocumentSnapshot) {
+  const uid = snapshot.id;
+  const data = snapshot.data();
+  const preferences = preferencesSchema.parse(data ?? {});
+  // Local writes can update filters, but only the server can grant access.
+  if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) {
+    if (data) useConnectionStore.setState({ preferences });
+    return;
+  }
+
+  const approved = data?.approved === true;
+  try {
+    useSettingsStore
+      .getState()
+      .saveApproval(approved ? { uid, preferences } : null);
+  } catch {
+    if (approved) {
+      useConnectionStore.setState({
+        approved: false,
+        registration: undefined,
+        error: t("settingsSaveFailed"),
+      });
+      return;
+    }
+    showErrorToast(t("historyClearFailed"));
+  }
+  useConnectionStore.setState({
+    approved,
+    preferences,
+    registration: approved ? registrationSchema.parse(data) : undefined,
+    error: null,
+  });
+  if (!approved) clearNotifications();
+}
+
+function watchDevice(uid: string | null) {
+  const { approval } = useSettingsStore.getState();
+  const saved = approval?.uid === uid ? approval.preferences : null;
+  useConnectionStore.setState({
+    uid,
+    approved: !!saved,
+    preferences: saved ?? preferencesSchema.parse({}),
+    registration: undefined,
+    error: uid ? null : t("deviceUnavailable"),
+  });
+  if (!uid) return;
+
+  const { database, auth } = getFirebase();
+  return onSnapshot(
+    doc(database, "users", uid),
+    { includeMetadataChanges: true },
+    (snapshot) => {
+      if (auth.currentUser?.uid === uid) syncDevice(snapshot);
+    },
+    (error) => {
+      if (auth.currentUser?.uid === uid)
+        useConnectionStore.setState({ error: error.message });
+    },
+  );
+}
 
 export function startConnection() {
-  let cancelled = false;
-  let unsubscribeAuth: (() => void) | undefined;
-  let unsubscribeMember: (() => void) | undefined;
-  const set = useConnectionStore.setState;
+  let active = true;
+  let stopAuth: (() => void) | undefined;
+  let stopDevice: (() => void) | undefined;
+
   async function connect() {
-    try {
-      const { auth, database } = getFirebase();
-      await auth.authStateReady();
-      if (cancelled) return;
-      if (!auth.currentUser) await signInAnonymously(auth);
-      if (cancelled) return;
-      unsubscribeAuth = onAuthStateChanged(auth, (user) => {
-        if (cancelled) return;
-        unsubscribeMember?.();
-        const nextUid = user?.uid ?? null;
-        const { approval, saveApproval } = useSettingsStore.getState();
-        const saved = approval?.uid === nextUid ? approval.preferences : null;
-        set({
-          uid: nextUid,
-          approved: !!saved,
-          preferences: saved ?? defaultPreferences,
-          registration: undefined,
-          error: nextUid ? null : t("deviceUnavailable"),
-        });
-        if (!nextUid) return;
-        const matchingIdentity = () =>
-          !cancelled &&
-          useConnectionStore.getState().uid === nextUid &&
-          auth.currentUser?.uid === nextUid;
-        unsubscribeMember = onSnapshot(
-          doc(database, "users", nextUid),
-          { includeMetadataChanges: true },
-          (snapshot) => {
-            if (!matchingIdentity()) return;
-            const data = snapshot.data();
-            const preferences = {
-              showTestMessages: data?.showTestMessages !== false,
-              showVajaMessages: data?.showVajaMessages !== false,
-              disabledRegions: data?.disabledRegions ?? [],
-            };
-            // Local preferences are optimistic. Only the server can grant access.
-            if (
-              snapshot.metadata.fromCache ||
-              snapshot.metadata.hasPendingWrites
-            ) {
-              if (data) set({ preferences });
-              return;
-            }
-            const approvedByServer = data?.approved === true;
-            const token = data?.expoPushToken;
-            set({
-              approved: approvedByServer,
-              preferences,
-              registration: {
-                expoPushToken: typeof token === "string" ? token : null,
-                androidPagerRows: data?.androidPagerRows === true,
-                iosPagerAlerts: data?.iosPagerAlerts ?? null,
-              },
-              error: null,
-            });
-            try {
-              saveApproval(
-                approvedByServer ? { uid: nextUid, preferences } : null,
-              );
-            } catch {
-              showErrorToast(
-                approvedByServer
-                  ? t("settingsSaveFailed")
-                  : t("historyClearFailed"),
-              );
-            }
-            if (!approvedByServer) {
-              void Notifications.dismissAllNotificationsAsync().catch(() =>
-                showErrorToast(t("notificationsClearFailed")),
-              );
-              void Notifications.clearLastNotificationResponseAsync().catch(
-                () => showErrorToast(t("notificationsClearFailed")),
-              );
-            }
-          },
-          (failure) => {
-            if (matchingIdentity()) set({ error: failure.message });
-          },
-        );
-      });
-    } catch (failure) {
-      if (cancelled) return;
-      set({
-        error:
-          failure instanceof Error ? failure.message : t("connectionFailed"),
-      });
-    }
+    const { auth } = getFirebase();
+    await auth.authStateReady();
+    if (!active) return;
+    if (!auth.currentUser) await signInAnonymously(auth);
+    if (!active) return;
+    stopAuth = onAuthStateChanged(auth, (user) => {
+      if (!active) return;
+      stopDevice?.();
+      stopDevice = watchDevice(user?.uid ?? null);
+    });
   }
-  void connect();
+
+  void connect().catch((error) => {
+    if (active)
+      useConnectionStore.setState({
+        error: error instanceof Error ? error.message : t("connectionFailed"),
+      });
+  });
   return () => {
-    cancelled = true;
-    unsubscribeAuth?.();
-    unsubscribeMember?.();
+    active = false;
+    stopAuth?.();
+    stopDevice?.();
   };
 }

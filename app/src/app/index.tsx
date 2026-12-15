@@ -1,9 +1,9 @@
 import { type FC } from "react";
 
-import { HistoryScreen } from "@/screens/history/history-screen";
+import { FeedScreen } from "@/screens/feed/feed-screen";
 
 const FeedRoute: FC = () => {
-  return <HistoryScreen />;
+  return <FeedScreen />;
 };
 
 export default FeedRoute;

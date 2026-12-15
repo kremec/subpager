@@ -3,12 +3,12 @@ import { type FC, useEffect, useRef } from "react";
 import { type LegendListRef } from "@legendapp/list/react-native";
 
 import { Screen } from "@/components/ui/screen";
-import { useMessageHistory } from "@/pager/use-message-history";
-import { HistoryHeader } from "@/screens/history/components/history-header";
-import { MessageList } from "@/screens/history/components/message-list";
+import { useFeedItems } from "@/feed/use-feed-items";
+import { FeedHeader } from "@/screens/feed/components/feed-header";
+import { FeedList } from "@/screens/feed/components/feed-list";
 
-export const HistoryScreen: FC = () => {
-  const { messages, loading, syncVersion } = useMessageHistory();
+export const FeedScreen: FC = () => {
+  const { items, loading, synced } = useFeedItems();
   const list = useRef<LegendListRef>(null);
   const preservePosition = useRef(false);
 
@@ -16,13 +16,14 @@ export const HistoryScreen: FC = () => {
     // Stay at the top through the initial sync, then preserve the reading position.
     if (!preservePosition.current)
       void list.current?.scrollToOffset({ offset: 0, animated: false });
-    if (syncVersion > 0) preservePosition.current = true;
-  }, [syncVersion]);
+    if (synced) preservePosition.current = true;
+  }, [synced]);
+
   return (
     <Screen style={{ paddingHorizontal: 0, paddingTop: 0, gap: 0 }}>
-      <HistoryHeader />
-      <MessageList
-        messages={messages}
+      <FeedHeader />
+      <FeedList
+        items={items}
         loading={loading}
         listRef={list}
         onScrollBeginDrag={() => {

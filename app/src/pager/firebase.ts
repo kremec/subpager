@@ -31,6 +31,7 @@ import type {
   SyncTimestamp,
 } from "@/pager/types";
 import { t } from "@/translation/use-translation";
+import type { PushRegistration } from "@/types/connection";
 import { type Region, regions } from "@shared/message-filters";
 
 export function getFirebase() {
@@ -105,12 +106,6 @@ export function watchMessages(
     },
     failure,
   );
-}
-
-export interface PushRegistration {
-  expoPushToken: string | null;
-  androidPagerRows: boolean;
-  iosPagerAlerts: "critical" | "time-sensitive" | null;
 }
 
 export async function registerDevice(
