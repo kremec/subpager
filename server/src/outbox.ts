@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { isObject, isRic, type Page } from "./radio/decoder";
 import { logError } from "./log";
 
-export function isReceptionId(id: string) {
+function isReceptionId(id: string) {
   return /^(?:[A-Za-z0-9]{20}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/i.test(
     id,
   );
@@ -23,7 +23,7 @@ export interface Reception extends Page {
   sourceId: string;
 }
 
-export function parseReception(value: unknown): Reception | undefined {
+function parseReception(value: unknown): Reception | undefined {
   if (!isObject(value)) return;
   const { sourceId, receivedAt, ric, function: fn, type, content } = value;
   if (
@@ -55,14 +55,9 @@ export class Outbox {
       name.endsWith(".tmp"),
     )) {
       if (!this.read(name)) continue;
-      const descriptor = openSync(join(directory, name), "r");
-      try {
-        fsyncSync(descriptor);
-      } finally {
-        closeSync(descriptor);
-      }
+      this.sync(join(directory, name));
       renameSync(join(directory, name), join(directory, name.slice(0, -4)));
-      this.syncDirectory();
+      this.sync();
     }
   }
 
@@ -71,12 +66,12 @@ export class Outbox {
     const path = join(this.directory, name);
     const retained = `${path}.${reason}`;
     renameSync(path, retained);
-    this.syncDirectory();
+    this.sync();
     logError(`Outbox reception retained: ${retained} (${error.message})`);
   }
 
-  private syncDirectory() {
-    const descriptor = openSync(this.directory, "r");
+  private sync(path = this.directory) {
+    const descriptor = openSync(path, "r");
     try {
       fsyncSync(descriptor);
     } finally {
@@ -113,23 +108,23 @@ export class Outbox {
       closeSync(descriptor);
     }
     renameSync(temporary, join(this.directory, name));
-    this.syncDirectory();
+    this.sync();
     return reception;
   }
 
   pending(): PendingReception[] {
-    return readdirSync(this.directory)
-      .filter((name) => name.endsWith(".json"))
-      .sort()
-      .slice(0, 100)
-      .flatMap((name) => {
-        const reception = this.read(name);
-        return reception ? [{ name, reception }] : [];
-      });
+    const pending: PendingReception[] = [];
+    for (const name of readdirSync(this.directory).sort()) {
+      if (!name.endsWith(".json")) continue;
+      const reception = this.read(name);
+      if (reception) pending.push({ name, reception });
+      if (pending.length === 100) break;
+    }
+    return pending;
   }
 
   acknowledge(name: string) {
     rmSync(join(this.directory, name));
-    this.syncDirectory();
+    this.sync();
   }
 }

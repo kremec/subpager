@@ -8,7 +8,7 @@ import {
 } from "firebase-admin/firestore";
 import { isObject } from "../radio/decoder";
 import { createErrorReporter } from "../log";
-import { FirestoreUsers } from "../users";
+import type { FirestoreUsers } from "../users";
 
 const pushStates = ["pending", "receipt", "sent", "failed", "expired"] as const;
 export type PushState = (typeof pushStates)[number];
@@ -48,13 +48,12 @@ export function queuePushJobs(
   db: Firestore,
   tx: Transaction,
   notification: Omit<PushJob, "active" | "state" | "attempts" | "leaseUntil">,
-  idPrefix?: string,
 ) {
   const { recipients } = notification;
   const jobs = db.collection("pushJobs");
   const ids: string[] = [];
   for (let offset = 0; offset < recipients.length; offset += 100) {
-    const ref = idPrefix ? jobs.doc(`${idPrefix}-${offset}`) : jobs.doc();
+    const ref = jobs.doc();
     tx.create(ref, {
       ...notification,
       active: true,
@@ -76,8 +75,6 @@ interface PushUpdate {
   job: ClaimedPush;
   disableTokens: PushRecipient[];
 }
-type HttpRequest = (url: string, options: RequestInit) => Promise<Response>;
-
 function scheduled(job: PushJob) {
   const active = job.recipients.filter(
     (recipient) =>
@@ -101,7 +98,7 @@ const permanentErrors = [
   "MismatchSenderId",
 ];
 
-export function expoError(payload: Record<string, unknown>) {
+function expoError(payload: Record<string, unknown>) {
   const details = isObject(payload.details) ? payload.details : {};
   return typeof details.error === "string" &&
     (permanentErrors.includes(details.error) ||
@@ -117,13 +114,12 @@ export class PushDelivery {
 
   constructor(
     private db: Firestore,
-    private request: HttpRequest = fetch,
+    private users: FirestoreUsers,
     private accessToken?: string,
-    private users = new FirestoreUsers(db),
   ) {}
 
   private async post(endpoint: string, body: object) {
-    const response = await this.request(
+    const response = await fetch(
       `https://exp.host/--/api/v2/push/${endpoint}`,
       {
         method: "POST",
@@ -334,11 +330,31 @@ export class PushDelivery {
     this.pendingUpdate = undefined;
   }
 
-  async run(ids: string[]) {
+  private async deliver(
+    job: ClaimedPush,
+    recipients: PushRecipient[],
+    state: "pending" | "receipt",
+  ): Promise<unknown[]> {
+    if (state === "pending") {
+      this.nextSendAt = Date.now() + 167;
+      const tickets = await this.post(
+        "send",
+        recipients.map((recipient) => this.expoMessage(job, recipient)),
+      );
+      if (!Array.isArray(tickets))
+        throw new Error("Invalid Expo ticket or receipt response");
+      return tickets;
+    }
+    const ids = recipients.map((recipient) => recipient.ticketId!);
+    const receipts = await this.post("getReceipts", { ids });
+    if (!isObject(receipts))
+      throw new Error("Invalid Expo ticket or receipt response");
+    return ids.map((id) => receipts[id]);
+  }
+
+  async run(id: string) {
     // Keep accepted tickets until Firestore acknowledges their writes.
     await this.flush();
-    const id = ids[0];
-    if (!id) return;
     await this.users.ready();
     // Throttle before claiming, so waiting never consumes the job's lease.
     if (this.nextSendAt > Date.now())
@@ -374,22 +390,7 @@ export class PushDelivery {
         if (job.leaseUntil - Date.now() < 10_000)
           throw new Error("Push lease is too close to expiry");
 
-        if (state === "pending") {
-          this.nextSendAt = Date.now() + 167;
-          const tickets = await this.post(
-            "send",
-            recipients.map((recipient) => this.expoMessage(job, recipient)),
-          );
-          if (!Array.isArray(tickets))
-            throw new Error("Invalid Expo ticket or receipt response");
-          results = tickets;
-        } else {
-          const ids = recipients.map((recipient) => recipient.ticketId!);
-          const receipts = await this.post("getReceipts", { ids });
-          if (!isObject(receipts))
-            throw new Error("Invalid Expo ticket or receipt response");
-          results = ids.map((id) => receipts[id]);
-        }
+        results = await this.deliver(job, recipients, state);
       } catch (error) {
         for (const recipient of recipients)
           this.retry(

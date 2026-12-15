@@ -9,6 +9,28 @@ import { ReceptionMonitor } from "./notifications/downtime";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
+async function recoverUsb() {
+  const { stdout } = await promisify(execFile)(
+    "doas",
+    [
+      "-n",
+      "/usr/bin/timeout",
+      "-s",
+      "TERM",
+      "-k",
+      "2",
+      "8",
+      "/usr/local/bin/bun",
+      "--cwd=/",
+      "--no-env-file",
+      "--config=/dev/null",
+      "/usr/local/lib/subpager/recover-usb.ts",
+    ],
+    { cwd: "/", maxBuffer: 4096 },
+  );
+  if (stdout.trim()) logInfo(stdout.trim());
+}
+
 async function main() {
   const config = await loadConfig();
   const { receiverId = "main" } = config;
@@ -41,33 +63,21 @@ async function main() {
   let monitorTimer: ReturnType<typeof setInterval> | undefined;
   let monitoring = Promise.resolve();
   let stopping = false;
-  let delivery = Promise.resolve();
-  const reportCloud = createErrorReporter("Firestore sync");
-  const reportReceiver = createErrorReporter("Receiver");
-  const reportRadioLog = createErrorReporter("Radio diagnostic");
-  const tick = () => {
-    if (stopping) return;
-    delivery = worker.tick().then(() => reportCloud(worker.lastError));
-  };
-  const timer = setInterval(tick, 1000);
   logInfo(
     `Subpager Firestore: ${config.firebase.projectId}. Receiver: ${receiverId}; radio=${noRadio ? "disabled" : config.radio.frequencyHz}; outbox=${config.outbox}`,
   );
-  const cleanup = async () => {
-    clearInterval(timer);
-    clearInterval(monitorTimer);
-    const jobsStopping = processor.stop();
-    await monitoring;
-    await receiver?.stop();
-    await delivery;
-    await jobsStopping;
-    await client.db.terminate();
-  };
   const stop = async (exitCode = 0) => {
     if (stopping) return;
     stopping = true;
     logInfo("Stopping Subpager");
-    await cleanup();
+    clearInterval(monitorTimer);
+    await Promise.all([
+      worker.stop(),
+      processor.stop(),
+      receiver?.stop(),
+      monitoring,
+    ]);
+    await client.db.terminate();
     process.exit(exitCode);
   };
   process.once("SIGINT", () => {
@@ -77,48 +87,13 @@ async function main() {
     void stop();
   });
   processor.start();
-  tick();
+  worker.upload();
   if (!noRadio) {
     receiver = new RadioReceiver({
       ...config.radio,
       recoverUsb:
-        process.env.SUBPAGER_USB_RECOVERY === "1"
-          ? async () => {
-              const { stdout } = await promisify(execFile)(
-                "doas",
-                [
-                  "-n",
-                  "/usr/bin/timeout",
-                  "-s",
-                  "TERM",
-                  "-k",
-                  "2",
-                  "8",
-                  "/usr/local/bin/bun",
-                  "--cwd=/",
-                  "--no-env-file",
-                  "--config=/dev/null",
-                  "/usr/local/lib/subpager/recover-usb.ts",
-                ],
-                { cwd: "/", maxBuffer: 4096 },
-              );
-              if (stdout.trim()) logInfo(stdout.trim());
-            }
-          : undefined,
+        process.env.SUBPAGER_USB_RECOVERY === "1" ? recoverUsb : undefined,
       clips: config.clips,
-      onLog: (message) => {
-        if (message.startsWith("Receiver PCM resumed")) {
-          reportReceiver(null);
-          logInfo(message);
-        } else reportRadioLog(message);
-      },
-      onState: (radio) => {
-        if (radio.state === "restarting" && radio.error)
-          reportReceiver(radio.error);
-      },
-      onClip: (clip) => {
-        logInfo(`Saved ${clip.reason} clip: ${clip.path}`);
-      },
       onCall: (call) => {
         if (stopping) return;
         try {
@@ -129,7 +104,7 @@ async function main() {
           logInfo(
             `Received call ${reception.sourceId}; receivedAt=${call.receivedAt}; RIC=${String(call.ric).padStart(7, "0")}; function=${call.function}; type=${call.type}; content=${JSON.stringify(call.content)}`,
           );
-          tick();
+          worker.upload();
         } catch (error) {
           logError(
             `Reception storage failed: ${error instanceof Error ? error.message : "Unexpected error"}`,
@@ -141,11 +116,12 @@ async function main() {
     try {
       await receiver.start();
     } catch (error) {
-      stopping = true;
-      await cleanup();
-      throw error;
+      if (stopping) return;
+      logError(error instanceof Error ? error.message : String(error));
+      return stop(1);
     }
   }
+  if (stopping) return;
   const checkReception = () => {
     if (stopping) return;
     monitoring = receptionMonitor.check(receiver?.status()).then(

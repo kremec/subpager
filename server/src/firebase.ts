@@ -1,4 +1,4 @@
-import type { PagerReception, SpinEvent } from "../../shared/events";
+import type { PagerReception } from "../../shared/events";
 import { cert, initializeApp, type ServiceAccount } from "firebase-admin/app";
 import {
   FieldPath,
@@ -10,6 +10,7 @@ import {
 } from "firebase-admin/firestore";
 import { regionOf, type Region } from "../../shared/event-filters";
 import { dispatchRegion } from "./dispatch-region";
+import { createErrorReporter } from "./log";
 import { FirestoreUsers } from "./users";
 import type { Config } from "./config";
 import { queuePushJobs } from "./notifications/delivery";
@@ -20,13 +21,9 @@ import {
   nextPushSession,
   type PushSession,
 } from "./notifications/pager-notification";
-import { parseReception, type Outbox, type Reception } from "./outbox";
+import { type Outbox, type Reception } from "./outbox";
 import { isObject, type Page } from "./radio/decoder";
-import {
-  orphanedSpinEvent,
-  pendingSpinJob,
-  SPIN_MATCHING_HORIZON,
-} from "./spin";
+import { orphanedSpinEvent, eventJob, SPIN_MATCHING_HORIZON } from "./spin";
 import {
   canGroupPages,
   echoWindowMs,
@@ -40,19 +37,8 @@ export interface RicUnit {
   unitName: string;
   region?: Region;
 }
-export interface CloudDevice {
-  uid: string;
-  approved: boolean;
-  label?: string;
-  expoPushToken?: string | null;
-}
 interface PagerEvent extends Omit<Page, "ric" | "receivedAt"> {
   receptions: PagerReception[];
-  location?: string | null;
-}
-
-interface Event extends PagerEvent {
-  spinEvent?: SpinEvent;
 }
 
 function unitDetails(unit: DocumentSnapshot) {
@@ -65,7 +51,7 @@ function unitDetails(unit: DocumentSnapshot) {
 function matchEvent(events: DocumentSnapshot[], pagerEvent: PagerEvent) {
   const matches = [];
   for (const doc of events) {
-    const candidate = doc.data() as Event | undefined;
+    const candidate = doc.data() as PagerEvent | undefined;
     if (!candidate || !canGroupPages(candidate, pagerEvent)) continue;
     const { receptions } = candidate;
     // Deleted events still suppress echoes, but never gain new rows.
@@ -113,9 +99,7 @@ export class FirebaseBackend {
     return { index, events };
   }
 
-  async ingest(input: Reception) {
-    const raw = parseReception(input);
-    if (!raw) throw new FirebaseInputError("Invalid pager reception");
+  async ingest(raw: Reception) {
     if (raw.type === "tone") return;
     const { sourceId, ric, receivedAt, ...fields } = raw;
     const receivedTime = Date.parse(receivedAt);
@@ -133,7 +117,7 @@ export class FirebaseBackend {
       const existing = await transaction.get(sourceRef);
       if (existing.exists) {
         if (existing.get("deleted") === true) return;
-        const stored = existing.data() as Event;
+        const stored = existing.data() as PagerEvent;
         if (
           pagerDay(stored.receptions[0]!.time) !== day ||
           !isEcho(stored.receptions, reception) ||
@@ -177,9 +161,12 @@ export class FirebaseBackend {
               | undefined)
           : undefined;
       const infer = batch === "new" && pagerEvent.content.trim();
-      const spinRef = this.db.collection("spinJobs").doc(eventId);
-      const spinJob =
-        infer && source ? await transaction.get(spinRef) : undefined;
+      const jobRef = this.db.collection("eventJobs").doc(eventId);
+      const locating =
+        infer &&
+        source &&
+        source.get("location") === undefined &&
+        (await transaction.get(jobRef)).get("state") === "location";
       const unit = await transaction.get(
         this.db.collection("ricUnits").doc(String(ric)),
       );
@@ -207,28 +194,13 @@ export class FirebaseBackend {
 
       if (infer) {
         const expiresAt = receivedTime + SPIN_MATCHING_HORIZON;
-        if (!source)
-          transaction.create(this.db.collection("locationJobs").doc(eventId), {
-            active: true,
-            state: "pending",
-            nextAttempt: now,
-            failures: 0,
-            leaseUntil: 0,
-            attempts: 0,
-          });
-        const reviewEventId = source?.get("spinEvent.id");
-        // A later paging session can refresh its incident context; keep paid ready results.
-        if (spinJob?.get("state") === "ready")
-          transaction.update(spinRef, {
-            active: true,
-            expiresAt,
-            reviewAfterPublish: true,
-          });
+        // Keep a first extraction in flight if a later paging session arrives.
+        if (locating) transaction.update(jobRef, { expiresAt });
         else
-          transaction.set(spinRef, {
-            ...pendingSpinJob(expiresAt, spinJob, now),
-            ...(reviewEventId ? { reviewEventId } : {}),
-          });
+          transaction.set(
+            jobRef,
+            eventJob(expiresAt, source?.get("spinEvent.id"), !source),
+          );
       }
 
       if (!fresh) return;
@@ -286,7 +258,7 @@ export class FirebaseBackend {
         const orphan = await orphanedSpinEvent(transaction, snapshot);
         if (orphan) transaction.delete(orphan);
         // Retain only the fields needed to identify echoes.
-        const event = snapshot.data() as Event;
+        const event = snapshot.data() as PagerEvent;
         transaction.set(snapshot.ref, {
           type: event.type,
           function: event.function,
@@ -296,8 +268,7 @@ export class FirebaseBackend {
           updatedAt: FieldValue.serverTimestamp(),
         });
       }
-      transaction.delete(this.db.collection("locationJobs").doc(eventId));
-      transaction.delete(this.db.collection("spinJobs").doc(eventId));
+      transaction.delete(this.db.collection("eventJobs").doc(eventId));
       transaction.delete(this.db.collection("pushSessions").doc(eventId));
       for (const push of pushes.docs)
         if (push.get("eventId") === eventId) transaction.delete(push.ref);
@@ -367,52 +338,43 @@ export class FirebaseBackend {
     } while (cursor);
     return updated;
   }
-
-  async setMember(uid: string, approved: boolean, label?: string) {
-    const name = label?.trim();
-    await this.db
-      .collection("users")
-      .doc(uid)
-      .set({ approved, ...(name ? { label: name } : {}) }, { merge: true });
-  }
-
-  async devices(): Promise<CloudDevice[]> {
-    const users = await this.db.collection("users").get();
-    return users.docs.map((doc) => ({
-      uid: doc.id,
-      approved: doc.get("approved") === true,
-      label: doc.get("label") as string | undefined,
-      expoPushToken: (doc.get("expoPushToken") as string | null) ?? null,
-    }));
-  }
 }
 
 export class FirebaseWorker {
-  lastError: string | null = null;
-  private retryAt = 0;
+  private report = createErrorReporter("Firestore sync");
   private failures = 0;
-  private running: Promise<void> | undefined;
+  private running?: Promise<void>;
+  private retry?: ReturnType<typeof setTimeout>;
+  private stopped = false;
 
   constructor(
     private outbox: Outbox,
-    private backend: Pick<FirebaseBackend, "ingest">,
+    private backend: FirebaseBackend,
   ) {}
 
-  tick(now = Date.now()): Promise<void> {
-    if (this.running) return this.running;
-    if (now < this.retryAt) return Promise.resolve();
-    this.running = this.upload(now).finally(() => {
-      this.running = undefined;
-    });
-    return this.running;
+  upload() {
+    if (this.stopped || this.retry || this.running) return;
+    this.running = this.drain()
+      .catch((error) => {
+        if (this.stopped) return;
+        this.report(error instanceof Error ? error.message : String(error));
+        const delay = Math.min(300_000, 15_000 * 2 ** this.failures++);
+        this.retry = setTimeout(() => {
+          this.retry = undefined;
+          this.upload();
+        }, delay);
+      })
+      .finally(() => {
+        this.running = undefined;
+      });
   }
 
-  private async upload(now: number) {
-    const startedAt = Date.now();
-    try {
+  private async drain() {
+    while (!this.stopped) {
       const pending = this.outbox.pending();
       if (!pending.length) return;
       for (const item of pending) {
+        if (this.stopped) return;
         try {
           await this.backend.ingest(item.reception);
           this.outbox.acknowledge(item.name);
@@ -420,18 +382,15 @@ export class FirebaseWorker {
           if (!(error instanceof FirebaseInputError)) throw error;
           this.outbox.retain(item.name, error);
         }
+        this.failures = 0;
+        this.report(null);
       }
-      this.lastError = null;
-      this.failures = 0;
-      this.retryAt = 0;
-    } catch (error) {
-      this.lastError =
-        error instanceof Error ? error.message : "Firebase upload failed";
-      this.failures++;
-      this.retryAt =
-        now +
-        Math.max(0, Date.now() - startedAt) +
-        Math.min(300_000, 15_000 * 2 ** (this.failures - 1));
     }
+  }
+
+  async stop() {
+    this.stopped = true;
+    clearTimeout(this.retry);
+    await this.running;
   }
 }

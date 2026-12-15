@@ -45,17 +45,25 @@ switch (command) {
     if (!arg || !/^[A-Za-z0-9_-]{1,128}$/.test(arg))
       throw new Error(`Usage: bun run ${command} DEVICE_UID [LABEL]`);
     const approved = command === "member:approve";
-    await withFirebase((client) => client.setMember(arg, approved, label));
+    const name = label?.trim();
+    await withFirebase(({ db }) =>
+      db
+        .collection("users")
+        .doc(arg)
+        .set({ approved, ...(name && { label: name }) }, { merge: true }),
+    );
     console.log(
       `${approved ? "Approved" : "Revoked"} ${arg} for history and notifications.`,
     );
     break;
   }
   case "member:list": {
-    const devices = await withFirebase((client) => client.devices());
-    for (const device of devices)
+    const devices = await withFirebase(({ db }) =>
+      db.collection("users").get(),
+    );
+    for (const device of devices.docs)
       console.log(
-        `${device.uid}\t${device.label ?? ""}\t${device.approved ? "approved" : "revoked"}\t${device.expoPushToken ? "push enabled" : "push disabled"}`,
+        `${device.id}\t${device.get("label") ?? ""}\t${device.get("approved") === true ? "approved" : "revoked"}\t${device.get("expoPushToken") ? "push enabled" : "push disabled"}`,
       );
     break;
   }

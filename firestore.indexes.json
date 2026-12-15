@@ -7,15 +7,9 @@
       "fieldPath": "active",
       "indexes": [{ "order": "ASCENDING", "queryScope": "COLLECTION" }]
     },
-    { "collectionGroup": "locationJobs", "fieldPath": "*", "indexes": [] },
+    { "collectionGroup": "eventJobs", "fieldPath": "*", "indexes": [] },
     {
-      "collectionGroup": "locationJobs",
-      "fieldPath": "active",
-      "indexes": [{ "order": "ASCENDING", "queryScope": "COLLECTION" }]
-    },
-    { "collectionGroup": "spinJobs", "fieldPath": "*", "indexes": [] },
-    {
-      "collectionGroup": "spinJobs",
+      "collectionGroup": "eventJobs",
       "fieldPath": "active",
       "indexes": [{ "order": "ASCENDING", "queryScope": "COLLECTION" }]
     },

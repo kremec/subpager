@@ -68,8 +68,7 @@ export class FirestoreUsers {
   ) {
     if (doc.get("approved") !== true) return;
     if (kind === "downtime") {
-      // Existing installations used notifyDowntime before the maintainer role.
-      if ((doc.get("maintainer") ?? doc.get("notifyDowntime")) !== true) return;
+      if (doc.get("maintainer") !== true) return;
     } else if (
       doc.get("disabledRegions")?.includes(region) ||
       !showsContent(content, doc.data())

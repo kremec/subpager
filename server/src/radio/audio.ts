@@ -66,7 +66,7 @@ export class PcmRing {
 }
 
 /** Native process pipe chunks need not end on a sample boundary. */
-export class PcmFramer {
+class PcmFramer {
   private tail: Buffer = Buffer.alloc(0);
 
   push(chunk: Buffer): Buffer {

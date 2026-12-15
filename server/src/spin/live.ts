@@ -23,8 +23,6 @@ export class SpinLive {
     private groupId: number,
     private onIncident: (id: string) => void,
     private onConnected: () => void,
-    private createSocket: (url: string) => WebSocket = (url) =>
-      new WebSocket(url),
   ) {
     if (!Number.isSafeInteger(groupId) || groupId <= 0)
       throw new Error("Invalid public SPIN group ID");
@@ -61,7 +59,7 @@ export class SpinLive {
     if (!this.running || this.socket) return;
     let socket: WebSocket;
     try {
-      socket = this.createSocket(hubUrl);
+      socket = new WebSocket(hubUrl);
     } catch {
       this.retry("Connection failed");
       return;

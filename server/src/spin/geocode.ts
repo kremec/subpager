@@ -20,7 +20,6 @@ function normalized(value: string): string {
 
 export async function geocodeSpinAddress(
   location: string,
-  request: typeof fetch = fetch,
 ): Promise<SpinAddress[]> {
   const components = location.split(",").flatMap((component) => {
     const match = /^(.+?)\s+(\d+\s*[a-z]?)$/i.exec(component.trim());
@@ -36,11 +35,13 @@ export async function geocodeSpinAddress(
   });
   if (!components.length) return [];
 
+  // Leave time in the worker lease for the model and Firestore commit.
+  const signal = AbortSignal.timeout(12_000);
   async function read(path: string, params: Record<string, string>) {
     const url = new URL(`${locator}/${path}`);
     url.search = new URLSearchParams({ f: "json", ...params }).toString();
-    const response = await request(url, {
-      signal: AbortSignal.timeout(10_000),
+    const response = await fetch(url, {
+      signal,
     });
     if (!response.ok)
       throw new Error(`SPIN address geocoder HTTP ${response.status}`);

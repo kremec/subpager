@@ -1,10 +1,7 @@
+import { logInfo } from "./log";
 import { isObject } from "./radio/decoder";
 
-export type HttpRequest = (
-  url: string,
-  options: RequestInit,
-) => Promise<Response>;
-export const defaultModel = "gpt-6-luna";
+const model = "gpt-6-luna";
 const pauseStatuses = [401, 403, 429];
 
 export function isOpenAIPaused(lastError?: string) {
@@ -17,28 +14,23 @@ export class OpenAIError extends Error {
   }
 }
 
-export function openAIRetry(
-  failures: number,
-  status?: number,
-  now = Date.now(),
-) {
+export function openAIRetry(failures: number, status?: number) {
   const blocked = status !== undefined && pauseStatuses.includes(status);
   const count = failures + (blocked ? 0 : 1);
   const active = status !== 400 && (blocked || count < 5);
   return {
     failures: count,
     active,
-    state: active ? "pending" : "failed",
     leaseUntil: 0,
     nextAttempt:
-      now +
+      Date.now() +
       (blocked
         ? 3_600_000
         : Math.min(300_000, 15_000 * 2 ** Math.min(count - 1, 5))),
   };
 }
 
-export function readOpenAIResponse(payload: unknown): string {
+function readOpenAIResponse(payload: unknown): string {
   if (
     !isObject(payload) ||
     payload.status !== "completed" ||
@@ -69,18 +61,17 @@ export function readOpenAIResponse(payload: unknown): string {
 
 interface OpenAIRequest {
   key: string;
-  model: string;
-  request: HttpRequest;
-  input: { role: string; content: string | { type: string; text: string }[] }[];
+  instructions: string;
+  data: object;
   name: string;
   properties: Record<string, object>;
   maxOutputTokens?: number;
 }
 
 export async function requestOpenAI(options: OpenAIRequest): Promise<unknown> {
-  const { key, model, request, input, name, properties, maxOutputTokens } =
+  const { key, instructions, data, name, properties, maxOutputTokens } =
     options;
-  const response = await request("https://api.openai.com/v1/responses", {
+  const response = await fetch("https://api.openai.com/v1/responses", {
     method: "POST",
     headers: {
       authorization: `Bearer ${key}`,
@@ -88,7 +79,10 @@ export async function requestOpenAI(options: OpenAIRequest): Promise<unknown> {
     },
     body: JSON.stringify({
       model,
-      input,
+      input: [
+        { role: "developer", content: instructions },
+        { role: "user", content: JSON.stringify(data) },
+      ],
       text: {
         format: {
           type: "json_schema",
@@ -112,5 +106,10 @@ export async function requestOpenAI(options: OpenAIRequest): Promise<unknown> {
     await response.body?.cancel();
     throw new OpenAIError(response.status);
   }
-  return response.json();
+  const payload: unknown = await response.json();
+  if (isObject(payload) && payload.usage)
+    logInfo(
+      `OpenAI ${name} usage; model=${model}; usage=${JSON.stringify(payload.usage)}`,
+    );
+  return JSON.parse(readOpenAIResponse(payload));
 }

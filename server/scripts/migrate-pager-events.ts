@@ -13,14 +13,34 @@ import { publicSpinEvent } from "../src/spin/feed";
 
 // Run with receivers stopped. Safe to resume after a partial copy.
 export async function migratePagerEvents(db: Firestore, apply: boolean) {
-  const [messages, reports, events, days, users, pushes] = await Promise.all([
+  const [
+    messages,
+    reports,
+    events,
+    days,
+    users,
+    pushes,
+    locations,
+    matches,
+    jobs,
+  ] = await Promise.all([
     db.collection("messages").get(),
     db.collection("spinEvents").get(),
     db.collection("pagerEvents").get(),
     db.collection("pagerDays").get(),
     db.collection("users").get(),
     db.collection("pushJobs").where("active", "==", true).get(),
+    db.collection("locationJobs").where("active", "==", true).get(),
+    db.collection("spinJobs").where("active", "==", true).get(),
+    db.collection("eventJobs").get(),
   ]);
+  if (
+    !locations.empty ||
+    matches.docs.some((doc) => doc.get("state") === "ready")
+  )
+    throw new Error(
+      "Finish pending locations and publish ready SPIN results before migrating.",
+    );
   const spin = new Map(
     reports.docs.map((doc) => [
       doc.id,
@@ -37,6 +57,8 @@ export async function migratePagerEvents(db: Firestore, apply: boolean) {
     if (event.location) event.location = normalizeContent(event.location);
     if (event.locationAddress)
       event.locationAddress = normalizeContent(event.locationAddress);
+    if (!event.locationAddress || event.locationAddress === event.location)
+      delete event.locationAddress;
     const first = event.receptions?.[0];
     if (!event.updatedAt || (!first && !event.deleted))
       throw new Error(`Incomplete message: ${doc.id}`);
@@ -53,6 +75,17 @@ export async function migratePagerEvents(db: Firestore, apply: boolean) {
       linked++;
     }
     writes.set(`pagerEvents/${doc.id}`, event);
+  }
+  for (const doc of matches.docs) {
+    const job = doc.data();
+    for (const field of [
+      "attempts",
+      "result",
+      "reviewAfterPublish",
+      "reviewStatus",
+    ])
+      delete job[field];
+    writes.set(`eventJobs/${doc.id}`, { ...job, leaseUntil: 0 });
   }
   for (const [day, eventIds] of byDay)
     writes.set(`pagerDays/${day}`, { eventIds });
@@ -78,9 +111,10 @@ export async function migratePagerEvents(db: Firestore, apply: boolean) {
     renameFields(doc, {
       showTestMessages: "showTestEvents",
       showVajaMessages: "showVajaEvents",
+      notifyDowntime: "maintainer",
     });
   for (const doc of pushes.docs) renameFields(doc, { messageId: "eventId" });
-  for (const doc of [...events.docs, ...days.docs]) {
+  for (const doc of [...events.docs, ...days.docs, ...jobs.docs]) {
     const data =
       doc.ref.parent.id === "pagerDays"
         ? renameFields(doc, { messageIds: "eventIds" })
@@ -90,7 +124,7 @@ export async function migratePagerEvents(db: Firestore, apply: boolean) {
     writes.delete(doc.ref.path);
   }
   console.log(
-    `${messages.size} events, ${linked} linked, ${byDay.size} days, ${writes.size} to create, ${updates.size} to update`,
+    `${messages.size} events, ${linked} linked, ${byDay.size} days, ${matches.size} matches, ${writes.size} to create, ${updates.size} to update`,
   );
   if (!apply || (!writes.size && !updates.size)) return;
   const writer = db.bulkWriter();

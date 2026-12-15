@@ -59,7 +59,7 @@ export class ReceptionMonitor {
         )
           continue;
         const outageSince = (peer.get("lastSeen") as Timestamp).toMillis();
-        const pushJobIds = this.alert(tx, peer.id, outageSince, now, "offline");
+        const pushJobIds = this.alert(tx, peer.id, now, "offline");
         if (pushJobIds.length)
           tx.update(peer.ref, { outageSince, notified: "offline", pushJobIds });
       }
@@ -90,8 +90,7 @@ export class ReceptionMonitor {
         for (const job of jobs)
           if (job.exists) tx.update(job.ref, { expiresAt: now });
       }
-      if (previous?.notified && previous.outageSince !== null)
-        this.alert(tx, this.receiverId, previous.outageSince, now, "recovered");
+      if (previous?.notified) this.alert(tx, this.receiverId, now, "recovered");
       tx.set(ref, {
         lastSeen,
         outageSince: null,
@@ -104,7 +103,7 @@ export class ReceptionMonitor {
     const pushJobIds =
       now - outageSince < 120_000
         ? []
-        : this.alert(tx, this.receiverId, outageSince, now, "audio");
+        : this.alert(tx, this.receiverId, now, "audio");
     tx.set(ref, {
       lastSeen,
       outageSince,
@@ -117,26 +116,18 @@ export class ReceptionMonitor {
   private alert(
     tx: Transaction,
     id: string,
-    since: number,
     now: number,
     cause: keyof typeof alerts,
   ) {
     if (!this.users.isConnected) return [];
     const { title, body } = alerts[cause];
-    const state = cause === "recovered" ? "up" : "down";
-    const outage = id === "main" ? String(since) : `${id}-${since}`;
-    return queuePushJobs(
-      this.db,
-      tx,
-      {
-        kind: "downtime",
-        title: `${title}: ${id}`,
-        body,
-        recipients: this.users.recipients("downtime", "", now),
-        expiresAt: now + 300_000,
-        nextAttempt: now,
-      },
-      `reception-${state}-${outage}`,
-    );
+    return queuePushJobs(this.db, tx, {
+      kind: "downtime",
+      title: `${title}: ${id}`,
+      body,
+      recipients: this.users.recipients("downtime", "", now),
+      expiresAt: now + 300_000,
+      nextAttempt: now,
+    });
   }
 }

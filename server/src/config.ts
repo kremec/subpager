@@ -64,17 +64,6 @@ export function validateConfig(value: unknown): asserts value is Config {
       "receiverId must be a lowercase identifier, e.g. main or east-1",
     );
   if (
-    value.convex !== undefined ||
-    value.database !== undefined ||
-    value.api !== undefined ||
-    value.dedupeSeconds !== undefined ||
-    value.pushMaxAgeSeconds !== undefined ||
-    value.location !== undefined
-  )
-    throw new Error(
-      "Remove legacy database, api and convex options; use the Firebase receiver configuration",
-    );
-  if (
     typeof firebase.projectId !== "string" ||
     !/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(firebase.projectId) ||
     typeof firebase.serviceAccountPath !== "string" ||
