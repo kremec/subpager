@@ -2,8 +2,7 @@ import { type RefObject, useEffect, useRef, useState } from "react";
 
 import { type LegendListRef } from "@legendapp/list/react-native";
 
-import { formatPagerText } from "@/pager/format-message";
-import type { PagerMessage } from "@/pager/types";
+import type { PagerMessage } from "@/types/pager-message";
 
 export interface FeedListOptions {
   items: PagerMessage[];
@@ -18,7 +17,7 @@ const messageText = (message: PagerMessage) => {
   const { receptions, content, spinEvent } = message;
   return [
     ...receptions.flatMap(({ ric, unitName }) => [ric, unitName]),
-    formatPagerText(content),
+    content,
     spinEvent?.title,
     spinEvent?.description,
     spinEvent?.municipality,

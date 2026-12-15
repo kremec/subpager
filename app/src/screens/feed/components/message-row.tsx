@@ -3,20 +3,11 @@ import { Pressable, Share, View } from "react-native";
 
 import { showErrorToast } from "@/components/ui/toast";
 import { Typography } from "@/components/ui/typography";
-import {
-  formatPagerText,
-  formatReceivedAt,
-  formatRicUnit,
-  formatSpinReport,
-  spinEventUrl,
-  spinMapUrl,
-} from "@/pager/format-message";
-import { messageLocation } from "@/pager/message-location";
-import type { PagerMessage } from "@/pager/types";
 import { MessageContent } from "@/screens/feed/components/message-content";
 import { SpinReport } from "@/screens/feed/components/spin-report";
 import { useTheme } from "@/theme/use-theme";
 import { t } from "@/translation/use-translation";
+import type { PagerMessage } from "@/types/pager-message";
 
 interface MessageRowProps {
   message: PagerMessage;
@@ -25,35 +16,28 @@ interface MessageRowProps {
 export const MessageRow: FC<MessageRowProps> = (props) => {
   const { message } = props;
   const theme = useTheme();
-  const { receptions, spinEvent } = message;
+  const { content, receptions, location, spinEvent } = message;
   const share = () => {
-    const sections = [formatPagerText(message.content)];
-    if (receptions.length > 0) {
-      sections.push(
-        [
-          t("shareReceivedBy"),
-          ...receptions.map(
-            ({ ric, time, unitName }) =>
-              `• ${formatRicUnit(ric, unitName)} — ${formatReceivedAt(time)}`,
-          ),
-        ].join("\n"),
-      );
-    }
-    const location = messageLocation(message);
+    const units = receptions.map(
+      ({ unitName, timeLabel }) => `• ${unitName} — ${timeLabel}`,
+    );
+    const sections = [content, [t("shareReceivedBy"), ...units].join("\n")];
     if (location) sections.push(t("shareMap", { url: location.url }));
     if (spinEvent) {
-      const { location, description } = formatSpinReport(spinEvent);
-      const report = [
-        t("shareSpin", { location, time: formatReceivedAt(spinEvent.eventAt) }),
-      ];
-      if (description) report.push(description);
-      report.push(spinEventUrl(spinEvent.id));
-      const map = spinMapUrl(spinEvent);
-      if (map) report.push(t("shareApproximateLocation", { url: map }));
-      sections.push(report.join("\n"));
+      const { label, timeLabel, description, url, mapUrl } = spinEvent;
+      sections.push(
+        [
+          t("shareSpin", { location: label, time: timeLabel }),
+          description,
+          url,
+          mapUrl && t("shareApproximateLocation", { url: mapUrl }),
+        ]
+          .filter(Boolean)
+          .join("\n"),
+      );
     }
-    void Share.share({ message: sections.join("\n\n") }).catch(() =>
-      showErrorToast(t("shareFailed")),
+    void Share.share({ message: sections.filter(Boolean).join("\n\n") }).catch(
+      () => showErrorToast(t("shareFailed")),
     );
   };
 
@@ -70,7 +54,7 @@ export const MessageRow: FC<MessageRowProps> = (props) => {
       }}
     >
       <View
-        accessible={receptions.length > 0}
+        accessible
         accessibilityActions={[{ name: "share", label: t("shareMessage") }]}
         onAccessibilityAction={(event) => {
           if (event.nativeEvent.actionName === "share") share();
@@ -92,15 +76,15 @@ export const MessageRow: FC<MessageRowProps> = (props) => {
               ellipsizeMode="tail"
               style={{ flex: 1, minWidth: 0 }}
             >
-              {formatRicUnit(reception.ric, reception.unitName)}
+              {reception.unitName}
             </Typography>
             <Typography variant="caption" color={theme.colors.textSecondary}>
-              {formatReceivedAt(reception.time)}
+              {reception.timeLabel}
             </Typography>
           </View>
         ))}
       </View>
-      <MessageContent message={message} onShare={share} />
+      {!!content && <MessageContent message={message} onShare={share} />}
       {spinEvent && (
         <SpinReport
           key={`${message.id}:${spinEvent.id}`}

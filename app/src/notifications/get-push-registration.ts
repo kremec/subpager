@@ -5,7 +5,7 @@ import Constants from "expo-constants";
 import * as Notifications from "expo-notifications";
 
 import { t } from "@/translation/use-translation";
-import type { PushRegistration } from "@/types/connection";
+import { registrationSchema, type PushRegistration } from "@/types/connection";
 
 async function ensurePagerPermissions(requestCritical: boolean) {
   if (Platform.OS === "android")
@@ -41,12 +41,7 @@ export async function getPushRegistration(
   devicePushToken?: Notifications.DevicePushToken,
 ): Promise<PushRegistration> {
   const permission = await ensurePagerPermissions(requestCritical);
-  if (!permission.granted)
-    return {
-      expoPushToken: null,
-      androidPagerRows: false,
-      iosPagerAlerts: null,
-    };
+  if (!permission.granted) return registrationSchema.parse({});
 
   const token = await Notifications.getExpoPushTokenAsync({ devicePushToken });
   const androidPagerRows =

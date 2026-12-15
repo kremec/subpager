@@ -1,10 +1,8 @@
 import { showErrorToast } from "@/components/ui/toast";
-import {
-  type MessagePreference,
-  saveMessagePreference,
-} from "@/pager/firebase";
+import { saveMessagePreference } from "@/pager/firebase";
 import { useConnectionStore } from "@/stores/connection-store";
 import { t } from "@/translation/use-translation";
+import type { MessagePreference } from "@/types/settings";
 
 export function useMessagePreferences() {
   const uid = useConnectionStore((state) => state.uid);

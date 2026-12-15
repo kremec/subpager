@@ -1,11 +1,11 @@
 import { db } from "@/db/client";
 import { syncCursor } from "@/db/repositories/pager-repository";
 import { eventsTable } from "@/db/schema";
-import type { PagerMessage } from "@/pager/types";
 import { useConnectionStore } from "@/stores/connection-store";
 import { t } from "@/translation/use-translation";
+import { pagerMessageSchema, type PagerMessage } from "@/types/pager-message";
 import type { Preferences } from "@/types/settings";
-import { regionOf, showsContent } from "@shared/message-filters";
+import { showsContent } from "@shared/message-filters";
 
 export function readFeed() {
   const { uid, hasAccess } = useConnectionStore.getState();
@@ -13,7 +13,9 @@ export function readFeed() {
   try {
     return {
       uid,
-      messages: db.select().from(eventsTable).all(),
+      messages: pagerMessageSchema
+        .array()
+        .parse(db.select().from(eventsTable).all()),
       loading: !syncCursor(),
     };
   } catch {
@@ -31,7 +33,7 @@ export function visibleFeedItems(
     if (!showsContent(message.content, preferences)) continue;
     const receptions = disabledRegions.length
       ? message.receptions.filter(
-          (row) => !disabledRegions.includes(regionOf(row)),
+          (row) => !disabledRegions.includes(row.region),
         )
       : message.receptions;
     if (!receptions.length) continue;

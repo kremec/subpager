@@ -10,7 +10,7 @@ export function publicSpinEvent(event: SpinEvent): SpinEvent {
   return {
     id: event.id,
     title: event.title,
-    description: event.description,
+    description: hasSpinReport(event) ? event.description : "",
     eventAt: event.eventAt,
     ...(event.category !== undefined ? { category: event.category } : {}),
     ...(event.municipality !== undefined
@@ -145,7 +145,7 @@ export function hasSpinReport(
   const description = event.description.trim();
   return (
     description !== "" &&
-    description !== event.municipality?.trim() &&
+    description.toLowerCase() !== event.municipality?.trim().toLowerCase() &&
     !municipalities?.has(description)
   );
 }

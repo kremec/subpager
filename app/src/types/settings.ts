@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { regions } from "@shared/message-filters";
+import { type Region, regions } from "@shared/message-filters";
 
 export const preferencesSchema = z.object({
   showTestMessages: z.boolean().catch(true),
@@ -17,3 +17,9 @@ export const settingsSchema = z.object({
 
 export type Preferences = z.infer<typeof preferencesSchema>;
 export type Settings = z.infer<typeof settingsSchema>;
+
+export type MessagePreference =
+  | "showTestMessages"
+  | "showVajaMessages"
+  | Region
+  | "allRegions";

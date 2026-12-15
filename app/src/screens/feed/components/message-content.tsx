@@ -5,10 +5,8 @@ import { openURL } from "expo-linking";
 
 import { showErrorToast } from "@/components/ui/toast";
 import { Typography } from "@/components/ui/typography";
-import { formatMessageContent, formatPagerText } from "@/pager/format-message";
-import { messageLocation } from "@/pager/message-location";
-import type { PagerMessage } from "@/pager/types";
 import { t } from "@/translation/use-translation";
+import type { PagerMessage } from "@/types/pager-message";
 
 interface MessageContentProps {
   message: PagerMessage;
@@ -17,15 +15,14 @@ interface MessageContentProps {
 
 export const MessageContent: FC<MessageContentProps> = (props) => {
   const { message, onShare } = props;
-  const span = messageLocation(message);
+  const span = message.location;
   return (
     <Typography>
-      {!span && formatPagerText(message.content)}
-      {span && formatMessageContent(span.before)}
+      {span ? span.before : message.content}
       {span && (
         <Text
           accessibilityRole="link"
-          accessibilityLabel={t("openMap", { location: span.location })}
+          accessibilityLabel={t("openMap", { location: span.text })}
           style={{ textDecorationLine: "underline" }}
           onPress={(event) => {
             event.stopPropagation();
@@ -38,10 +35,10 @@ export const MessageContent: FC<MessageContentProps> = (props) => {
             onShare();
           }}
         >
-          {formatMessageContent(span.location)}
+          {span.text}
         </Text>
       )}
-      {span && formatMessageContent(span.after)}
+      {span?.after}
     </Typography>
   );
 };

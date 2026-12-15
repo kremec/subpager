@@ -12,21 +12,18 @@ import {
 
 import { cacheMessages, syncCursor } from "@/db/repositories/pager-repository";
 import { getFirebase } from "@/pager/firebase";
-import type { PagerMessage } from "@/pager/types";
 import { useConnectionStore } from "@/stores/connection-store";
 import { t } from "@/translation/use-translation";
+import type { StoredMessage } from "@/types/pager-message";
 
 function readBatch(
   documents: readonly QueryDocumentSnapshot[],
   cursor: Timestamp,
 ) {
-  const messages: PagerMessage[] = [];
+  const messages: StoredMessage[] = [];
   const removedIds: string[] = [];
   for (const item of documents) {
-    const data = item.data() as Omit<PagerMessage, "id"> & {
-      updatedAt: Timestamp;
-      deleted?: boolean;
-    };
+    const data = item.data();
     if (data.updatedAt > cursor) cursor = data.updatedAt;
     // The server retains deletion markers so offline devices can catch up.
     if (data.deleted) {
@@ -48,9 +45,7 @@ function watchHistory(uid: string) {
   const { hasAccess, fail } = useConnectionStore.getState();
   const events = collection(getFirebase().database, "pagerEvents");
   const since = syncCursor();
-  let cursor = since
-    ? new Timestamp(since.seconds, since.nanoseconds)
-    : new Timestamp(0, 0);
+  let cursor = new Timestamp(since?.seconds ?? 0, since?.nanoseconds ?? 0);
   const feed = since ? query(events, where("updatedAt", ">=", cursor)) : events;
   let first = true;
 
@@ -68,14 +63,9 @@ function watchHistory(uid: string) {
           .filter((change) => change.type !== "removed")
           .map((change) => change.doc);
     if (!documents.length && !first) return;
-    const batch = readBatch(documents, cursor);
-    const { seconds, nanoseconds } = batch.cursor;
     try {
-      cacheMessages({
-        ...batch,
-        cursor: { seconds, nanoseconds },
-        reset: first && !since,
-      });
+      const batch = readBatch(documents, cursor);
+      cacheMessages({ ...batch, reset: first && !since });
       cursor = batch.cursor;
       first = false;
     } catch {
@@ -93,8 +83,8 @@ export function startHistory(uid: string) {
   let unsubscribe: (() => void) | undefined;
   const { hasAccess, fail } = useConnectionStore.getState();
 
-  function update(active: boolean) {
-    if (!active) {
+  function update(state: typeof AppState.currentState) {
+    if (state !== "active") {
       unsubscribe?.();
       unsubscribe = undefined;
       return;
@@ -107,10 +97,8 @@ export function startHistory(uid: string) {
     }
   }
 
-  update(AppState.currentState === "active");
-  const listener = AppState.addEventListener("change", (state) =>
-    update(state === "active"),
-  );
+  update(AppState.currentState);
+  const listener = AppState.addEventListener("change", update);
   return () => {
     listener.remove();
     unsubscribe?.();

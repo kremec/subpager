@@ -27,12 +27,14 @@ export function pagerDay(time: string | number) {
   return dayFormatter.format(new Date(time));
 }
 
-export function normalizeContent(content: string) {
+export function normalizeContent(content: string, lineBreak = "\n") {
   return (
     content
-      .replace(/<CR><LF>|<(?:CR|LF)>|\r\n?|\n/g, " ")
+      .replace(/<CR><LF>|<CR>|<LF>|\r\n?|\n/g, lineBreak)
+      .trim()
       // oxlint-disable-next-line no-control-regex
       .replace(/(?:<(?:EOT|NUL)>|[\x00\x04])+$/, "")
+      .trimEnd()
   );
 }
 

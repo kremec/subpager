@@ -130,6 +130,6 @@ Type, lint and dependency checks do not prove deployed rules, cloud permissions,
 
 ## SPIN reports
 
-The feed reads the optional `spinEvent` on each pager event, including offline. A report shows the municipality, incident time and narrative. Expand it to see the SPIN link and approximate map position. Corrections and removals arrive through the same feed.
+The feed reads the optional `spinEvent` on each pager event, including offline. A report shows the municipality (or the incident title when unavailable), incident time and narrative. Expand it to see the SPIN link and approximate map position. Corrections and removals arrive through the same feed.
 
 Reports without a narrative show a static municipality and incident time header with the same link footer below. Once a narrative arrives, the header becomes collapsible and the footer appears when expanded.

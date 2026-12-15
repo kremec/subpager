@@ -11,15 +11,9 @@ import {
 
 import { showErrorToast } from "@/components/ui/toast";
 import { Typography } from "@/components/ui/typography";
-import {
-  formatReceivedAt,
-  formatSpinReport,
-  spinEventUrl,
-  spinMapUrl,
-} from "@/pager/format-message";
 import { useTheme } from "@/theme/use-theme";
 import { t } from "@/translation/use-translation";
-import type { SpinEvent } from "@shared/pager-event";
+import type { SpinEvent } from "@/types/pager-message";
 
 interface SpinReportProps {
   event: SpinEvent;
@@ -30,9 +24,8 @@ export const SpinReport: FC<SpinReportProps> = (props) => {
   const { event, onShare } = props;
   const theme = useTheme();
   const [expanded, setExpanded] = useState(false);
-  const { location, description } = formatSpinReport(event);
+  const { label: location, description, mapUrl } = event;
   const hasDescription = !!description;
-  const mapUrl = spinMapUrl(event);
   const Header = hasDescription ? Pressable : View;
   const Chevron = expanded ? IconChevronUp : IconChevronDown;
   const open = (url: string) => {
@@ -76,7 +69,7 @@ export const SpinReport: FC<SpinReportProps> = (props) => {
           {location}
         </Typography>
         <Typography variant="caption" color={theme.colors.textSecondary}>
-          {formatReceivedAt(event.eventAt)}
+          {event.timeLabel}
         </Typography>
       </Header>
       {hasDescription && expanded && (
@@ -101,7 +94,7 @@ export const SpinReport: FC<SpinReportProps> = (props) => {
           <Pressable
             accessibilityRole="link"
             accessibilityLabel={t("spinOpen", { location })}
-            onPress={() => open(spinEventUrl(event.id))}
+            onPress={() => open(event.url)}
             onLongPress={onShare}
             hitSlop={{ top: 6, bottom: 6 }}
             style={({ pressed }) => ({

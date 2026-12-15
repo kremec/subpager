@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { DocumentData, Firestore } from "firebase-admin/firestore";
 import { loadConfig } from "../src/config";
 import { FirebaseBackend } from "../src/firebase";
-import { pagerDay } from "../src/pager-group";
+import { normalizeContent, pagerDay } from "../src/pager-group";
 import { publicSpinEvent } from "../src/spin/feed";
 
 // Run with receivers stopped. Re-running after a partial copy only creates missing documents.
@@ -26,6 +26,10 @@ export async function migratePagerEvents(db: Firestore, apply: boolean) {
   for (const doc of messages.docs) {
     const { spinEventId, ...event } = doc.data();
     delete event.spinMatchStatus;
+    if (event.content) event.content = normalizeContent(event.content);
+    if (event.location) event.location = normalizeContent(event.location);
+    if (event.locationAddress)
+      event.locationAddress = normalizeContent(event.locationAddress);
     const first = event.receptions?.[0];
     if (!event.updatedAt || (!first && !event.deleted))
       throw new Error(`Incomplete message: ${doc.id}`);

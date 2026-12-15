@@ -2,7 +2,7 @@ import { inArray } from "drizzle-orm";
 
 import { db } from "@/db/client";
 import { eventsTable, syncStateTable } from "@/db/schema";
-import type { MessageChanges } from "@/pager/types";
+import type { MessageChanges } from "@/types/pager-message";
 
 export function clearHistory() {
   db.transaction((transaction) => {
@@ -30,10 +30,12 @@ export function cacheMessages(changes: MessageChanges) {
         .onConflictDoUpdate({ target: eventsTable.id, set: message })
         .run();
     }
+    const { seconds, nanoseconds } = changes.cursor;
+    const cursor = { seconds, nanoseconds };
     transaction
       .insert(syncStateTable)
-      .values({ slot: 1, ...changes.cursor })
-      .onConflictDoUpdate({ target: syncStateTable.slot, set: changes.cursor })
+      .values({ slot: 1, ...cursor })
+      .onConflictDoUpdate({ target: syncStateTable.slot, set: cursor })
       .run();
   });
 }

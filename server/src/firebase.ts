@@ -134,7 +134,9 @@ export class FirebaseBackend {
           !isEcho(stored.receptions, reception) ||
           stored.function !== message.function ||
           stored.type !== message.type ||
-          normalizeContent(stored.content) !== message.content
+          // Previously stored messages used spaces for line breaks.
+          normalizeContent(stored.content, " ") !==
+            normalizeContent(raw.content, " ")
         )
           throw new FirebaseInputError(
             `Source ID ${messageId} has conflicting content`,
