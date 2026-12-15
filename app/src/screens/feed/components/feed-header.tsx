@@ -12,6 +12,7 @@ import { t } from "@/translation/use-translation";
 export const FeedHeader: FC = () => {
   const theme = useTheme();
   const [menuVisible, setMenuVisible] = useState(false);
+
   return (
     <Fragment>
       <Header title={t("appName")}>
@@ -30,6 +31,7 @@ export const FeedHeader: FC = () => {
           <Icon name={IconName.DOTS} color={theme.colors.text} size={22} />
         </IconButton>
       </Header>
+
       <SettingsSheet
         visible={menuVisible}
         onClose={() => setMenuVisible(false)}

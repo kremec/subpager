@@ -1,14 +1,14 @@
 import { AppState, Platform } from "react-native";
 
-import { requireOptionalNativeModule } from "expo";
 import * as Notifications from "expo-notifications";
 
+import { shallow } from "zustand/shallow";
+
 import { showErrorToast } from "@/components/ui/toast";
-import { ensurePagerPermissions } from "@/notifications/ensure-pager-permissions";
+import { getPushRegistration } from "@/notifications/get-push-registration";
 import { registerDevice } from "@/pager/firebase";
 import { useConnectionStore } from "@/stores/connection-store";
 import { t } from "@/translation/use-translation";
-import type { PushRegistration } from "@/types/connection";
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -42,32 +42,11 @@ export function startNotificationLifecycle(uid: string) {
 
   async function synchronize(devicePushToken?: Notifications.DevicePushToken) {
     if (!current()) return;
-    const permission = await ensurePagerPermissions(requestCritical);
+    const next = await getPushRegistration(requestCritical, devicePushToken);
     if (!current()) return;
-    if (permission.granted) requestCritical = false;
-    const expoPushToken = permission.granted
-      ? (await Notifications.getExpoPushTokenAsync({ devicePushToken })).data
-      : null;
+    if (next.expoPushToken) requestCritical = false;
+    if (shallow(useConnectionStore.getState().registration, next)) return;
 
-    const { registration } = useConnectionStore.getState();
-    if (!current() || !registration) return;
-    const androidPagerRows =
-      !!expoPushToken &&
-      Platform.OS === "android" &&
-      requireOptionalNativeModule("PagerNotifications") !== null;
-    let iosPagerAlerts: PushRegistration["iosPagerAlerts"] = null;
-    if (expoPushToken && Platform.OS === "ios")
-      iosPagerAlerts = permission.ios?.allowsCriticalAlerts
-        ? "critical"
-        : "time-sensitive";
-    if (
-      registration.expoPushToken === expoPushToken &&
-      registration.androidPagerRows === androidPagerRows &&
-      registration.iosPagerAlerts === iosPagerAlerts
-    )
-      return;
-
-    const next = { expoPushToken, androidPagerRows, iosPagerAlerts };
     await registerDevice(uid, next);
     if (current()) useConnectionStore.setState({ registration: next });
   }

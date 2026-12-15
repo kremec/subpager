@@ -8,14 +8,9 @@ export interface PagerMessage {
   spinEvent: SpinEvent | null;
 }
 
-export interface SyncTimestamp {
-  seconds: number;
-  nanoseconds: number;
-}
-
 export interface MessageChanges {
   messages: PagerMessage[];
   removedIds: string[];
-  cursor: SyncTimestamp;
+  cursor: { seconds: number; nanoseconds: number };
   reset: boolean;
 }

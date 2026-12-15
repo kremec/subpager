@@ -16,7 +16,7 @@ export function formatRicUnit(ric: number, unitName?: string) {
 }
 
 export function formatMessageContent(content: string) {
-  return content.replace(/<CR><LF>|<(?:CR|LF)>|\r\n?/g, " ");
+  return content.replace(/<CR><LF>|<CR>|<LF>|\r\n?/g, " ");
 }
 
 export function formatPagerText(content: string) {

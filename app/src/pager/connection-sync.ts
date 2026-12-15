@@ -1,9 +1,13 @@
 import { onAuthStateChanged, signInAnonymously } from "firebase/auth";
-import { doc, onSnapshot, type DocumentSnapshot } from "firebase/firestore";
+import { onSnapshot, type DocumentSnapshot } from "firebase/firestore";
 
 import { showErrorToast } from "@/components/ui/toast";
-import { clearNotifications } from "@/notifications/notification-lifecycle";
-import { getFirebase } from "@/pager/firebase";
+import {
+  clearNotifications,
+  startNotificationLifecycle,
+} from "@/notifications/notification-lifecycle";
+import { deviceDocument, getFirebase } from "@/pager/firebase";
+import { startHistory } from "@/pager/history-sync";
 import { useConnectionStore } from "@/stores/connection-store";
 import { useSettingsStore } from "@/stores/settings-store";
 import { t } from "@/translation/use-translation";
@@ -45,7 +49,8 @@ function syncDevice(snapshot: DocumentSnapshot) {
   if (!approved) clearNotifications();
 }
 
-function watchDevice(uid: string | null) {
+function watchDevice(uid: string) {
+  const { auth } = getFirebase();
   const { approval } = useSettingsStore.getState();
   const saved = approval?.uid === uid ? approval.preferences : null;
   useConnectionStore.setState({
@@ -53,51 +58,69 @@ function watchDevice(uid: string | null) {
     approved: !!saved,
     preferences: saved ?? preferencesSchema.parse({}),
     registration: undefined,
-    error: uid ? null : t("deviceUnavailable"),
+    error: null,
   });
-  if (!uid) return;
 
-  const { database, auth } = getFirebase();
-  return onSnapshot(
-    doc(database, "users", uid),
+  let stopHistory = saved ? startHistory(uid) : undefined;
+  let stopNotifications: (() => void) | undefined;
+  const stop = () => {
+    stopHistory?.();
+    stopNotifications?.();
+    stopHistory = undefined;
+    stopNotifications = undefined;
+  };
+  const unsubscribe = onSnapshot(
+    deviceDocument(uid),
     { includeMetadataChanges: true },
     (snapshot) => {
-      if (auth.currentUser?.uid === uid) syncDevice(snapshot);
+      if (auth.currentUser?.uid !== uid) return;
+      syncDevice(snapshot);
+      const { approved, registration } = useConnectionStore.getState();
+      if (!approved) return stop();
+      stopHistory ??= startHistory(uid);
+      if (registration) stopNotifications ??= startNotificationLifecycle(uid);
     },
-    (error) => {
-      if (auth.currentUser?.uid === uid)
-        useConnectionStore.setState({ error: error.message });
-    },
+    (error) => useConnectionStore.getState().fail(error.message),
   );
+  return () => {
+    unsubscribe();
+    stop();
+  };
 }
 
 export function startConnection() {
+  const { auth } = getFirebase();
+  const { fail } = useConnectionStore.getState();
   let active = true;
-  let stopAuth: (() => void) | undefined;
   let stopDevice: (() => void) | undefined;
 
-  async function connect() {
-    const { auth } = getFirebase();
-    await auth.authStateReady();
+  const stopAuth = onAuthStateChanged(auth, (user) => {
     if (!active) return;
-    if (!auth.currentUser) await signInAnonymously(auth);
-    if (!active) return;
-    stopAuth = onAuthStateChanged(auth, (user) => {
-      if (!active) return;
-      stopDevice?.();
-      stopDevice = watchDevice(user?.uid ?? null);
-    });
-  }
+    stopDevice?.();
+    if (user) {
+      stopDevice = watchDevice(user.uid);
+      return;
+    }
 
-  void connect().catch((error) => {
-    if (active)
-      useConnectionStore.setState({
-        error: error instanceof Error ? error.message : t("connectionFailed"),
-      });
+    useConnectionStore.setState({
+      uid: null,
+      approved: false,
+      registration: undefined,
+    });
+    // Only create an identity on first sign-in, never replace a lost approval.
+    if (stopDevice) {
+      stopDevice = undefined;
+      fail(t("deviceUnavailable"));
+      return;
+    }
+    void signInAnonymously(auth).catch((error) => {
+      if (active)
+        fail(error instanceof Error ? error.message : t("connectionFailed"));
+    });
   });
   return () => {
     active = false;
-    stopAuth?.();
+    stopAuth();
     stopDevice?.();
   };
 }

@@ -1,11 +1,13 @@
 import { Platform } from "react-native";
 
+import { requireOptionalNativeModule } from "expo";
 import Constants from "expo-constants";
 import * as Notifications from "expo-notifications";
 
 import { t } from "@/translation/use-translation";
+import type { PushRegistration } from "@/types/connection";
 
-export async function ensurePagerPermissions(requestCritical: boolean) {
+async function ensurePagerPermissions(requestCritical: boolean) {
   if (Platform.OS === "android")
     await Notifications.setNotificationChannelAsync("pager-alerts", {
       name: t("pagerAlerts"),
@@ -32,4 +34,28 @@ export async function ensurePagerPermissions(requestCritical: boolean) {
     }).catch(() => permission);
 
   return permission;
+}
+
+export async function getPushRegistration(
+  requestCritical: boolean,
+  devicePushToken?: Notifications.DevicePushToken,
+): Promise<PushRegistration> {
+  const permission = await ensurePagerPermissions(requestCritical);
+  if (!permission.granted)
+    return {
+      expoPushToken: null,
+      androidPagerRows: false,
+      iosPagerAlerts: null,
+    };
+
+  const token = await Notifications.getExpoPushTokenAsync({ devicePushToken });
+  const androidPagerRows =
+    Platform.OS === "android" &&
+    requireOptionalNativeModule("PagerNotifications") !== null;
+  let iosPagerAlerts: PushRegistration["iosPagerAlerts"] = null;
+  if (Platform.OS === "ios")
+    iosPagerAlerts = permission.ios?.allowsCriticalAlerts
+      ? "critical"
+      : "time-sensitive";
+  return { expoPushToken: token.data, androidPagerRows, iosPagerAlerts };
 }
