@@ -14,16 +14,16 @@ import { useTheme } from "@/theme/use-theme";
 import { t } from "@/translation/use-translation";
 import type { SpinEvent } from "@/types/events";
 
-interface SpinReportProps {
-  event: SpinEvent;
+interface SpinEventContentProps {
+  spinEvent: SpinEvent;
   onShare: () => void;
 }
 
-export const SpinReport: FC<SpinReportProps> = (props) => {
-  const { event, onShare } = props;
+export const SpinEventContent: FC<SpinEventContentProps> = (props) => {
+  const { spinEvent, onShare } = props;
   const { colors, radius, spacing } = useTheme();
   const [expanded, setExpanded] = useState(false);
-  const { label: location, description, timeLabel, url, mapUrl } = event;
+  const { label: location, description, timeLabel, url, mapUrl } = spinEvent;
   const heading = (
     <View
       style={{

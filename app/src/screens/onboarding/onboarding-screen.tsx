@@ -2,7 +2,6 @@ import { type FC, useEffect } from "react";
 import { ScrollView, View } from "react-native";
 
 import { DeviceIdentity } from "@/components/device-identity";
-import { Button } from "@/components/ui/button";
 import { Screen } from "@/components/ui/screen";
 import { Typography } from "@/components/ui/typography";
 import { useConnectionStore } from "@/stores/connection-store";
@@ -15,10 +14,6 @@ interface OnboardingScreenProps {
 
 export const OnboardingScreen: FC<OnboardingScreenProps> = (props) => {
   const { onContinue } = props;
-  const uid = useConnectionStore((state) => state.uid);
-  const retry = useConnectionStore((state) =>
-    state.failed ? state.retry : undefined,
-  );
   const theme = useTheme();
 
   useEffect(() => {
@@ -54,11 +49,10 @@ export const OnboardingScreen: FC<OnboardingScreenProps> = (props) => {
               {t("onboardingTitle")}
             </Typography>
             <Typography color={theme.colors.textSecondary}>
-              {retry ? t("connectionFailed") : t("onboardingDescription")}
+              {t("onboardingDescription")}
             </Typography>
           </View>
-          {!!uid && <DeviceIdentity />}
-          {retry && <Button onPress={retry}>{t("retryConnection")}</Button>}
+          <DeviceIdentity />
         </ScrollView>
       </View>
     </Screen>

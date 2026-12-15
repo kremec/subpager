@@ -3,7 +3,7 @@ import { syncCursor } from "@/db/repositories/pager-repository";
 import { eventsTable } from "@/db/schema";
 import { useConnectionStore } from "@/stores/connection-store";
 import { t } from "@/translation/use-translation";
-import { pagerEventSchema, type PagerEvent } from "@/types/events";
+import { eventSchema, type Event } from "@/types/events";
 import type { Preferences } from "@/types/settings";
 import { showsContent } from "@shared/event-filters";
 
@@ -13,9 +13,7 @@ export function readFeed() {
   try {
     return {
       uid,
-      events: pagerEventSchema
-        .array()
-        .parse(db.select().from(eventsTable).all()),
+      events: eventSchema.array().parse(db.select().from(eventsTable).all()),
       loading: !syncCursor(),
     };
   } catch {
@@ -23,12 +21,9 @@ export function readFeed() {
   }
 }
 
-export function visibleFeedItems(
-  events: PagerEvent[],
-  preferences: Preferences,
-) {
+export function visibleFeedItems(events: Event[], preferences: Preferences) {
   const { disabledRegions } = preferences;
-  const filtered: PagerEvent[] = [];
+  const filtered: Event[] = [];
   for (const event of events) {
     if (!showsContent(event.content, preferences)) continue;
     const receptions = disabledRegions.length

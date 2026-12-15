@@ -21,7 +21,7 @@ export const FeedList: FC<FeedListProps> = (props) => {
     <View style={{ flex: 1 }}>
       <LegendList
         {...listProps}
-        renderItem={({ item }) => <EventRow pagerEvent={item} />}
+        renderItem={({ item: event }) => <EventRow event={event} />}
         recycleItems
         scrollEventThrottle={16}
         keyboardShouldPersistTaps="handled"

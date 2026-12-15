@@ -17,7 +17,7 @@ import {
 const hour = 3_600_000;
 const retry = 300_000;
 
-interface StoredEvent extends SpinEvent {
+interface StoredSpinEvent extends SpinEvent {
   nextDetailAt: number;
   rssRevision?: string;
   observedAt?: number;
@@ -25,7 +25,7 @@ interface StoredEvent extends SpinEvent {
 }
 
 export class SpinSync {
-  private archived = new Map<string, StoredEvent>();
+  private archived = new Map<string, StoredSpinEvent>();
   private municipalities = new Set<string>();
   private loaded = false;
   private stopped = false;
@@ -278,7 +278,7 @@ export class SpinSync {
       if (!isObject(error) || error.code !== "ENOENT") throw error;
     }
     if (!Array.isArray(events)) throw new Error("Invalid SPIN candidate cache");
-    const archived = new Map<string, StoredEvent>();
+    const archived = new Map<string, StoredSpinEvent>();
     for (const event of events) {
       if (
         !isObject(event) ||
@@ -302,7 +302,7 @@ export class SpinSync {
         municipalities.has(event.description.trim())
       )
         event.municipality = event.description.trim();
-      archived.set(event.id, event as unknown as StoredEvent);
+      archived.set(event.id, event as unknown as StoredSpinEvent);
     }
     this.archived = archived;
     this.municipalities = municipalities;

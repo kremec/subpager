@@ -1,4 +1,4 @@
-import type { PagerReception } from "../../shared/events";
+import type { PagerReception, SpinEvent } from "../../shared/events";
 import { cert, initializeApp, type ServiceAccount } from "firebase-admin/app";
 import {
   FieldPath,
@@ -46,8 +46,13 @@ export interface CloudDevice {
   label?: string;
   expoPushToken?: string | null;
 }
-export interface PagerEvent extends Omit<Page, "ric" | "receivedAt"> {
+interface PagerEvent extends Omit<Page, "ric" | "receivedAt"> {
   receptions: PagerReception[];
+  location?: string | null;
+}
+
+interface Event extends PagerEvent {
+  spinEvent?: SpinEvent;
 }
 
 function unitDetails(unit: DocumentSnapshot) {
@@ -57,14 +62,14 @@ function unitDetails(unit: DocumentSnapshot) {
   return { ...(unitName && { unitName }), ...(region && { region }) };
 }
 
-function matchEvent(events: DocumentSnapshot[], event: PagerEvent) {
+function matchEvent(events: DocumentSnapshot[], pagerEvent: PagerEvent) {
   const matches = [];
   for (const doc of events) {
-    const candidate = doc.data() as PagerEvent | undefined;
-    if (!candidate || !canGroupPages(candidate, event)) continue;
+    const candidate = doc.data() as Event | undefined;
+    if (!candidate || !canGroupPages(candidate, pagerEvent)) continue;
     const { receptions } = candidate;
     // Deleted events still suppress echoes, but never gain new rows.
-    if (isEcho(receptions, event.receptions[0]!)) return "echo";
+    if (isEcho(receptions, pagerEvent.receptions[0]!)) return "echo";
     if (doc.get("deleted") !== true)
       matches.push({ doc, content: candidate.content, receptions });
   }
@@ -115,7 +120,7 @@ export class FirebaseBackend {
     const { sourceId, ric, receivedAt, ...fields } = raw;
     const receivedTime = Date.parse(receivedAt);
     const reception = { ric, time: new Date(receivedTime).toISOString() };
-    const event: PagerEvent = {
+    const pagerEvent: PagerEvent = {
       ...fields,
       content: normalizeContent(raw.content),
       receptions: [reception],
@@ -128,12 +133,12 @@ export class FirebaseBackend {
       const existing = await transaction.get(sourceRef);
       if (existing.exists) {
         if (existing.get("deleted") === true) return;
-        const stored = existing.data() as PagerEvent;
+        const stored = existing.data() as Event;
         if (
           pagerDay(stored.receptions[0]!.time) !== day ||
           !isEcho(stored.receptions, reception) ||
-          stored.function !== event.function ||
-          stored.type !== event.type ||
+          stored.function !== pagerEvent.function ||
+          stored.type !== pagerEvent.type ||
           // Previously stored events used spaces for line breaks.
           normalizeContent(stored.content, " ") !==
             normalizeContent(raw.content, " ")
@@ -145,7 +150,7 @@ export class FirebaseBackend {
       }
 
       const { index, events } = await this.readDay(transaction, day);
-      const match = matchEvent(events, event);
+      const match = matchEvent(events, pagerEvent);
       if (match === "echo") return;
       // The echo window can straddle midnight. Only suppress a duplicate;
       // different units and later pages still group by local calendar day.
@@ -156,7 +161,7 @@ export class FirebaseBackend {
         const adjacent = pagerDay(edge);
         if (adjacent === day) continue;
         const other = await this.readDay(transaction, adjacent);
-        if (matchEvent(other.events, event) === "echo") return;
+        if (matchEvent(other.events, pagerEvent) === "echo") return;
       }
       const source = match?.doc;
       const receptions = match?.receptions ?? [];
@@ -171,7 +176,7 @@ export class FirebaseBackend {
               | PushSession
               | undefined)
           : undefined;
-      const infer = batch === "new" && event.content.trim();
+      const infer = batch === "new" && pagerEvent.content.trim();
       const spinRef = this.db.collection("spinJobs").doc(eventId);
       const spinJob =
         infer && source ? await transaction.get(spinRef) : undefined;
@@ -194,7 +199,7 @@ export class FirebaseBackend {
           { merge: true },
         );
         transaction.create(sourceRef, {
-          ...event,
+          ...pagerEvent,
           receptions: [namedReception],
           updatedAt: FieldValue.serverTimestamp(),
         });
@@ -240,7 +245,7 @@ export class FirebaseBackend {
       // Give the first alert a head start when one upload includes several units.
       const nextAttempt =
         now + (session.revision > 1 ? notificationReplacementDelayMs : 0);
-      const body = match?.content ?? event.content;
+      const body = match?.content ?? pagerEvent.content;
       const region = regionOf(namedReception);
       const recipients = this.users.recipients(
         undefined,
@@ -281,7 +286,7 @@ export class FirebaseBackend {
         const orphan = await orphanedSpinEvent(transaction, snapshot);
         if (orphan) transaction.delete(orphan);
         // Retain only the fields needed to identify echoes.
-        const event = snapshot.data() as PagerEvent;
+        const event = snapshot.data() as Event;
         transaction.set(snapshot.ref, {
           type: event.type,
           function: event.function,

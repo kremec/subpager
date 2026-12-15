@@ -6,7 +6,9 @@ import { startConnection } from "@/pager/connection-sync";
 import { useConnectionStore } from "@/stores/connection-store";
 
 export function useAppBootstrap() {
-  const ready = useConnectionStore((state) => !!state.uid || state.failed);
+  const ready = useConnectionStore(
+    (state) => state.approved || (!!state.uid && !state.failed),
+  );
   const attempt = useConnectionStore((state) => state.attempt);
 
   useEffect(() => {

@@ -6,12 +6,12 @@ import { openEventLink } from "@/feed/event-actions";
 import { t } from "@/translation/use-translation";
 import type { PagerEvent } from "@/types/events";
 
-interface EventContentProps {
+interface PagerEventContentProps {
   pagerEvent: PagerEvent;
   onShare: () => void;
 }
 
-export const EventContent: FC<EventContentProps> = (props) => {
+export const PagerEventContent: FC<PagerEventContentProps> = (props) => {
   const { pagerEvent, onShare } = props;
   const { content, location } = pagerEvent;
 

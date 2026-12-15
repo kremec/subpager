@@ -46,7 +46,7 @@ const spinEventSchema = z
         : null,
   }));
 
-export const pagerEventSchema = z
+export const eventSchema = z
   .object({
     id: z.string(),
     content: z.string(),
@@ -71,8 +71,9 @@ export const pagerEventSchema = z
     };
   });
 
-export type StoredEvent = z.input<typeof pagerEventSchema>;
-export type PagerEvent = z.infer<typeof pagerEventSchema>;
+export type StoredEvent = z.input<typeof eventSchema>;
+export type Event = z.infer<typeof eventSchema>;
+export type PagerEvent = Omit<Event, "id" | "spinEvent">;
 export type SpinEvent = z.infer<typeof spinEventSchema>;
 
 export type EventChanges = {

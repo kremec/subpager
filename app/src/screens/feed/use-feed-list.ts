@@ -2,10 +2,10 @@ import { type RefObject, useEffect, useRef, useState } from "react";
 
 import { type LegendListRef } from "@legendapp/list/react-native";
 
-import type { PagerEvent } from "@/types/events";
+import type { Event } from "@/types/events";
 
 export interface FeedListProps {
-  items: PagerEvent[] | undefined;
+  items: Event[] | undefined;
   query?: string;
   listRef?: RefObject<LegendListRef | null>;
   synced?: boolean;
@@ -13,7 +13,7 @@ export interface FeedListProps {
 
 const normalize = (text: string) =>
   text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
-const eventText = (event: PagerEvent) => {
+const eventText = (event: Event) => {
   const { receptions, content, spinEvent } = event;
   return [
     ...receptions.flatMap(({ ric, unitName }) => [ric, unitName]),
@@ -78,7 +78,7 @@ export function useFeedList(options: FeedListProps) {
     listProps: {
       ref: list,
       data: rows,
-      keyExtractor: (event: PagerEvent) => event.id,
+      keyExtractor: (event: Event) => event.id,
       onViewableItemsChanged,
       onScroll,
       onScrollBeginDrag: () => {

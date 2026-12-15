@@ -4,13 +4,13 @@ import { openURL } from "expo-linking";
 
 import { showErrorToast } from "@/components/ui/toast";
 import { t } from "@/translation/use-translation";
-import type { PagerEvent } from "@/types/events";
+import type { Event } from "@/types/events";
 
 export function openEventLink(url: string) {
   void openURL(url).catch(() => showErrorToast(t("openLinkFailed")));
 }
 
-export function shareEvent(event: PagerEvent) {
+export function shareEvent(event: Event) {
   const { content, receptions, location, spinEvent } = event;
   const units = receptions.map(
     ({ unitName, timeLabel }) => `• ${unitName} — ${timeLabel}`,
