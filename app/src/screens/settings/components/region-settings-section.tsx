@@ -1,9 +1,8 @@
 import { type FC } from "react";
 import { View } from "react-native";
 
-import { IconBuildingBroadcastTower } from "@tabler/icons-react-native";
-
 import { ListRow } from "@/components/list-row";
+import { IconName } from "@/components/ui/icon";
 import { Switch } from "@/components/ui/switch";
 import { SettingsSectionCard } from "@/screens/settings/components/settings-section-card";
 import { useConnectionStore } from "@/stores/connection-store";
@@ -21,7 +20,7 @@ export const RegionSettingsSection: FC = () => {
 
   return (
     <SettingsSectionCard
-      icon={IconBuildingBroadcastTower}
+      icon={IconName.BUILDING_BROADCAST_TOWER}
       title={t("dispatchRegions")}
       description={t("dispatchRegionsHint")}
     >

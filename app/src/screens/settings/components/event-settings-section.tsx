@@ -1,9 +1,8 @@
 import { type FC } from "react";
 import { View } from "react-native";
 
-import { IconCategory } from "@tabler/icons-react-native";
-
 import { ListRow } from "@/components/list-row";
+import { IconName } from "@/components/ui/icon";
 import { Switch } from "@/components/ui/switch";
 import { SettingsSectionCard } from "@/screens/settings/components/settings-section-card";
 import { useConnectionStore } from "@/stores/connection-store";
@@ -18,7 +17,7 @@ export const EventSettingsSection: FC = () => {
 
   return (
     <SettingsSectionCard
-      icon={IconCategory}
+      icon={IconName.CATEGORY}
       title={t("eventTypes")}
       description={t("eventTypesHint")}
     >
