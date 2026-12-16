@@ -48,7 +48,6 @@
   "dispatchRegionsHint": "Calls follow each unit’s dispatch region.",
   "dispatchRegions": "Dispatch regions (ReCO)",
   "regionUnknown": "Unassigned",
-  "disableAll": "Disable all",
   "enableAll": "Enable all",
   "eventSettingsSaveFailed": "Could not save event settings.",
   "eventSettingsSaveError": "Could not save event settings: %{error}"
