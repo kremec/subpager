@@ -1,4 +1,4 @@
-import { isObject } from "../radio/decoder";
+import { isObject } from "../validation";
 import { requestOpenAI } from "../openai";
 import instructions from "./instructions.txt" with { type: "text" };
 

@@ -1,7 +1,7 @@
 import type { PagerReception, SpinEvent } from "../../../shared/events";
 import { requestOpenAI } from "../openai";
 import { logInfo } from "../log";
-import { isObject } from "../radio/decoder";
+import { isObject } from "../validation";
 import { hasSpinReport } from "./feed";
 import { geocodeSpinAddress, spinDistanceMetres } from "./geocode";
 
@@ -108,14 +108,11 @@ export async function matchSpinEvent(
   });
   if (
     !isObject(value) ||
-    Object.keys(value).length !== 3 ||
     typeof value.currentLinkStatus !== "string" ||
     !statuses.includes(value.currentLinkStatus) ||
-    !(
-      value.addressIndex === null ||
-      (typeof value.addressIndex === "number" &&
-        addressIndices.includes(value.addressIndex))
-    )
+    (value.addressIndex !== null &&
+      (typeof value.addressIndex !== "number" ||
+        !addressIndices.includes(value.addressIndex)))
   )
     throw new Error("Invalid SPIN match decision");
 

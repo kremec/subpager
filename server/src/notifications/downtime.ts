@@ -35,7 +35,7 @@ export class ReceptionMonitor {
   constructor(
     private db: Firestore,
     private users: FirestoreUsers,
-    private receiverId = "main",
+    private receiverId: string,
   ) {}
 
   check(radio?: RadioState, now = Date.now()): Promise<void> {
@@ -125,7 +125,7 @@ export class ReceptionMonitor {
       kind: "downtime",
       title: `${title}: ${id}`,
       body,
-      recipients: this.users.recipients("downtime", "", now),
+      recipients: this.users.recipients({ kind: "downtime", body }, now),
       expiresAt: now + 300_000,
       nextAttempt: now,
     });

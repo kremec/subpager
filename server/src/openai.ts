@@ -1,5 +1,5 @@
 import { logInfo } from "./log";
-import { isObject } from "./radio/decoder";
+import { isObject } from "./validation";
 
 const model = "gpt-6-luna";
 export class OpenAIError extends Error {

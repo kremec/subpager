@@ -2,7 +2,7 @@ import { loadConfig } from "./config";
 import { RadioReceiver } from "./radio";
 import { Outbox } from "./outbox";
 import { FirebaseBackend } from "./firebase";
-import { FirestoreJobsProcessor } from "./processor";
+import { startProcessor } from "./processor";
 import { createErrorReporter, logError, logInfo } from "./log";
 import { dirname, join } from "node:path";
 import { ReceptionMonitor } from "./notifications/downtime";
@@ -33,24 +33,14 @@ async function recoverUsb() {
 
 async function main() {
   const config = await loadConfig();
-  const { receiverId = "main" } = config;
+  const { receiverId } = config;
   const noRadio = process.env.SUBPAGER_NO_RADIO === "1";
   const client = await FirebaseBackend.open(config.firebase);
   const outbox = new Outbox(config.outbox, client);
-  const processor = new FirestoreJobsProcessor(
+  const stopProcessor = startProcessor(
     client.db,
-    {
-      openaiApiKey: process.env.OPENAI_API_KEY,
-      spinRssUrl:
-        process.env.SPIN_RSS_URL ?? "https://spin3.sos112.si/javno/ODApi/184",
-      spinCachePath: join(dirname(config.outbox), "spin-candidates.json"),
-      spinGroupId:
-        process.env.SPIN_GROUP_ID === "0"
-          ? undefined
-          : Number(process.env.SPIN_GROUP_ID ?? 10015),
-      expoAccessToken: process.env.EXPO_ACCESS_TOKEN,
-    },
     client.users,
+    join(dirname(config.outbox), "spin-candidates.json"),
   );
   let receiver: RadioReceiver | undefined;
   const receptionMonitor = new ReceptionMonitor(
@@ -72,7 +62,7 @@ async function main() {
     clearInterval(monitorTimer);
     await Promise.all([
       outbox.stop(),
-      processor.stop(),
+      stopProcessor(),
       receiver?.stop(),
       monitoring,
     ]);
@@ -85,7 +75,6 @@ async function main() {
   process.once("SIGTERM", () => {
     void stop();
   });
-  processor.start();
   outbox.upload();
   if (!noRadio) {
     receiver = new RadioReceiver({
@@ -96,12 +85,10 @@ async function main() {
       onCall: (call) => {
         if (stopping) return;
         try {
-          const reception = outbox.save(
-            call,
-            client.db.collection("pagerEvents").doc().id,
-          );
+          const sourceId = client.db.collection("pagerEvents").doc().id;
+          if (call.type !== "tone") outbox.save(call, sourceId);
           logInfo(
-            `Received call ${reception.sourceId}; receivedAt=${call.receivedAt}; RIC=${String(call.ric).padStart(7, "0")}; function=${call.function}; type=${call.type}; content=${JSON.stringify(call.content)}`,
+            `Received call ${sourceId}; receivedAt=${call.receivedAt}; RIC=${String(call.ric).padStart(7, "0")}; function=${call.function}; type=${call.type}; content=${JSON.stringify(call.content)}`,
           );
         } catch (error) {
           logError(

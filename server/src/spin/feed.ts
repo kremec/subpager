@@ -1,3 +1,4 @@
+import { isObject } from "../validation";
 import { createHash } from "node:crypto";
 import { XMLParser, XMLValidator } from "fast-xml-parser";
 import type { SpinEvent } from "../../../shared/events";
@@ -25,10 +26,10 @@ export function publicSpinEvent(event: SpinEvent): SpinEvent {
 }
 
 function record(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
+  if (!isObject(value)) {
     throw new Error("Invalid SPIN data");
   }
-  return value as Record<string, unknown>;
+  return value;
 }
 
 function text(value: unknown): string {
@@ -100,7 +101,7 @@ export function parseSpinDetail(payload: unknown): Partial<SpinEvent> {
     dogodekNaziv: "category",
   } as const;
   for (const [source, target] of Object.entries(fields)) {
-    if (value[source] === undefined || value[source] === null) continue;
+    if (value[source] == null) continue;
     const content = text(value[source]);
     if (content) event[target] = content;
   }
@@ -109,7 +110,7 @@ export function parseSpinDetail(payload: unknown): Partial<SpinEvent> {
     if (category) event.category = category;
   }
   if (event.description === event.municipality) delete event.description;
-  if (value.prijavaCas !== undefined && value.prijavaCas !== null) {
+  if (value.prijavaCas != null) {
     const local = text(value.prijavaCas);
     if (
       !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?$/.test(local) ||
@@ -125,7 +126,7 @@ export function parseSpinDetail(payload: unknown): Partial<SpinEvent> {
     ["wgsLonApprox", "longitude", 180],
   ] as const) {
     const coordinate = value[source];
-    if (coordinate === undefined || coordinate === null) continue;
+    if (coordinate == null) continue;
     if (
       typeof coordinate !== "number" ||
       !Number.isFinite(coordinate) ||
@@ -150,15 +151,16 @@ export function hasSpinReport(
   );
 }
 
+const localOffset = new Intl.DateTimeFormat("en", {
+  timeZone: "Europe/Ljubljana",
+  timeZoneName: "longOffset",
+});
+
 // Public detail times have no offset; RSS times already include one.
 export function spinReportedAtUtc(local: string): string {
   const nominal = Date.parse(`${local}Z`);
-  const formatter = new Intl.DateTimeFormat("en", {
-    timeZone: "Europe/Ljubljana",
-    timeZoneName: "longOffset",
-  });
   const offset = (timestamp: number) => {
-    const zone = formatter
+    const zone = localOffset
       .formatToParts(timestamp)
       .find((part) => part.type === "timeZoneName")!.value;
     const match = /^GMT\+0([12]):00$/.exec(zone);

@@ -2,7 +2,7 @@ import type { SpinEvent } from "../../../shared/events";
 import { mkdir, open, readFile, rename } from "node:fs/promises";
 import { dirname } from "node:path";
 import { logError } from "../log";
-import { isObject } from "../radio/decoder";
+import { isObject } from "../validation";
 
 export interface StoredSpinEvent extends SpinEvent {
   nextDetailAt: number;

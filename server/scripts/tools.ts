@@ -1,7 +1,13 @@
 import { isRegion } from "../../shared/event-filters";
 import { initConfig, loadConfig } from "../src/config";
-import { FirebaseBackend, type RicUnit } from "../src/firebase";
-import { isObject, isRic } from "../src/radio/decoder";
+import { FirebaseBackend } from "../src/firebase";
+import {
+  deleteEvent,
+  refreshEventUnitNames,
+  syncRicUnits,
+  type RicUnit,
+} from "./admin";
+import { isObject, isRic } from "../src/validation";
 import { unlinkSpinEvent } from "../src/spin";
 
 async function withFirebase<T>(run: (client: FirebaseBackend) => Promise<T>) {
@@ -71,8 +77,8 @@ switch (command) {
     if (!arg || label)
       throw new Error("Usage: bun run ric:sync FILE | --refresh");
     const units = arg === "--refresh" ? undefined : await readUnits(arg);
-    const updated = await withFirebase((client) =>
-      units ? client.syncRicUnits(units) : client.refreshEventUnitNames(),
+    const updated = await withFirebase(({ db }) =>
+      units ? syncRicUnits(db, units) : refreshEventUnitNames(db),
     );
     console.log(`RIC mappings: refreshed ${updated} events.`);
     break;
@@ -91,8 +97,9 @@ switch (command) {
     break;
   }
   case "event:delete":
-    if (!arg) throw new Error("Usage: bun run event:delete EVENT_ID");
-    await withFirebase((client) => client.deleteEvent(arg));
+    if (!arg || !/^[A-Za-z0-9_-]+$/.test(arg))
+      throw new Error("Usage: bun run event:delete EVENT_ID");
+    await withFirebase(({ db }) => deleteEvent(db, arg));
     console.log("Pager deleted; its deletion will sync to cached phones.");
     break;
   default:

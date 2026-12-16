@@ -15,7 +15,7 @@ import type { SpinSync } from "./spin/sync";
 
 export interface EventJob {
   active: boolean;
-  state: "location" | "pending" | "lookup" | "waiting" | "failed";
+  state: "location" | "lookup" | "waiting" | "failed";
   expiresAt: number;
   nextAttempt: number;
   leaseUntil: number;
@@ -70,15 +70,14 @@ export class EventJobs {
     if (!this.key) return false;
     if (job.state === "location") return true;
     const catalog = this.catalog;
-    if (!catalog?.events.length) return false;
-    if (job.state === "pending") return true;
+    if (!catalog) return false;
     if (job.state === "waiting" && job.checkedRevision === catalog.revision)
       return false;
     const checked = new Set(job.checkedReports);
     const dispatch = job.expiresAt - SPIN_MATCHING_HORIZON;
-    return catalog.events.some(
-      (event, i) =>
-        !checked.has(catalog.reports[i]!) &&
+    return catalog.reports.some(
+      ({ event, hash }) =>
+        !checked.has(hash) &&
         isSpinCandidate(event, dispatch, job.reviewEventId),
     );
   }
@@ -128,7 +127,7 @@ export class EventJobs {
     // A bad extraction must not permanently prevent matching the original text.
     if (job.state === "location" && !retry.active)
       return {
-        state: "pending",
+        state: "waiting",
         failures: 0,
         leaseUntil: 0,
         nextAttempt: Date.now(),
@@ -144,27 +143,31 @@ export class EventJobs {
   }
 
   private async match(job: Claim): Promise<Result> {
-    const { events, reports, revision } = this.catalog!;
+    const { reports, revision } = this.catalog!;
     const checked = new Set(job.checkedReports);
-    const skipNarratives = events.every(
-      (event, i) => !hasSpinReport(event) || checked.has(reports[i]!),
+    const skipNarratives = reports.every(
+      ({ event, hash }) => !hasSpinReport(event) || checked.has(hash),
     );
     const decision = await matchSpinEvent(
       job,
-      events,
+      reports.map(({ event }) => event),
       this.key,
       skipNarratives,
     );
     const deferred = decision.deferred && job.state !== "lookup";
     // A later unit can bring a previously excluded report into the window.
     const dispatch = Date.parse(job.receptions.at(-1)!.time);
-    const evaluated = reports.filter((_, i) => {
-      const event = events[i]!;
+    const evaluated = reports.filter(({ event }) => {
       return deferred
         ? hasSpinReport(event)
         : isSpinCandidate(event, dispatch, job.reviewEventId);
     });
-    return { ...decision, revision, reports: evaluated, deferred };
+    return {
+      ...decision,
+      revision,
+      reports: evaluated.map(({ hash }) => hash),
+      deferred,
+    };
   }
 
   // Commit only while we still own this claim. Requeues and deletions invalidate it.

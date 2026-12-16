@@ -1,10 +1,11 @@
 import { mkdir, writeFile } from "node:fs/promises";
-import { isObject, type RadioConfig } from "./radio/decoder";
+import { isObject } from "./validation";
+import type { RadioConfig } from "./radio/decoder";
 import type { ClipConfig } from "./radio";
 import { dirname, resolve } from "node:path";
 
 export interface Config {
-  receiverId?: string;
+  receiverId: string;
   radio: RadioConfig;
   clips: ClipConfig;
   outbox: string;
@@ -54,10 +55,11 @@ function validateConfig(value: unknown): asserts value is Config {
     );
   }
   const { radio, clips, firebase } = value;
+  if (value.receiverId === undefined)
+    value.receiverId = defaultConfig.receiverId;
   if (
-    value.receiverId !== undefined &&
-    (typeof value.receiverId !== "string" ||
-      !/^[a-z0-9][a-z0-9_-]{0,62}$/.test(value.receiverId))
+    typeof value.receiverId !== "string" ||
+    !/^[a-z0-9][a-z0-9_-]{0,62}$/.test(value.receiverId)
   )
     throw new Error(
       "receiverId must be a lowercase identifier, e.g. main or east-1",

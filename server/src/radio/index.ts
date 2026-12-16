@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import {
   BYTES_PER_SECOND,
+  SAMPLE_RATE,
   CaptureWindow,
   PagerLowPass,
   POCSAG_LOW_PASS_HZ,
@@ -23,15 +24,6 @@ export interface ClipConfig {
   directory: string;
   preSeconds: number;
   postSeconds: number;
-}
-
-interface AudioClip {
-  path: string;
-  reason: "decoded";
-  startedAt: string;
-  endedAt: string;
-  bytes: number;
-  calls: Page[];
 }
 
 export interface RadioState {
@@ -261,32 +253,16 @@ export class RadioReceiver {
           flag: "wx",
           mode: 0o600,
         });
-        const clip: AudioClip = {
+        const { frequencyHz, device, gain, ppm, rtlFmPath, multimonPath } =
+          this.options;
+        const metadata = {
           path,
           reason: "decoded",
           startedAt,
           endedAt,
           bytes: pcm.length + 44,
           calls,
-        };
-        await this.writeMetadata(clip);
-        logInfo(`Saved decoded clip: ${path}`);
-      })
-      .catch((error) => this.diagnostic(`Clip write failed: ${String(error)}`))
-      .finally(() => {
-        this.queuedClips--;
-      });
-  }
-
-  private async writeMetadata(clip: AudioClip): Promise<void> {
-    const { frequencyHz, device, gain, ppm, rtlFmPath, multimonPath } =
-      this.options;
-    await writeFile(
-      `${clip.path}.json`,
-      JSON.stringify(
-        {
-          ...clip,
-          sampleRate: 22_050,
+          sampleRate: SAMPLE_RATE,
           format: "PCM16 mono little-endian",
           decoderVersion: "expected 1.6.1",
           audioFilter: {
@@ -295,12 +271,18 @@ export class RadioReceiver {
             cutoffHz: POCSAG_LOW_PASS_HZ,
           },
           radio: { frequencyHz, device, gain, ppm, rtlFmPath, multimonPath },
-        },
-        null,
-        2,
-      ) + "\n",
-      { flag: "wx", mode: 0o600 },
-    );
+        };
+        await writeFile(
+          `${path}.json`,
+          JSON.stringify(metadata, null, 2) + "\n",
+          { flag: "wx", mode: 0o600 },
+        );
+        logInfo(`Saved decoded clip: ${path}`);
+      })
+      .catch((error) => this.diagnostic(`Clip write failed: ${String(error)}`))
+      .finally(() => {
+        this.queuedClips--;
+      });
   }
 
   async stop() {

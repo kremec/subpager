@@ -47,7 +47,10 @@ async function features<T>(
     CQL_FILTER: filter,
   }).toString();
   const response = await fetch(url, { signal });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error(`HTTP ${response.status}`);
+  }
   const data = await response.json();
   if (
     !Array.isArray(data.features) ||
@@ -109,23 +112,57 @@ async function houseNumbers(
     }));
 }
 
-async function lookup(
-  text: string,
-  signal: AbortSignal,
-): Promise<SpinAddress[]> {
+function parseAddress(text: string) {
   const match =
     /(?:^|, *)(([a-z0-9. -]+?) \/?(\d{1,4})([a-z]| [a-z](?=,|$))?)(?=,|$| ([a-z. ()-]+)$)/.exec(
       text,
     );
-  if (!match) return [];
+  if (!match) return;
   // Don't mistake a house suffix or distance for a note. "v" means "in".
   const note = match[5];
-  if (note && !note.startsWith("v ") && /^(?:[a-z]|km)\b/.test(note)) return [];
+  if (note && !note.startsWith("v ") && /^(?:[a-z]|km)\b/.test(note)) return;
   const before = match[2]!.trim();
   const number = match[3]!;
   const suffix = match[4]?.trim() ?? "";
   const words = before.split(" ").slice(-5);
   const names = words.map((_, i) => words.slice(i).join(" "));
+  return { source: match[1]!, before, names, number, suffix };
+}
+
+// A venue can precede an address just like a town. Reject a conflicting
+// place or a longer official street, not the name of the building.
+async function hasConflictingPlace(
+  context: string[],
+  before: string,
+  prefix: string,
+  signal: AbortSignal,
+) {
+  if (context.some((part) => !/^[a-z0-9. -]+$/.test(part))) return true;
+  // A landmark and town often share one clause ("LIDL KRANJ").
+  // Keep abbreviated names together ("Vel. Lašče" is not "Lašče").
+  const towns = context.flatMap((part) => {
+    if (part.includes(".")) return [part];
+    const words = part.split(" ");
+    const names = [part];
+    for (let i = 1; i < words.length && i <= 3; i++)
+      names.push(words.slice(-i).join(" "));
+    return names;
+  });
+  const conflict = await Promise.all([
+    registered("NASELJA", prefix ? [...towns, before] : towns, signal),
+    registered("OBCINE", towns, signal),
+    prefix && registered("ULICE", [before], signal),
+  ]);
+  return conflict.some(Boolean);
+}
+
+async function lookup(
+  text: string,
+  signal: AbortSignal,
+): Promise<SpinAddress[]> {
+  const address = parseAddress(text);
+  if (!address) return [];
+  const { source, before, names, number, suffix } = address;
   const points = await houseNumbers(names, number, suffix, signal);
   // Prefer "Nova vas" over "Vas", then use a stated town to disambiguate.
   const name = names.find((name) =>
@@ -135,7 +172,7 @@ async function lookup(
   const exact = points.filter((p) => normalized(p.street) === name);
   const prefix = before.slice(0, -name.length).trim();
   const context = text
-    .replace(match[1]!, prefix)
+    .replace(source, prefix)
     .split(/[,()]/)
     .map((s) => s.trim())
     .filter(Boolean);
@@ -146,30 +183,12 @@ async function lookup(
     ),
   );
 
-  // A venue can precede an address just like a town. Reject a conflicting
-  // place or a longer official street, not the name of the building.
-  if (!local.length && context.length) {
-    if (context.some((part) => !/^[a-z0-9. -]+$/.test(part))) return [];
-    // A landmark and town often share one clause ("LIDL KRANJ").
-    // Keep abbreviated names together ("Vel. Lašče" is not "Lašče").
-    const towns = context.flatMap((part) => {
-      const words = part.split(" ");
-      if (words.length === 1 || part.includes(".")) return [part];
-      return [
-        part,
-        ...words
-          .slice(1)
-          .slice(-3)
-          .map((_, i) => words.slice(-i - 1).join(" ")),
-      ];
-    });
-    const conflict = await Promise.all([
-      registered("NASELJA", prefix ? [...towns, before] : towns, signal),
-      registered("OBCINE", towns, signal),
-      prefix && registered("ULICE", [before], signal),
-    ]);
-    if (conflict.some(Boolean)) return [];
-  }
+  if (
+    !local.length &&
+    context.length &&
+    (await hasConflictingPlace(context, before, prefix, signal))
+  )
+    return [];
   return (local.length ? local : exact).map(
     ({ street, town, municipality, latitude, longitude }) => {
       if (!Number.isFinite(latitude) || !Number.isFinite(longitude))

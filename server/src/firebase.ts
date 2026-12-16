@@ -1,28 +1,26 @@
 import type { PagerReception } from "../../shared/events";
 import { cert, initializeApp, type ServiceAccount } from "firebase-admin/app";
 import {
-  FieldPath,
   FieldValue,
   getFirestore,
   type DocumentSnapshot,
   type Transaction,
   type Firestore,
 } from "firebase-admin/firestore";
-import { regionOf, type Region } from "../../shared/event-filters";
 import { dispatchRegion } from "./dispatch-region";
 import { FirestoreUsers } from "./users";
 import type { Config } from "./config";
-import { queuePushJobs } from "./notifications/delivery";
 import {
   notificationBatch,
-  notificationReplacementDelayMs,
+  queuePagerAlert,
   notificationTtlMs,
   nextPushSession,
   type PushSession,
 } from "./notifications/pager-notification";
 import type { Reception } from "./outbox";
-import { isObject, type Page } from "./radio/decoder";
-import { orphanedSpinEvent, eventJob, SPIN_MATCHING_HORIZON } from "./spin";
+import { isObject } from "./validation";
+import type { Page } from "./radio/decoder";
+import { eventJob, SPIN_MATCHING_HORIZON } from "./spin";
 import {
   canGroupPages,
   echoWindowMs,
@@ -32,16 +30,11 @@ import {
   pagerDay,
 } from "./pager-group";
 
-export interface RicUnit {
-  ric: number;
-  unitName: string;
-  region?: Region;
-}
 interface PagerEvent extends Omit<Page, "ric" | "receivedAt"> {
   receptions: PagerReception[];
 }
 
-function unitDetails(unit: DocumentSnapshot) {
+export function unitDetails(unit: DocumentSnapshot) {
   const name: unknown = unit.get("unitName");
   const unitName = typeof name === "string" ? name.trim() : undefined;
   const region = dispatchRegion(unitName, unit.get("region"));
@@ -177,7 +170,11 @@ export class FirebaseBackend {
       if (content && batch === "new" && job?.get("state") !== "location")
         transaction.set(
           jobRef,
-          eventJob(matchUntil, event.get("spinEvent.id"), !event.exists),
+          eventJob(
+            matchUntil,
+            event.get("spinEvent.id"),
+            event.exists ? "waiting" : "location",
+          ),
         );
       else if (job?.exists && matchUntil > job.get("expiresAt"))
         transaction.update(jobRef, {
@@ -214,125 +211,16 @@ export class FirebaseBackend {
         receptions,
         reception,
       );
-      if (!session) return;
-      const expiresAt = session.start + notificationTtlMs;
-      if (expiresAt <= now) return;
-      // Give the first alert a head start when one upload includes several units.
-      const nextAttempt =
-        now + (session.revision > 1 ? notificationReplacementDelayMs : 0);
-      const body = event.get("content") ?? content;
-      const region = regionOf(reception);
-      // Keep the window even if only a later unit has subscribers.
-      transaction.set(pushSessionRef, session);
-      queuePushJobs(this.db, transaction, {
-        eventId,
-        recipients: this.users.recipients(undefined, body, nextAttempt, region),
-        title: session.title,
-        region,
-        rowRegions: session.rowRegions,
-        body,
-        pagerSessionId: session.id,
-        pagerRevision: session.revision,
-        expiresAt,
-        nextAttempt,
-      });
+      if (session)
+        queuePagerAlert(
+          transaction,
+          this.users,
+          pushSessionRef,
+          session,
+          reception,
+          event.get("content") ?? content,
+          now,
+        );
     });
-  }
-
-  async deleteEvent(eventId: string) {
-    if (!/^[A-Za-z0-9_-]+$/.test(eventId))
-      throw new FirebaseInputError("Invalid event ID");
-    await this.db.runTransaction(async (transaction) => {
-      const [snapshot, pushes] = await Promise.all([
-        transaction.get(this.db.collection("pagerEvents").doc(eventId)),
-        transaction.get(
-          this.db.collection("pushJobs").where("active", "==", true),
-        ),
-      ]);
-      if (!snapshot.exists)
-        throw new FirebaseInputError("Pager event is missing");
-      if (snapshot.get("deleted") !== true) {
-        const orphan = await orphanedSpinEvent(transaction, snapshot);
-        if (orphan) transaction.delete(orphan);
-        // Retain only the fields needed to identify echoes.
-        const event = snapshot.data() as PagerEvent;
-        transaction.set(snapshot.ref, {
-          type: event.type,
-          function: event.function,
-          content: event.content,
-          receptions: event.receptions.map(({ ric, time }) => ({ ric, time })),
-          deleted: true,
-          updatedAt: FieldValue.serverTimestamp(),
-        });
-      }
-      transaction.delete(this.db.collection("eventJobs").doc(eventId));
-      transaction.delete(this.db.collection("pushSessions").doc(eventId));
-      for (const push of pushes.docs)
-        if (push.get("eventId") === eventId) transaction.delete(push.ref);
-    });
-  }
-
-  async syncRicUnits(units: RicUnit[]) {
-    const collection = this.db.collection("ricUnits");
-    const existing = await collection.get();
-    const ids = new Set(units.map((unit) => String(unit.ric)));
-    const writer = this.db.bulkWriter();
-    try {
-      await Promise.all([
-        ...units.map((unit) =>
-          writer.set(collection.doc(String(unit.ric)), unit),
-        ),
-        ...existing.docs
-          .filter((doc) => !ids.has(doc.id))
-          .map((doc) => writer.delete(doc.ref)),
-      ]);
-    } finally {
-      await writer.close();
-    }
-    return this.refreshEventUnitNames();
-  }
-
-  async refreshEventUnitNames() {
-    const units = await this.db.collection("ricUnits").get();
-    const details = new Map(
-      units.docs.map((unit) => [unit.id, unitDetails(unit)]),
-    );
-    const pageSize = 100;
-    const events = this.db
-      .collection("pagerEvents")
-      .orderBy(FieldPath.documentId())
-      .limit(pageSize);
-    let cursor: string | undefined;
-    let updated = 0;
-    do {
-      const query = cursor ? events.startAfter(cursor) : events;
-      const page = await this.db.runTransaction(async (transaction) => {
-        const { docs } = await transaction.get(query);
-        let changed = 0;
-        for (const event of docs) {
-          if (event.get("deleted") === true) continue;
-          const receptions = event.get("receptions") as PagerReception[];
-          let dirty = false;
-          const named = receptions.map(({ unitName, region, ...reception }) => {
-            const unit = details.get(String(reception.ric));
-            dirty ||= unit?.unitName !== unitName || unit?.region !== region;
-            return { ...reception, ...unit };
-          });
-          if (!dirty) continue;
-          transaction.update(event.ref, {
-            receptions: named,
-            updatedAt: FieldValue.serverTimestamp(),
-          });
-          changed++;
-        }
-        return {
-          changed,
-          next: docs.length === pageSize ? docs.at(-1)?.id : undefined,
-        };
-      });
-      updated += page.changed;
-      cursor = page.next;
-    } while (cursor);
-    return updated;
   }
 }

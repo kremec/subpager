@@ -10,7 +10,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { isObject, isPageFunction, isRic, type Page } from "./radio/decoder";
+import { isObject, isPageFunction, isRic } from "./validation";
+import type { Page } from "./radio/decoder";
 import { FirebaseInputError, type FirebaseBackend } from "./firebase";
 import { createErrorReporter, logError } from "./log";
 
@@ -92,11 +93,8 @@ export class Outbox {
     }
   }
 
-  save(page: Page, sourceId: string): Reception {
-    if (!isReceptionId(sourceId)) throw new Error("Invalid reception ID");
+  save(page: Page, sourceId: string) {
     const timestamp = Date.parse(page.receivedAt);
-    if (!Number.isFinite(timestamp) || timestamp < 0)
-      throw new Error("Invalid reception timestamp");
     const reception = { ...page, sourceId };
     const name = `${String(timestamp).padStart(16, "0")}-${reception.sourceId}.json`;
     const temporary = join(this.directory, `${name}.tmp`);
@@ -110,7 +108,6 @@ export class Outbox {
     renameSync(temporary, join(this.directory, name));
     this.sync();
     this.upload();
-    return reception;
   }
 
   upload() {

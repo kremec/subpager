@@ -1,3 +1,5 @@
+import { SAMPLE_RATE } from "./audio";
+import { isObject, isPageFunction, isRic } from "../validation";
 export interface Page {
   receivedAt: string;
   ric: number;
@@ -15,28 +17,6 @@ export interface RadioConfig {
   multimonPath: string;
 }
 
-export function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-export function isRic(value: unknown): value is number {
-  return (
-    typeof value === "number" &&
-    Number.isInteger(value) &&
-    value >= 0 &&
-    value <= 2097151
-  );
-}
-
-export function isPageFunction(value: unknown): value is number {
-  return (
-    typeof value === "number" &&
-    Number.isInteger(value) &&
-    value >= 0 &&
-    value <= 3
-  );
-}
-
 export function rtlFmArgs(config: RadioConfig): string[] {
   return [
     "-d",
@@ -46,7 +26,7 @@ export function rtlFmArgs(config: RadioConfig): string[] {
     "-M",
     "fm",
     "-s",
-    "22050",
+    String(SAMPLE_RATE),
     "-E",
     "dc",
     "-p",

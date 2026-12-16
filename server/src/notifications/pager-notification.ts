@@ -1,3 +1,6 @@
+import type { DocumentReference, Transaction } from "firebase-admin/firestore";
+import type { FirestoreUsers } from "../users";
+import { queuePushJobs } from "./delivery";
 import type { PagerReception } from "../../../shared/events";
 import { regionOf, type Region } from "../../../shared/event-filters";
 
@@ -11,7 +14,7 @@ export interface PushSession {
 
 const notificationBatchMs = 180_000;
 export const notificationTtlMs = 300_000;
-export const notificationReplacementDelayMs = 2_000;
+const notificationReplacementDelayMs = 2_000;
 
 // Classify against the fixed three-minute windows in reception order.
 export function notificationBatch(
@@ -89,4 +92,35 @@ export function nextPushSession(
     rowRegions: rows.map(regionOf),
     revision: rows.length,
   };
+}
+
+export function queuePagerAlert(
+  tx: Transaction,
+  users: FirestoreUsers,
+  ref: DocumentReference,
+  session: PushSession,
+  reception: PagerReception,
+  body: string,
+  now: number,
+) {
+  const expiresAt = session.start + notificationTtlMs;
+  if (expiresAt <= now) return;
+  // Give the first alert a head start when several units arrive together.
+  const nextAttempt =
+    now + (session.revision > 1 ? notificationReplacementDelayMs : 0);
+  const region = regionOf(reception);
+  // Keep the session even if only a later unit has subscribers.
+  tx.set(ref, session);
+  queuePushJobs(ref.firestore, tx, {
+    eventId: ref.id,
+    recipients: users.recipients({ body, region }, nextAttempt),
+    title: session.title,
+    region,
+    rowRegions: session.rowRegions,
+    body,
+    pagerSessionId: session.id,
+    pagerRevision: session.revision,
+    expiresAt,
+    nextAttempt,
+  });
 }

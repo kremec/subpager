@@ -20,23 +20,25 @@ import {
 const hour = 3_600_000;
 const retry = 300_000;
 
+interface Notice {
+  due: number;
+  attempts: number;
+  expiresAt: number;
+}
+
 export class SpinSync {
   private archived = new Map<string, StoredSpinEvent>();
   private municipalities = new Set<string>();
   private timer: ReturnType<typeof setTimeout> | undefined;
   private running: Promise<void> | undefined;
 
-  private notices = new Map<
-    string,
-    { due: number; attempts: number; expiresAt: number }
-  >();
+  private notices = new Map<string, Notice>();
   private pollAt = 0;
   private recoverAll = false;
   private changed = true;
   private abort = new AbortController();
   private report = createErrorReporter("SPIN sync");
-  events: SpinEvent[] = [];
-  reports: string[] = [];
+  reports: { event: SpinEvent; hash: string }[] = [];
   revision = "";
 
   constructor(
@@ -108,70 +110,82 @@ export class SpinSync {
 
   private async refresh() {
     if (!this.municipalities.size) await this.load();
-    const recover = this.recoverAll;
-    this.recoverAll = false;
     this.prune();
-    const now = Date.now();
-    const poll = this.pollAt <= now;
     const ids = new Set<string>();
-    let failure: unknown;
-    if (poll) {
-      this.pollAt = now + hour;
-      try {
-        await this.readFeed();
-        if (recover) this.changed = true;
-      } catch (error) {
-        failure = error;
-      }
-      for (const event of this.archived.values())
-        if (recover || (event.nextDetailAt && event.nextDetailAt <= Date.now()))
-          ids.add(event.id);
-    }
+    const poll = this.pollAt <= Date.now();
+    const feedError = poll ? await this.pollFeed(ids) : undefined;
     const batch = new Map(
       [...this.notices].filter(([, notice]) => notice.due <= Date.now()),
     );
     if (batch.size) await this.persistPending();
     for (const id of batch.keys()) ids.add(id);
+    const detailError = await this.refreshDetails(ids, batch);
+    if (this.abort.signal.aborted) return;
+    this.prune();
+    if (this.changed || ids.size) await this.commit();
+    if (batch.size) await this.persistPending();
+    const failure = detailError ?? feedError;
+    if (failure && poll)
+      this.pollAt = Math.min(this.pollAt, Date.now() + retry);
+    return failure;
+  }
 
+  private async pollFeed(ids: Set<string>) {
+    const recover = this.recoverAll;
+    this.recoverAll = false;
+    this.pollAt = Date.now() + hour;
+    let failure: unknown;
+    try {
+      await this.readFeed();
+      if (recover) this.changed = true;
+    } catch (error) {
+      failure = error;
+    }
+    // Cached details can still be refreshed when RSS is unavailable.
+    for (const event of this.archived.values())
+      if (recover || (event.nextDetailAt && event.nextDetailAt <= Date.now()))
+        ids.add(event.id);
+    return failure;
+  }
+
+  private async refreshDetails(ids: Set<string>, batch: Map<string, Notice>) {
+    let failure: unknown;
     for (const id of ids) {
       if (this.abort.signal.aborted) return;
-      const available = await this.refreshDetail(id).catch((error) => {
+      const notice = batch.get(id);
+      let done = false;
+      try {
+        const available = await this.refreshDetail(id);
+        // An empty public response gets two brief retries. Network failures
+        // keep retrying every five minutes until the notice expires.
+        done = available || (notice?.attempts ?? 0) >= 2;
+      } catch (error) {
         failure = error;
         const previous = this.archived.get(id);
         if (previous) previous.nextDetailAt = Date.now() + retry;
-      });
-
-      // A newer notice might have arrived while this detail was in flight.
-      const notice = batch.get(id);
-      if (!notice || this.notices.get(id) !== notice) continue;
-      // After three attempts, retry only network or lookup failures.
-      if (
-        notice.expiresAt <= Date.now() ||
-        (available !== undefined && (available || notice.attempts >= 2))
-      ) {
-        this.notices.delete(id);
-        continue;
       }
-      notice.attempts++;
-      notice.due = Date.now() + (notice.attempts <= 2 ? 5000 : retry);
+      // Never consume a newer notice received during this request.
+      if (!notice || this.notices.get(id) !== notice) continue;
+      if (done || notice.expiresAt <= Date.now()) this.notices.delete(id);
+      else {
+        notice.attempts++;
+        notice.due = Date.now() + (notice.attempts <= 2 ? 5000 : retry);
+      }
     }
-    if (this.abort.signal.aborted) return;
-    this.prune();
+    return failure;
+  }
+
+  private async commit() {
     // Persist new details even if Firestore is offline, including any peer corrections.
     try {
       if (this.changed) await this.updateConfirmed();
     } finally {
-      if (this.changed || ids.size)
-        await writeCache(this.cachePath, [...this.archived.values()]);
+      await writeCache(this.cachePath, [...this.archived.values()]);
     }
     if (this.changed) {
       this.publish();
       this.changed = false;
     }
-    if (batch.size) await this.persistPending();
-    if (failure && poll)
-      this.pollAt = Math.min(this.pollAt, Date.now() + retry);
-    return failure;
   }
 
   private async refreshDetail(id: string) {
@@ -195,12 +209,7 @@ export class SpinSync {
       eventAt,
       ...previous,
       ...fields,
-      description:
-        fields.description ??
-        narrative ??
-        fields.municipality ??
-        previous?.description ??
-        "",
+      description: fields.description ?? narrative ?? "",
     };
     const now = Date.now();
     this.archived.set(id, {
@@ -222,7 +231,10 @@ export class SpinSync {
     const response = await fetch(url, {
       signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(20_000)]),
     });
-    if (!response.ok) throw new Error(`SPIN HTTP ${response.status}`);
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error(`SPIN HTTP ${response.status}`);
+    }
     return response;
   }
 
@@ -268,8 +280,10 @@ export class SpinSync {
       )
       .sort((a, b) => a.id.localeCompare(b.id))
       .map(publicSpinEvent);
-    this.events = events;
-    this.reports = events.map(spinRevision);
+    this.reports = events.map((event) => ({
+      event,
+      hash: spinRevision(event),
+    }));
     this.revision = spinRevision(events);
     this.onChange();
   }
@@ -309,19 +323,27 @@ export class SpinSync {
       } as SpinEvent);
       // Coordinates and the narrative can be corrected independently.
       const updatedAt = doc.updateTime.toMillis();
-      const report =
-        updatedAt > (event.observedAt ?? 0)
-          ? { ...current }
-          : publicSpinEvent({ ...current, ...event });
+      const newer = updatedAt > (event.observedAt ?? 0);
+      const report = newer
+        ? { ...current }
+        : publicSpinEvent({ ...current, ...event });
       const published = hasSpinReport(current, this.municipalities);
       const local = hasSpinReport(event, this.municipalities);
-      if (published && (!local || updatedAt > (event.descriptionAt ?? 0)))
-        report.description = current.description;
+      const usePublished =
+        published && (!local || updatedAt > (event.descriptionAt ?? 0));
+      if (usePublished) report.description = current.description;
       else if (local) report.description = event.description;
-      this.archived.set(doc.id, { ...event, ...report });
+      // Preserve cache scheduling, but don't mix stale coordinates into a newer report.
+      this.archived.set(doc.id, {
+        ...report,
+        nextDetailAt: event.nextDetailAt,
+        rssRevision: event.rssRevision,
+        observedAt: newer ? updatedAt : event.observedAt,
+        descriptionAt: usePublished ? updatedAt : event.descriptionAt,
+      });
       if (spinRevision(report) === spinRevision(current)) continue;
       await this.db.runTransaction((tx) =>
-        updateSpinReport(tx, doc, report, this.revision),
+        updateSpinReport(tx, doc, report, { previousRevision: this.revision }),
       );
     }
   }

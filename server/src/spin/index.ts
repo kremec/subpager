@@ -13,11 +13,11 @@ export const SPIN_MATCHING_HORIZON = 3 * 86_400_000;
 export function eventJob(
   expiresAt: number,
   reviewEventId?: string,
-  locate = false,
+  state: "location" | "waiting" = "waiting",
 ) {
   return {
     active: true,
-    state: locate ? "location" : "pending",
+    state,
     expiresAt,
     nextAttempt: Date.now(),
     failures: 0,
@@ -45,8 +45,10 @@ export async function updateSpinReport(
   tx: Transaction,
   previous: DocumentSnapshot,
   report: SpinEvent,
-  revision: string,
-  publishingId?: string,
+  {
+    previousRevision,
+    publishingId,
+  }: { previousRevision?: string; publishingId?: string },
 ) {
   const db = previous.ref.firestore;
   const links = await tx.get(
@@ -68,8 +70,8 @@ export async function updateSpinReport(
     if (expiresAt > now)
       tx.set(db.collection("eventJobs").doc(pagerEvent.id), {
         ...eventJob(expiresAt, report.id),
-        state: "waiting",
-        checkedRevision: revision,
+        // Wait for the corrected catalog instead of paying to recheck the old one.
+        ...(previousRevision && { checkedRevision: previousRevision }),
       });
   }
 }
@@ -117,7 +119,7 @@ export async function linkSpinEvent(
       } as SpinEvent);
       if (hasSpinReport(report) && !hasSpinReport(published)) {
         report = { ...published, ...report };
-        await updateSpinReport(tx, event, report, "", pager.id);
+        await updateSpinReport(tx, event, report, { publishingId: pager.id });
       } else report = published;
     }
   }

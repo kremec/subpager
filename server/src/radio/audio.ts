@@ -5,16 +5,6 @@ export const BYTES_PER_SECOND = SAMPLE_RATE * 2;
 export const POCSAG_LOW_PASS_HZ = 1_200;
 
 export function wavHeader(pcmBytes: number): Buffer {
-  if (
-    !Number.isSafeInteger(pcmBytes) ||
-    pcmBytes < 0 ||
-    pcmBytes % 2 ||
-    pcmBytes > 0xffffffff - 36
-  ) {
-    throw new Error(
-      "WAV data must contain complete 16-bit samples and fit a RIFF file",
-    );
-  }
   const header = Buffer.alloc(44);
   header.write("RIFF", 0);
   header.writeUInt32LE(pcmBytes + 36, 4);
@@ -38,14 +28,10 @@ export class PcmRing {
   private length = 0;
 
   constructor(readonly capacity: number) {
-    if (!Number.isSafeInteger(capacity) || capacity < 0 || capacity % 2)
-      throw new Error("Invalid PCM ring capacity");
     this.data = Buffer.alloc(capacity);
   }
 
   push(chunk: Buffer): void {
-    if (chunk.length % 2)
-      throw new Error("PCM chunks must contain complete samples");
     if (!this.capacity) return;
     chunk = chunk.subarray(-this.capacity);
     const first = Math.min(chunk.length, this.capacity - this.position);
@@ -65,22 +51,10 @@ export class PcmRing {
   }
 }
 
-/** Native process pipe chunks need not end on a sample boundary. */
-class PcmFramer {
-  private tail: Buffer = Buffer.alloc(0);
-
-  push(chunk: Buffer): Buffer {
-    const input = this.tail.length ? Buffer.concat([this.tail, chunk]) : chunk;
-    const length = input.length - (input.length % 2);
-    this.tail = Buffer.from(input.subarray(length));
-    return input.subarray(0, length);
-  }
-}
-
 // Two biquads form a fourth-order Butterworth low-pass. POCSAG1200 needs the
 // baseband data transitions, not the broadband FM hiss that perturbs its clock.
 export class PagerLowPass extends Transform {
-  private readonly framer = new PcmFramer();
+  private tail = Buffer.alloc(0);
   private readonly stages = [0.541196100146197, 1.306562964876377].map((q) => {
     const omega = (2 * Math.PI * POCSAG_LOW_PASS_HZ) / SAMPLE_RATE;
     const cosine = Math.cos(omega);
@@ -100,7 +74,11 @@ export class PagerLowPass extends Transform {
     _encoding: BufferEncoding,
     callback: TransformCallback,
   ) {
-    const pcm = this.framer.push(chunk);
+    // The pipe can split a 16-bit sample across chunks.
+    const input = this.tail.length ? Buffer.concat([this.tail, chunk]) : chunk;
+    const length = input.length - (input.length % 2);
+    this.tail = Buffer.from(input.subarray(length));
+    const pcm = input.subarray(0, length);
     const output = Buffer.allocUnsafe(pcm.length);
     for (let offset = 0; offset < pcm.length; offset += 2) {
       let sample = pcm.readInt16LE(offset);

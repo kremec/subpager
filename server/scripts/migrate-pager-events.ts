@@ -83,6 +83,7 @@ export async function migratePagerEvents(db: Firestore, apply: boolean) {
   }
   for (const doc of matches.docs) {
     const job = doc.data();
+    if (job.state === "pending") job.state = "waiting";
     const latest = writes.get(`pagerEvents/${doc.id}`)?.receptions?.at(-1);
     if (latest) job.expiresAt = Date.parse(latest.time) + SPIN_MATCHING_HORIZON;
     for (const field of [
