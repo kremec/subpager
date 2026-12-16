@@ -1,4 +1,4 @@
-import type { SpinEvent } from "../../shared/events";
+import type { SpinEvent } from "@shared/events";
 import { isDeepStrictEqual } from "node:util";
 import {
   FieldValue,
@@ -6,11 +6,11 @@ import {
   type Firestore,
   type QueryDocumentSnapshot,
 } from "firebase-admin/firestore";
-import { loadConfig } from "../src/config";
-import { FirebaseBackend } from "../src/firebase";
-import { normalizeContent, pageKey, pagerDay } from "../src/pager-group";
-import { SPIN_MATCHING_HORIZON } from "../src/spin";
-import { publicSpinEvent } from "../src/spin/feed";
+import { loadConfig } from "@/config";
+import { FirebaseBackend } from "@/firebase";
+import { normalizeContent, pageKey, pagerDay } from "@/pager-group";
+import { SPIN_MATCHING_HORIZON } from "@/spin";
+import { publicSpinEvent } from "@/spin/feed";
 
 // Run with receivers stopped. Safe to resume after a partial copy.
 export async function migratePagerEvents(db: Firestore, apply: boolean) {

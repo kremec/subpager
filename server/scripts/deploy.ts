@@ -9,6 +9,7 @@ const files = [
   "app/patches",
   "shared",
   "server/package.json",
+  "server/tsconfig.json",
   "server/src",
   "server/scripts",
 ];
@@ -35,7 +36,7 @@ for path in server/src server/scripts server/node_modules node_modules app/patch
   fi
 done
 cp package.json bun.lock "$target/"
-cp server/package.json "$target/server/"
+cp server/package.json server/tsconfig.json "$target/server/"
 cp app/package.json "$target/app/"
 doas rc-service subpager start
 doas rc-service subpager status

@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
-import { isObject } from "./validation";
-import type { RadioConfig } from "./radio/decoder";
-import type { ClipConfig } from "./radio";
+import { isObject } from "@/validation";
+import type { RadioConfig } from "@/radio/decoder";
+import type { ClipConfig } from "@/radio";
 import { dirname, resolve } from "node:path";
 
 export interface Config {

@@ -10,10 +10,10 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { isObject, isPageFunction, isRic } from "./validation";
-import type { Page } from "./radio/decoder";
-import { FirebaseInputError, type FirebaseBackend } from "./firebase";
-import { createErrorReporter, logError } from "./log";
+import { isObject, isPageFunction, isRic } from "@/validation";
+import type { Page } from "@/radio/decoder";
+import { FirebaseInputError, type FirebaseBackend } from "@/firebase";
+import { createErrorReporter, logError } from "@/log";
 
 function isReceptionId(id: string) {
   return /^(?:[A-Za-z0-9]{20}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/i.test(

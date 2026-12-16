@@ -1,11 +1,11 @@
-import { loadConfig } from "./config";
-import { RadioReceiver } from "./radio";
-import { Outbox } from "./outbox";
-import { FirebaseBackend } from "./firebase";
-import { startProcessor } from "./processor";
-import { createErrorReporter, logError, logInfo } from "./log";
+import { loadConfig } from "@/config";
+import { RadioReceiver } from "@/radio";
+import { Outbox } from "@/outbox";
+import { FirebaseBackend } from "@/firebase";
+import { startProcessor } from "@/processor";
+import { createErrorReporter, logError, logInfo } from "@/log";
 import { dirname, join } from "node:path";
-import { ReceptionMonitor } from "./notifications/downtime";
+import { ReceptionMonitor } from "@/notifications/downtime";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
@@ -50,7 +50,7 @@ async function main() {
   );
   const reportDowntime = createErrorReporter("Reception monitoring");
   let monitorTimer: ReturnType<typeof setInterval> | undefined;
-  let monitoring = Promise.resolve();
+  let monitoring: Promise<void> | undefined;
   let stopping = false;
   logInfo(
     `Subpager Firestore: ${config.firebase.projectId}. Receiver: ${receiverId}; radio=${noRadio ? "disabled" : config.radio.frequencyHz}; outbox=${config.outbox}`,
@@ -108,12 +108,19 @@ async function main() {
   }
   if (stopping) return;
   const checkReception = () => {
-    if (stopping) return;
-    monitoring = receptionMonitor.check(receiver?.status()).then(
-      () => reportDowntime(null),
-      (error) =>
-        reportDowntime(error instanceof Error ? error.message : String(error)),
-    );
+    if (stopping || monitoring) return;
+    monitoring = receptionMonitor
+      .check(receiver?.status())
+      .then(
+        () => reportDowntime(null),
+        (error) =>
+          reportDowntime(
+            error instanceof Error ? error.message : String(error),
+          ),
+      )
+      .finally(() => {
+        monitoring = undefined;
+      });
   };
   monitorTimer = setInterval(checkReception, 60_000);
   checkReception();

@@ -1,5 +1,5 @@
-import type { PagerReception } from "../../shared/events";
-import type { Page } from "./radio/decoder";
+import type { PagerReception } from "@shared/events";
+import type { Page } from "@/radio/decoder";
 
 export const echoWindowMs = 60_000;
 

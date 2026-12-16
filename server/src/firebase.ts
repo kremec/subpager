@@ -1,4 +1,4 @@
-import type { PagerReception } from "../../shared/events";
+import type { PagerReception } from "@shared/events";
 import { cert, initializeApp, type ServiceAccount } from "firebase-admin/app";
 import {
   FieldValue,
@@ -7,20 +7,19 @@ import {
   type Transaction,
   type Firestore,
 } from "firebase-admin/firestore";
-import { dispatchRegion } from "./dispatch-region";
-import { FirestoreUsers } from "./users";
-import type { Config } from "./config";
+import { dispatchRegion } from "@/dispatch-region";
+import { FirestoreUsers } from "@/users";
+import type { Config } from "@/config";
 import {
   notificationBatch,
   queuePagerAlert,
   notificationTtlMs,
-  nextPushSession,
-  type PushSession,
-} from "./notifications/pager-notification";
-import type { Reception } from "./outbox";
-import { isObject } from "./validation";
-import type { Page } from "./radio/decoder";
-import { eventJob, SPIN_MATCHING_HORIZON } from "./spin";
+} from "@/notifications/pager-notification";
+import type { PushSession } from "@/types/notifications";
+import type { Reception } from "@/outbox";
+import { isObject } from "@/validation";
+import type { Page } from "@/radio/decoder";
+import { eventJob, SPIN_MATCHING_HORIZON } from "@/spin";
 import {
   canGroupPages,
   echoWindowMs,
@@ -28,7 +27,7 @@ import {
   normalizeContent,
   pageKey,
   pagerDay,
-} from "./pager-group";
+} from "@/pager-group";
 
 interface PagerEvent extends Omit<Page, "ric" | "receivedAt"> {
   receptions: PagerReception[];
@@ -204,23 +203,15 @@ export class FirebaseBackend {
       }
 
       if (!fresh) return;
-      const session = nextPushSession(
-        sessionDoc?.data() as PushSession | undefined,
+      queuePagerAlert(transaction, this.users, pushSessionRef, {
+        previous: sessionDoc?.data() as PushSession | undefined,
         batch,
-        page.sourceId,
-        receptions,
+        sourceId: page.sourceId,
+        receptions: update.receptions,
         reception,
-      );
-      if (session)
-        queuePagerAlert(
-          transaction,
-          this.users,
-          pushSessionRef,
-          session,
-          reception,
-          event.get("content") ?? content,
-          now,
-        );
+        body: event.get("content") ?? content,
+        now,
+      });
     });
   }
 }

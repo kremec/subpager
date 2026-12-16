@@ -1,4 +1,4 @@
-import { createErrorReporter } from "../log";
+import { createErrorReporter } from "@/log";
 
 interface SpinAddress {
   address: string;

@@ -1,11 +1,11 @@
 import type { Firestore } from "firebase-admin/firestore";
-import { PushDelivery } from "./notifications/delivery";
-import { EventJobs } from "./event-jobs";
-import { createErrorReporter } from "./log";
-import type { FirestoreUsers } from "./users";
-import { SpinSync } from "./spin/sync";
-import { watchSpin } from "./spin/live";
-import { watchQuery } from "./watch-query";
+import { PushDelivery } from "@/notifications/delivery";
+import { EventJobs } from "@/event-jobs";
+import { createErrorReporter } from "@/log";
+import type { FirestoreUsers } from "@/users";
+import { SpinSync } from "@/spin/sync";
+import { watchSpin } from "@/spin/live";
+import { watchQuery } from "@/watch-query";
 
 // One listener and one due timer per queue. No periodic Firestore reads.
 function startQueue<T>(

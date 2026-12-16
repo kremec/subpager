@@ -4,6 +4,11 @@
     "module": "Preserve",
     "moduleResolution": "bundler",
     "types": ["bun"],
+    "paths": {
+      "@/*": ["./src/*"],
+      "@shared/*": ["../shared/*"],
+      "@scripts/*": ["./scripts/*"]
+    },
     "strict": true,
     "skipLibCheck": true,
     "noEmit": true,

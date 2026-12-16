@@ -1,5 +1,5 @@
 import type { Query, QueryDocumentSnapshot } from "firebase-admin/firestore";
-import { createErrorReporter } from "./log";
+import { createErrorReporter } from "@/log";
 
 // Firestore retries transient disconnects. A terminal listener error needs a new subscription.
 export function watchQuery(

@@ -1,13 +1,13 @@
-import type { SpinEvent } from "../../../shared/events";
+import type { SpinEvent } from "@shared/events";
 import {
   readEvents,
   readNotices,
   writeCache,
   type StoredSpinEvent,
-} from "./cache";
+} from "@/spin/cache";
 import type { Firestore } from "firebase-admin/firestore";
-import { createErrorReporter } from "../log";
-import { SPIN_MATCHING_HORIZON, updateSpinReport } from "./index";
+import { createErrorReporter } from "@/log";
+import { SPIN_MATCHING_HORIZON, updateSpinReport } from "@/spin";
 import {
   hasSpinReport,
   parseSpinDetail,
@@ -15,7 +15,7 @@ import {
   publicSpinEvent,
   spinReportedAtUtc,
   spinRevision,
-} from "./feed";
+} from "@/spin/feed";
 
 const hour = 3_600_000;
 const retry = 300_000;

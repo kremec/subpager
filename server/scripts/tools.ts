@@ -1,14 +1,14 @@
-import { isRegion } from "../../shared/event-filters";
-import { initConfig, loadConfig } from "../src/config";
-import { FirebaseBackend } from "../src/firebase";
+import { isRegion } from "@shared/event-filters";
+import { initConfig, loadConfig } from "@/config";
+import { FirebaseBackend } from "@/firebase";
 import {
   deleteEvent,
   refreshEventUnitNames,
   syncRicUnits,
   type RicUnit,
-} from "./admin";
-import { isObject, isRic } from "../src/validation";
-import { unlinkSpinEvent } from "../src/spin";
+} from "@scripts/admin";
+import { isObject, isRic } from "@/validation";
+import { unlinkSpinEvent } from "@/spin";
 
 async function withFirebase<T>(run: (client: FirebaseBackend) => Promise<T>) {
   const client = await FirebaseBackend.open((await loadConfig()).firebase);

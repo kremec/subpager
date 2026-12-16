@@ -1,12 +1,11 @@
-import { showsContent } from "../../../shared/event-filters";
-import type { FirestoreUsers } from "../users";
-import type { ClaimedPush, PushRecipient } from "./delivery";
-
-export interface ExpoResult {
-  status: "ok" | "error";
-  id?: string;
-  details?: { error?: string };
-}
+import { showsContent } from "@shared/event-filters";
+import type { FirestoreUsers } from "@/users";
+import type {
+  ClaimedPush,
+  PushRecipient,
+  ExpoResult,
+  PushPhase,
+} from "@/types/notifications";
 
 function message(
   job: ClaimedPush,
@@ -18,65 +17,59 @@ function message(
     priority: "high",
     ttl: Math.max(1, Math.ceil((job.expiresAt - Date.now()) / 1000)),
   };
-  const revision = job.pagerRevision ?? 0;
-  const pager =
-    job.pagerSessionId && revision
-      ? {
-          eventId: job.eventId,
-          pagerSessionId: job.pagerSessionId,
-          pagerRevision: job.session?.revision ?? revision,
-        }
-      : undefined;
-  const {
-    disabledRegions: disabled,
-    androidPagerRows,
-    iosPagerAlerts,
-  } = users.pagerSettings(recipient);
+  const { eventId, pagerSessionId, pagerRevision, body } = job;
+  const { disabledRegions, androidPagerRows, iosPagerAlerts } =
+    users.pagerSettings(recipient);
   const rows = job.session ?? job;
   const title = rows.title
     .split("\n")
     .filter(
-      (_, i) => !rows.rowRegions || !disabled.includes(rows.rowRegions[i]!),
+      (_, i) =>
+        !rows.rowRegions || !disabledRegions.includes(rows.rowRegions[i]!),
     )
     .join("\n");
-  // A later region may be this device's first alert. Only subsequent
-  // visible units can update an existing Android notification.
-  const visibleRevision =
-    job.rowRegions?.filter((region) => !disabled.includes(region)).length ??
-    revision;
-  if (pager && visibleRevision > 1 && androidPagerRows)
+  if (!pagerSessionId || !pagerRevision) {
     return {
       ...base,
-      data: { ...pager, pagerTitle: title, pagerBody: job.body },
+      title,
+      body,
+      sound: "default",
+      channelId: "pager-alerts",
+      data: job.kind === "downtime" ? { kind: "downtime" } : { eventId },
     };
+  }
 
-  const interruptionLevel =
-    pager &&
-    iosPagerAlerts &&
-    showsContent(job.body, {
-      showTestEvents: false,
-      showVajaEvents: false,
-    })
-      ? iosPagerAlerts
-      : null;
+  const data = {
+    eventId,
+    pagerSessionId,
+    pagerRevision: job.session?.revision ?? pagerRevision,
+  };
+
+  // Use the original rows for this decision, even if a retry shows a newer title.
+  const visibleUnits =
+    job.rowRegions?.filter((region) => !disabledRegions.includes(region))
+      .length ?? pagerRevision;
+  if (androidPagerRows && visibleUnits > 1)
+    return { ...base, data: { ...data, pagerTitle: title, pagerBody: body } };
+
+  const level = showsContent(body, {
+    showTestEvents: false,
+    showVajaEvents: false,
+  })
+    ? iosPagerAlerts
+    : null;
   return {
     ...base,
     title,
-    body: job.body,
-    data:
-      pager ??
-      (job.kind === "downtime"
-        ? { kind: "downtime" }
-        : { eventId: job.eventId }),
-    // iOS supplies the default critical sound when none is specified.
-    ...(interruptionLevel !== "critical" && { sound: "default" }),
-    ...(interruptionLevel && { interruptionLevel, relevanceScore: 1 }),
+    body,
+    data,
     channelId: "pager-alerts",
-    ...(pager && {
-      tag: pager.pagerSessionId,
-      collapseId: pager.pagerSessionId,
-      ...(title.includes("\n") && { categoryId: "pager-units" }),
-    }),
+    tag: pagerSessionId,
+    collapseId: pagerSessionId,
+    ...(title.includes("\n") && { categoryId: "pager-units" }),
+    // iOS supplies the default critical sound when none is specified.
+    ...(level !== "critical" && { sound: "default" }),
+    ...(level && { interruptionLevel: level, relevanceScore: 1 }),
   };
 }
 
@@ -104,7 +97,7 @@ async function post(endpoint: string, body: object, accessToken?: string) {
 export async function expoResults(
   job: ClaimedPush,
   recipients: PushRecipient[],
-  state: "pending" | "receipt",
+  state: PushPhase,
   users: FirestoreUsers,
   accessToken?: string,
 ): Promise<(ExpoResult | undefined)[]> {

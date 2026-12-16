@@ -1,5 +1,5 @@
-import { logInfo } from "./log";
-import { isObject } from "./validation";
+import { logInfo } from "@/log";
+import { isObject } from "@/validation";
 
 const model = "gpt-6-luna";
 export class OpenAIError extends Error {
@@ -62,7 +62,7 @@ interface OpenAIRequest {
   maxOutputTokens?: number;
 }
 
-export async function requestOpenAI(options: OpenAIRequest): Promise<unknown> {
+export async function requestOpenAI(options: OpenAIRequest) {
   const { key, instructions, data, name, properties, maxOutputTokens } =
     options;
   const response = await fetch("https://api.openai.com/v1/responses", {
@@ -105,5 +105,7 @@ export async function requestOpenAI(options: OpenAIRequest): Promise<unknown> {
     logInfo(
       `OpenAI ${name} usage; model=${model}; usage=${JSON.stringify(payload.usage)}`,
     );
-  return JSON.parse(readOpenAIResponse(payload));
+  const result: unknown = JSON.parse(readOpenAIResponse(payload));
+  if (!isObject(result)) throw new Error("Expected an OpenAI result object");
+  return result;
 }

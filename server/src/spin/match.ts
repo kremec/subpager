@@ -1,9 +1,8 @@
-import type { PagerReception, SpinEvent } from "../../../shared/events";
-import { requestOpenAI } from "../openai";
-import { logInfo } from "../log";
-import { isObject } from "../validation";
-import { hasSpinReport } from "./feed";
-import { geocodeSpinAddress, spinDistanceMetres } from "./geocode";
+import type { PagerReception, SpinEvent } from "@shared/events";
+import { requestOpenAI } from "@/openai";
+import { logInfo } from "@/log";
+import { hasSpinReport } from "@/spin/feed";
+import { geocodeSpinAddress, spinDistanceMetres } from "@/spin/geocode";
 
 export interface SpinPager {
   id: string;
@@ -107,7 +106,6 @@ export async function matchSpinEvent(
     },
   });
   if (
-    !isObject(value) ||
     typeof value.currentLinkStatus !== "string" ||
     !statuses.includes(value.currentLinkStatus) ||
     (value.addressIndex !== null &&

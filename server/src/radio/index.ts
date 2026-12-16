@@ -1,5 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { createErrorReporter, logInfo } from "../log";
+import { createErrorReporter, logInfo } from "@/log";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -9,15 +9,12 @@ import { once } from "node:events";
 import {
   BYTES_PER_SECOND,
   SAMPLE_RATE,
-  CaptureWindow,
   PagerLowPass,
   POCSAG_LOW_PASS_HZ,
-  PcmRing,
-  secondsToBytes,
-  wavHeader,
-} from "./audio";
-import { multimonArgs, parseDecoderLine, rtlFmArgs } from "./decoder";
-import type { Page, RadioConfig } from "./decoder";
+} from "@/radio/audio";
+import { CaptureWindow, PcmRing, secondsToBytes } from "@/radio/clip";
+import { multimonArgs, parseDecoderLine, rtlFmArgs } from "@/radio/decoder";
+import type { Page, RadioConfig } from "@/radio/decoder";
 
 export interface ClipConfig {
   enabled: boolean;
@@ -213,18 +210,18 @@ export class RadioReceiver {
     if (!config.enabled) return;
     if (this.pending) {
       this.pending.calls.push(call);
-      this.pending.capture.extend(secondsToBytes(config.postSeconds));
+      this.pending.capture.extend();
     } else {
-      const pre = this.ring.snapshot();
+      const capture = new CaptureWindow(
+        this.ring,
+        secondsToBytes(config.postSeconds),
+        secondsToBytes(Math.max(30, config.preSeconds + config.postSeconds)),
+      );
       this.pending = {
-        capture: new CaptureWindow(
-          pre,
-          secondsToBytes(config.postSeconds),
-          secondsToBytes(Math.max(30, config.preSeconds + config.postSeconds)),
-        ),
+        capture,
         calls: [call],
         startedAt: new Date(
-          Date.now() - (pre.length / BYTES_PER_SECOND) * 1_000,
+          Date.now() - (capture.byteLength / BYTES_PER_SECOND) * 1_000,
         ).toISOString(),
       };
     }
@@ -238,7 +235,7 @@ export class RadioReceiver {
       this.diagnostic("Skipped audio clip: eight writes are already pending");
       return;
     }
-    const pcm = pending.capture.finish();
+    const wav = pending.capture.wav();
     const { startedAt, calls } = pending;
     const endedAt = this.state.lastAudioAt!;
     this.queuedClips++;
@@ -249,7 +246,7 @@ export class RadioReceiver {
           config.directory,
           `subpager-decoded-${endedAt.replace(/[:.]/g, "-")}-${randomUUID().slice(0, 8)}.wav`,
         );
-        await writeFile(path, Buffer.concat([wavHeader(pcm.length), pcm]), {
+        await writeFile(path, wav, {
           flag: "wx",
           mode: 0o600,
         });
@@ -260,7 +257,7 @@ export class RadioReceiver {
           reason: "decoded",
           startedAt,
           endedAt,
-          bytes: pcm.length + 44,
+          bytes: wav.length,
           calls,
           sampleRate: SAMPLE_RATE,
           format: "PCM16 mono little-endian",

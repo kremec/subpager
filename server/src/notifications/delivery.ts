@@ -1,74 +1,15 @@
-import type { Region } from "../../../shared/event-filters";
-import type { PushSession } from "./pager-notification";
-import {
-  FieldValue,
-  type Firestore,
-  type Timestamp,
-  type Transaction,
-} from "firebase-admin/firestore";
-import { expoResults, type ExpoResult } from "./expo";
-import { createErrorReporter } from "../log";
-import type { FirestoreUsers } from "../users";
-
-type Phase = "pending" | "receipt";
-
-export interface PushRecipient {
-  deviceId: string;
-  expoPushToken: string;
-  tokenUpdatedAt: Timestamp;
-  state: Phase | "sent" | "failed" | "expired";
-  nextAttempt: number;
-  attempts: number;
-  ticketId?: string;
-  receiptExpiresAt?: number;
-  lastError?: string;
-}
-
-export interface PushJob {
-  active: boolean;
-  eventId?: string;
-  kind?: "downtime";
-  title: string;
-  body: string;
-  pagerSessionId?: string;
-  pagerRevision?: number;
-  region?: Region;
-  rowRegions?: Region[];
-  expiresAt: number;
-  nextAttempt: number;
-  attempts: number;
-  leaseUntil: number;
-  recipients: PushRecipient[];
-  lastError?: string;
-}
-
-export function queuePushJobs(
-  db: Firestore,
-  tx: Transaction,
-  notification: Omit<PushJob, "active" | "attempts" | "leaseUntil">,
-) {
-  const { recipients } = notification;
-  const jobs = db.collection("pushJobs");
-  const ids: string[] = [];
-  for (let offset = 0; offset < recipients.length; offset += 100) {
-    const ref = jobs.doc();
-    tx.create(ref, {
-      ...notification,
-      active: true,
-      attempts: 0,
-      leaseUntil: 0,
-      recipients: recipients.slice(offset, offset + 100),
-    });
-    ids.push(ref.id);
-  }
-  return ids;
-}
-
-export interface ClaimedPush extends PushJob {
-  id: string;
-  session?: PushSession;
-  disableTokens: PushRecipient[];
-}
+import type { Firestore } from "firebase-admin/firestore";
+import type {
+  PushJob,
+  PushPhase,
+  PushRecipient,
+  ClaimedPush,
+  ExpoResult,
+} from "@/types/notifications";
+import { expoResults } from "@/notifications/expo";
+import { claimPush, savePush } from "@/notifications/queue";
+import { createErrorReporter } from "@/log";
+import type { FirestoreUsers } from "@/users";
 
 const permanentErrors = [
   "DeviceNotRegistered",
@@ -158,7 +99,7 @@ export class PushDelivery {
     if (this.nextSendAt > Date.now())
       await Bun.sleep(this.nextSendAt - Date.now());
 
-    const job = await this.claim(id);
+    const job = await claimPush(this.db.collection("pushJobs").doc(id));
     if (!job) return;
     await this.deliver(job, "pending");
     await this.deliver(job, "receipt");
@@ -166,31 +107,7 @@ export class PushDelivery {
     await this.flush();
   }
 
-  private async claim(id: string): Promise<ClaimedPush | undefined> {
-    const ref = this.db.collection("pushJobs").doc(id);
-    return this.db.runTransaction(async (tx) => {
-      const job = (await tx.get(ref)).data() as PushJob | undefined;
-      const now = Date.now();
-      if (!job?.active || job.nextAttempt > now || job.leaseUntil > now) return;
-
-      // A retry can use newer rows, but never a different paging session.
-      let session: PushSession | undefined;
-      if (
-        job.pagerSessionId &&
-        job.eventId &&
-        job.recipients.some((recipient) => recipient.state === "pending")
-      ) {
-        const ref = this.db.collection("pushSessions").doc(job.eventId);
-        const latest = (await tx.get(ref)).data() as PushSession | undefined;
-        if (latest?.id === job.pagerSessionId) session = latest;
-      }
-      const lease = { attempts: job.attempts + 1, leaseUntil: now + 30_000 };
-      tx.update(ref, lease);
-      return { ...job, ...lease, id, session, disableTokens: [] };
-    });
-  }
-
-  private dueRecipients(job: ClaimedPush, phase: Phase) {
+  private dueRecipients(job: ClaimedPush, phase: PushPhase) {
     const now = Date.now();
     const due: PushRecipient[] = [];
     for (const recipient of job.recipients) {
@@ -212,7 +129,7 @@ export class PushDelivery {
     return due;
   }
 
-  private async deliver(job: ClaimedPush, phase: Phase) {
+  private async deliver(job: ClaimedPush, phase: PushPhase) {
     const due = this.dueRecipients(job, phase);
     if (!due.length) return;
     const now = Date.now();
@@ -243,41 +160,7 @@ export class PushDelivery {
   private async flush() {
     const job = this.pending;
     if (!job) return;
-    const { recipients, disableTokens } = job;
-    const active = recipients.filter(
-      (r) => r.state === "pending" || r.state === "receipt",
-    );
-    const lastError = recipients.find((r) => r.lastError)?.lastError;
-    await this.db.runTransaction(async (tx) => {
-      const ref = this.db.collection("pushJobs").doc(job.id);
-      const current = await tx.get(ref);
-      if (!current.get("active") || current.get("attempts") !== job.attempts)
-        return;
-
-      const refs = disableTokens.map((r) =>
-        this.db.collection("users").doc(r.deviceId),
-      );
-      const devices = refs.length ? await tx.getAll(...refs) : [];
-      if (recipients.every((r) => r.state === "sent")) tx.delete(ref);
-      else
-        tx.update(ref, {
-          active: active.length > 0,
-          nextAttempt: active.length
-            ? Math.min(...active.map((r) => r.nextAttempt))
-            : 0,
-          recipients,
-          leaseUntil: 0,
-          lastError: lastError ?? FieldValue.delete(),
-        });
-      for (const [index, recipient] of disableTokens.entries()) {
-        const device = devices[index]!;
-        if (
-          device.get("expoPushToken") === recipient.expoPushToken &&
-          device.updateTime?.isEqual(recipient.tokenUpdatedAt)
-        )
-          tx.update(refs[index]!, { expoPushToken: FieldValue.delete() });
-      }
-    });
+    const lastError = await savePush(job);
     this.pending = undefined;
     this.report(lastError ?? null);
   }

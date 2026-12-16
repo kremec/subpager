@@ -1,8 +1,8 @@
-import type { SpinEvent } from "../../../shared/events";
+import type { SpinEvent } from "@shared/events";
 import { mkdir, open, readFile, rename } from "node:fs/promises";
 import { dirname } from "node:path";
-import { logError } from "../log";
-import { isObject } from "../validation";
+import { logError } from "@/log";
+import { isObject } from "@/validation";
 
 export interface StoredSpinEvent extends SpinEvent {
   nextDetailAt: number;

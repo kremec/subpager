@@ -3,10 +3,10 @@ import {
   FieldValue,
   type Firestore,
 } from "firebase-admin/firestore";
-import type { PagerReception } from "../../shared/events";
-import type { Region } from "../../shared/event-filters";
-import { unitDetails } from "../src/firebase";
-import { orphanedSpinEvent } from "../src/spin";
+import type { PagerReception } from "@shared/events";
+import type { Region } from "@shared/event-filters";
+import { unitDetails } from "@/firebase";
+import { orphanedSpinEvent } from "@/spin";
 
 export interface RicUnit {
   ric: number;

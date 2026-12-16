@@ -1,4 +1,4 @@
-import { isRegion, type Region } from "../../shared/event-filters";
+import { isRegion, type Region } from "@shared/event-filters";
 
 // Exact fire association labels in the existing RIC directory. A receiver's
 // location and the address in a page don't identify the paged unit's ReCO.

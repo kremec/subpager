@@ -1,6 +1,6 @@
-import { isObject } from "../validation";
-import { createErrorReporter, logInfo } from "../log";
-import type { SpinSync } from "./sync";
+import { isObject } from "@/validation";
+import { createErrorReporter, logInfo } from "@/log";
+import type { SpinSync } from "@/spin/sync";
 
 const report = createErrorReporter("SPIN live");
 const decoder = new TextDecoder();

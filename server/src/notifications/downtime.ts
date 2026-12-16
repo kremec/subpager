@@ -4,14 +4,14 @@ import {
   type Firestore,
   type Transaction,
 } from "firebase-admin/firestore";
-import { queuePushJobs } from "./delivery";
-import type { RadioState } from "../radio";
-import { FirestoreUsers } from "../users";
+import { expirePushJobs, queuePushJobs } from "@/notifications/queue";
+import type { RadioState } from "@/radio";
+import type { FirestoreUsers } from "@/users";
 
 interface ReceptionHealth {
   outageSince: number | null;
   notified: false | "audio" | "offline";
-  pushJobIds: string[];
+  pushJobIds?: string[];
 }
 
 const alerts = {
@@ -30,22 +30,14 @@ const alerts = {
 };
 
 export class ReceptionMonitor {
-  private running?: Promise<void>;
-
   constructor(
     private db: Firestore,
     private users: FirestoreUsers,
     private receiverId: string,
   ) {}
 
-  check(radio?: RadioState, now = Date.now()): Promise<void> {
-    this.running ??= this.update(radio, now).finally(() => {
-      this.running = undefined;
-    });
-    return this.running;
-  }
-
-  private async update(radio: RadioState | undefined, now: number) {
+  async check(radio?: RadioState) {
+    const now = Date.now();
     const health = this.db.collection("receiverHealth");
     const cutoff = Timestamp.fromMillis(now - 300_000);
     await this.db.runTransaction(async (tx) => {
@@ -53,11 +45,8 @@ export class ReceptionMonitor {
       const stale = await tx.get(health.where("lastSeen", "<=", cutoff));
       if (radio) await this.heartbeat(tx, radio, now);
       for (const peer of stale.docs) {
-        if (
-          (radio && peer.id === this.receiverId) ||
-          peer.get("notified") === "offline"
-        )
-          continue;
+        if (radio && peer.id === this.receiverId) continue;
+        if (peer.get("notified") === "offline") continue;
         const outageSince = (peer.get("lastSeen") as Timestamp).toMillis();
         const pushJobIds = this.alert(tx, peer.id, now, "offline");
         if (pushJobIds.length)
@@ -81,16 +70,10 @@ export class ReceptionMonitor {
       return;
     }
     if (healthy) {
-      const ids = previous?.pushJobIds ?? [];
-      if (ids.length) {
-        const jobs = await tx.getAll(
-          ...ids.map((id) => this.db.collection("pushJobs").doc(id)),
-        );
-        // Expire unsent alerts; accepted Expo tickets still retain their receipts.
-        for (const job of jobs)
-          if (job.exists) tx.update(job.ref, { expiresAt: now });
+      if (previous?.notified) {
+        await expirePushJobs(this.db, tx, previous.pushJobIds ?? [], now);
+        this.alert(tx, this.receiverId, now, "recovered");
       }
-      if (previous?.notified) this.alert(tx, this.receiverId, now, "recovered");
       tx.set(ref, {
         lastSeen,
         outageSince: null,
@@ -101,9 +84,9 @@ export class ReceptionMonitor {
     }
     const outageSince = previous?.outageSince ?? now;
     const pushJobIds =
-      now - outageSince < 120_000
-        ? []
-        : this.alert(tx, this.receiverId, now, "audio");
+      now - outageSince >= 120_000
+        ? this.alert(tx, this.receiverId, now, "audio")
+        : [];
     tx.set(ref, {
       lastSeen,
       outageSince,

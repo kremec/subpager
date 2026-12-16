@@ -1,10 +1,10 @@
-import { watchQuery } from "./watch-query";
-import { showsContent, type Region } from "../../shared/event-filters";
+import { watchQuery } from "@/watch-query";
+import { showsContent, type Region } from "@shared/event-filters";
 import type {
   Firestore,
   QueryDocumentSnapshot,
 } from "firebase-admin/firestore";
-import type { PushJob, PushRecipient } from "./notifications/delivery";
+import type { PushJob, PushRecipient } from "@/types/notifications";
 
 type Alert = Pick<PushJob, "body" | "kind" | "region">;
 

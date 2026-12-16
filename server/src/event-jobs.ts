@@ -4,14 +4,14 @@ import {
   type Transaction,
   type DocumentSnapshot,
 } from "firebase-admin/firestore";
-import type { SpinEvent } from "../../shared/events";
-import { extractLocation, type LocationResult } from "./location";
-import { createErrorReporter } from "./log";
-import { OpenAIError, openAIRetry } from "./openai";
-import { eventJob, linkSpinEvent, SPIN_MATCHING_HORIZON } from "./spin";
-import { hasSpinReport } from "./spin/feed";
-import { isSpinCandidate, matchSpinEvent, type SpinPager } from "./spin/match";
-import type { SpinSync } from "./spin/sync";
+import type { SpinEvent } from "@shared/events";
+import { extractLocation } from "@/location";
+import { createErrorReporter } from "@/log";
+import { OpenAIError, openAIRetry } from "@/openai";
+import { eventJob, linkSpinEvent, SPIN_MATCHING_HORIZON } from "@/spin";
+import { hasSpinReport } from "@/spin/feed";
+import { isSpinCandidate, matchSpinEvent, type SpinPager } from "@/spin/match";
+import type { SpinSync } from "@/spin/sync";
 
 export interface EventJob {
   active: boolean;
@@ -31,7 +31,7 @@ interface Claim extends EventJob, SpinPager {
 }
 
 type Result =
-  | LocationResult
+  | { location: string | null }
   | {
       revision: string;
       reports: string[];

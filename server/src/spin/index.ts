@@ -1,11 +1,11 @@
-import type { SpinEvent } from "../../../shared/events";
+import type { SpinEvent } from "@shared/events";
 import {
   FieldValue,
   type DocumentSnapshot,
   type Firestore,
   type Transaction,
 } from "firebase-admin/firestore";
-import { hasSpinReport, publicSpinEvent, spinRevision } from "./feed";
+import { hasSpinReport, publicSpinEvent, spinRevision } from "@/spin/feed";
 
 export const SPIN_MATCHING_HORIZON = 3 * 86_400_000;
 

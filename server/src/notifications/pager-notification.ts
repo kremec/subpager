@@ -1,16 +1,9 @@
 import type { DocumentReference, Transaction } from "firebase-admin/firestore";
-import type { FirestoreUsers } from "../users";
-import { queuePushJobs } from "./delivery";
-import type { PagerReception } from "../../../shared/events";
-import { regionOf, type Region } from "../../../shared/event-filters";
-
-export interface PushSession {
-  id: string;
-  start: number;
-  title: string;
-  rowRegions: Region[];
-  revision: number;
-}
+import type { FirestoreUsers } from "@/users";
+import { queuePushJobs } from "@/notifications/queue";
+import type { PushSession, PagerAlert } from "@/types/notifications";
+import type { PagerReception } from "@shared/events";
+import { regionOf } from "@shared/event-filters";
 
 const notificationBatchMs = 180_000;
 export const notificationTtlMs = 300_000;
@@ -20,17 +13,16 @@ const notificationReplacementDelayMs = 2_000;
 export function notificationBatch(
   receptions: PagerReception[],
   receivedAt: number,
-) {
+): PagerAlert["batch"] {
   let start = -Infinity;
-  for (const reception of receptions) {
-    const at = Date.parse(reception.time);
-    if (at > receivedAt) {
-      if (receivedAt - start <= notificationBatchMs) return "existing";
-      return "earlier";
-    }
-    if (at - start > notificationBatchMs) start = at;
+  for (const { time } of receptions) {
+    const at = Date.parse(time);
+    if (at > receivedAt) return "earlier";
+    if (at - start <= notificationBatchMs) continue;
+    start = at;
+    if (receivedAt - start <= notificationBatchMs) return "existing";
   }
-  return receivedAt - start <= notificationBatchMs ? "existing" : "new";
+  return "new";
 }
 
 const receivedAtFormatter = new Intl.DateTimeFormat("en-GB", {
@@ -46,47 +38,13 @@ function notificationTitle(reception: PagerReception) {
   return `${unit} · ${receivedAtFormatter.format(new Date(reception.time))}`;
 }
 
-// A late upload must not reopen an earlier session or page the same unit twice.
-export function nextPushSession(
-  previous: PushSession | undefined,
-  batch: ReturnType<typeof notificationBatch>,
-  sourceId: string,
-  receptions: PagerReception[],
-  reception: PagerReception,
-): PushSession | undefined {
-  const time = Date.parse(reception.time);
-  if (!previous || time - previous.start > notificationBatchMs) {
-    if (!previous && batch !== "new") return;
-    return {
-      id: sourceId,
-      start: time,
-      title: notificationTitle(reception),
-      rowRegions: [regionOf(reception)],
-      revision: 1,
-    };
-  }
-  // Another receiver may upload the earlier unit last. Only extend this
-  // session backwards if every current row still fits the same window.
-  const start = Math.min(time, previous.start);
-  if (
-    time < previous.start &&
-    (batch !== "earlier" ||
-      Date.parse(receptions.at(-1)!.time) > start + notificationBatchMs)
-  )
-    return;
-
-  const units = new Map<number, PagerReception>();
-  for (const item of receptions) {
-    const elapsed = Date.parse(item.time) - start;
-    if (elapsed < 0 || elapsed > notificationBatchMs) continue;
-    if (item.ric === reception.ric) return;
-    if (!units.has(item.ric)) units.set(item.ric, item);
-  }
-  const rows = [...units.values(), reception].sort((a, b) =>
-    a.time.localeCompare(b.time),
-  );
+function buildSession(
+  id: string,
+  start: number,
+  rows: PagerReception[],
+): PushSession {
   return {
-    id: previous.id,
+    id,
     start,
     title: rows.map(notificationTitle).join("\n"),
     rowRegions: rows.map(regionOf),
@@ -94,15 +52,42 @@ export function nextPushSession(
   };
 }
 
+function nextPushSession(alert: PagerAlert) {
+  const { previous, batch, sourceId, receptions, reception } = alert;
+  const time = Date.parse(reception.time);
+  if (!previous && batch !== "new") return;
+  if (!previous || time > previous.start + notificationBatchMs)
+    return buildSession(sourceId, time, [reception]);
+
+  // A late unit must not pull the latest unit outside the three-minute window.
+  const start = Math.min(time, previous.start);
+  const end = start + notificationBatchMs;
+  if (
+    time < previous.start &&
+    (batch !== "earlier" || Date.parse(receptions.at(-1)!.time) > end)
+  )
+    return;
+
+  // Ingest already sorted the rows. Keep the first call for each unit.
+  const units = new Map<number, PagerReception>();
+  for (const row of receptions) {
+    const at = Date.parse(row.time);
+    if (at < start || at > end) continue;
+    if (!units.has(row.ric)) units.set(row.ric, row);
+    else if (row.ric === reception.ric) return;
+  }
+  return buildSession(previous.id, start, [...units.values()]);
+}
+
 export function queuePagerAlert(
   tx: Transaction,
   users: FirestoreUsers,
   ref: DocumentReference,
-  session: PushSession,
-  reception: PagerReception,
-  body: string,
-  now: number,
+  alert: PagerAlert,
 ) {
+  const session = nextPushSession(alert);
+  if (!session) return;
+  const { reception, body, now } = alert;
   const expiresAt = session.start + notificationTtlMs;
   if (expiresAt <= now) return;
   // Give the first alert a head start when several units arrive together.

@@ -1,5 +1,5 @@
-import { SAMPLE_RATE } from "./audio";
-import { isObject, isPageFunction, isRic } from "../validation";
+import { SAMPLE_RATE } from "@/radio/audio";
+import { isObject, isPageFunction, isRic } from "@/validation";
 export interface Page {
   receivedAt: string;
   ric: number;
