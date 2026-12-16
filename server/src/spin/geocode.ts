@@ -113,8 +113,10 @@ async function lookup(
   text: string,
   signal: AbortSignal,
 ): Promise<SpinAddress[]> {
+  // Allow a note after the address. A lone letter can be a house suffix,
+  // except "v" ("in") introducing a description.
   const match =
-    /(?:^|, *)(([a-z0-9. -]+?) \/?(\d{1,4})([a-z]| [a-z](?=,|$))?)(?=,|$| (?:pri|pred|za|ob|nasproti|na|v) )/.exec(
+    /(?:^|, *)(([a-z0-9. -]+?) \/?(\d{1,4})([a-z]| [a-z](?=,|$))?)(?=,|$| (?:v |(?![a-z]\b|km\b))[a-z. ()-]+$)/.exec(
       text,
     );
   if (!match) return [];
@@ -133,7 +135,7 @@ async function lookup(
   const prefix = before.slice(0, -name.length).trim();
   const context = text
     .replace(match[1]!, prefix)
-    .split(",")
+    .split(/[,()]/)
     .map((s) => s.trim())
     .filter(Boolean);
   const places = " " + context.join(" ") + " ";
