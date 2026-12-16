@@ -41,7 +41,7 @@ const firebase =
 export default {
   name: IS_DEV ? "subpager (DEV)" : "subpager",
   slug: "subpager",
-  version: "0.0.11",
+  version: "0.1.0",
   runtimeVersion: { policy: "fingerprint" },
   updates: { url: `https://u.expo.dev/${projectId}` },
   orientation: "portrait",
