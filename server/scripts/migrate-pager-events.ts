@@ -55,10 +55,7 @@ export async function migratePagerEvents(db: Firestore, apply: boolean) {
     delete event.spinMatchStatus;
     if (event.content) event.content = normalizeContent(event.content);
     if (event.location) event.location = normalizeContent(event.location);
-    if (event.locationAddress)
-      event.locationAddress = normalizeContent(event.locationAddress);
-    if (!event.locationAddress || event.locationAddress === event.location)
-      delete event.locationAddress;
+    delete event.locationAddress;
     const first = event.receptions?.[0];
     if (!event.updatedAt || (!first && !event.deleted))
       throw new Error(`Incomplete message: ${doc.id}`);

@@ -93,7 +93,6 @@ export class EventJobs {
         content: event.get("content"),
         receptions: event.get("receptions"),
         location: event.get("location"),
-        locationAddress: event.get("locationAddress"),
         spinRejectedEventIds: event.get("spinRejectedEventIds"),
       };
     });

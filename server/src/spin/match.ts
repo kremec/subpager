@@ -10,7 +10,6 @@ export interface SpinPager {
   content: string;
   receptions: PagerReception[];
   location?: string | null;
-  locationAddress?: string;
   reviewEventId?: string;
   spinRejectedEventIds?: string[];
 }
@@ -38,20 +37,24 @@ export async function matchSpinEvent(
   const withinWindow = (event: SpinEvent) =>
     Math.abs(minutesFromDispatch(event)) <= partialMinutes;
   // Keep the current link for review even when it is too old for a new provisional match.
-  const candidates = events.filter(
+  const eligible = events.filter(
     (event) =>
       !pager.spinRejectedEventIds?.includes(event.id) &&
       (event.id === currentLinkId ||
         hasSpinReport(event) ||
         withinWindow(event)),
   );
-  if (!candidates.length) return { invalid: false };
-
-  const query = pager.locationAddress ?? pager.location;
-  const addresses =
-    query && candidates.some((event) => !hasSpinReport(event))
-      ? await geocodeSpinAddress(query)
+  const points =
+    pager.location && eligible.some((event) => !hasSpinReport(event))
+      ? await geocodeSpinAddress(pager.location)
       : [];
+  // An outage must not bypass the distance check or block narrative matches.
+  const candidates =
+    points === null
+      ? eligible.filter((event) => hasSpinReport(event))
+      : eligible;
+  if (!candidates.length) return { invalid: false };
+  const addresses = points ?? [];
   const units = pager.receptions.map((row) => row.unitName).filter(Boolean);
   const unitName = [...new Set(units)].join(", ");
   const statuses = currentLinkId
