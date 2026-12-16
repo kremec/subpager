@@ -45,7 +45,7 @@
   "showTestEvents": "Test events (TEST)",
   "showVajaEvents": "Drills (VAJA)",
   "selectedRegionsHint": "These filters apply to all selected regions.",
-  "dispatchRegionsHint": "Each unit belongs to a regional information centre (ReCO).",
+  "dispatchRegionsHint": "Region filters apply only to units with a known ReCO.",
   "dispatchRegions": "Filter by region (ReCO)",
   "regionUnknown": "Unassigned",
   "disableAll": "Disable all",
