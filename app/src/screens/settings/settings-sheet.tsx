@@ -30,7 +30,7 @@ export const SettingsSheet: FC<SettingsSheetProps> = (props) => {
           gap: theme.spacing.lg,
         }}
       >
-        <Typography variant="title">{t("feedAndNotifications")}</Typography>
+        <Typography variant="title">{t("settings")}</Typography>
         <EventSettingsSection />
         <RegionSettingsSection />
         <DeviceIdentity />

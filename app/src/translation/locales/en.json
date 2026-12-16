@@ -40,7 +40,7 @@
   "spinHide": "Hide SPIN report for %{location}",
   "spinOpen": "%{location}: open SPIN event",
   "spinOpenMap": "%{location}: open approximate location",
-  "feedAndNotifications": "Feed and notifications",
+  "settings": "Settings",
   "eventTypes": "Event types",
   "showTestEvents": "Tests",
   "showVajaEvents": "Drills",
