@@ -6,6 +6,7 @@ import {
   type Firestore,
   type Transaction,
 } from "firebase-admin/firestore";
+import { JobQueue } from "@/types/job-queue";
 import { hasSpinReport, publicSpinEvent, spinRevision } from "@/spin/feed";
 
 export const SPIN_MATCHING_HORIZON = 3 * 86_400_000;
@@ -69,7 +70,7 @@ export async function updateSpinReport(
       Date.parse(pagerEvent.get("receptions").at(-1).time) +
       SPIN_MATCHING_HORIZON;
     if (expiresAt > now)
-      tx.set(db.collection("eventJobs").doc(pagerEvent.id), {
+      tx.set(db.collection(JobQueue.EVENT).doc(pagerEvent.id), {
         ...eventJob(expiresAt, report.id),
         // Wait for the corrected catalog instead of paying to recheck the old one.
         ...(previousRevision && { checkedRevision: previousRevision }),
@@ -87,7 +88,7 @@ export async function unlinkSpinEvent(db: Firestore, pagerEventId: string) {
     if (typeof eventId !== "string") return false;
     const expiresAt =
       Date.parse(root.get("receptions").at(-1).time) + SPIN_MATCHING_HORIZON;
-    const jobRef = db.collection("eventJobs").doc(pagerEventId);
+    const jobRef = db.collection(JobQueue.EVENT).doc(pagerEventId);
     await linkSpinEvent(tx, root);
     if (expiresAt > Date.now()) tx.set(jobRef, eventJob(expiresAt));
     else tx.delete(jobRef);

@@ -8,6 +8,7 @@ import {
   type Transaction,
   type Firestore,
 } from "firebase-admin/firestore";
+import { JobQueue } from "@/types/job-queue";
 import { dispatchRegion } from "@/dispatch-region";
 import { FirestoreUsers } from "@/users";
 import type { Config } from "@/types/config";
@@ -157,7 +158,7 @@ export class FirebaseBackend {
       const batch = notificationBatch(receptions, receivedTime);
       const fresh = receivedTime + notificationTtlMs > now;
       const pushSessionRef = this.db.collection("pushSessions").doc(eventId);
-      const jobRef = this.db.collection("eventJobs").doc(eventId);
+      const jobRef = this.db.collection(JobQueue.EVENT).doc(eventId);
       const [job, sessionDoc] = event.exists
         ? await transaction.getAll(jobRef, ...(fresh ? [pushSessionRef] : []))
         : [];

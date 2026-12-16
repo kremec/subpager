@@ -7,6 +7,7 @@ import {
   type Firestore,
   type QueryDocumentSnapshot,
 } from "firebase-admin/firestore";
+import { JobQueue } from "@/types/job-queue";
 import { loadConfig } from "@/config";
 import { FirebaseBackend } from "@/firebase";
 import { normalizeContent, pageKey, pagerDay } from "@/pager-group";
@@ -31,10 +32,10 @@ export async function migratePagerEvents(db: Firestore, apply: boolean) {
     db.collection("pagerEvents").get(),
     db.collection("pagerDays").get(),
     db.collection("users").get(),
-    db.collection("pushJobs").where("active", "==", true).get(),
+    db.collection(JobQueue.PUSH).where("active", "==", true).get(),
     db.collection("locationJobs").where("active", "==", true).get(),
     db.collection("spinJobs").where("active", "==", true).get(),
-    db.collection("eventJobs").get(),
+    db.collection(JobQueue.EVENT).get(),
   ]);
   if (
     !locations.empty ||
@@ -94,7 +95,7 @@ export async function migratePagerEvents(db: Firestore, apply: boolean) {
       "reviewStatus",
     ])
       delete job[field];
-    writes.set(`eventJobs/${doc.id}`, { ...job, leaseUntil: 0 });
+    writes.set(`${JobQueue.EVENT}/${doc.id}`, { ...job, leaseUntil: 0 });
   }
   for (const [day, entries] of byDay)
     writes.set(`pagerDays/${day}`, { entries });

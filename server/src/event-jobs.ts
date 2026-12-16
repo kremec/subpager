@@ -1,4 +1,4 @@
-import type { QueuedJob } from "@/types/job-queue";
+import { JobQueue, type QueuedJob } from "@/types/job-queue";
 import {
   FieldValue,
   type Firestore,
@@ -67,7 +67,7 @@ export class EventJobs {
   }
 
   private async claim(id: string): Promise<EventClaim | undefined> {
-    const ref = this.db.collection("eventJobs").doc(id);
+    const ref = this.db.collection(JobQueue.EVENT).doc(id);
     return this.db.runTransaction(async (tx) => {
       const job = (await tx.get(ref)).data() as EventJob | undefined;
       const now = Date.now();
@@ -159,7 +159,7 @@ export class EventJobs {
     job: EventClaim,
     write: (tx: Transaction, current: DocumentSnapshot) => Promise<void> | void,
   ) {
-    const ref = this.db.collection("eventJobs").doc(job.id);
+    const ref = this.db.collection(JobQueue.EVENT).doc(job.id);
     await this.db.runTransaction(async (tx) => {
       const current = await tx.get(ref);
       if (current.get("claimId") === job.claimId) await write(tx, current);

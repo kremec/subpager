@@ -4,6 +4,7 @@ import {
   type Transaction,
   type DocumentReference,
 } from "firebase-admin/firestore";
+import { JobQueue } from "@/types/job-queue";
 import type { PushJob, ClaimedPush } from "@/types/push-job";
 import type { PushSession } from "@/types/push-session";
 import { PushState } from "@/types/push-recipient";
@@ -14,7 +15,7 @@ export function queuePushJobs(
   notification: Omit<PushJob, "active" | "attempts" | "leaseUntil">,
 ) {
   const { recipients } = notification;
-  const jobs = db.collection("pushJobs");
+  const jobs = db.collection(JobQueue.PUSH);
   const ids: string[] = [];
   for (let offset = 0; offset < recipients.length; offset += 100) {
     const ref = jobs.doc();
@@ -110,7 +111,7 @@ export async function expirePushJobs(
   now: number,
 ) {
   if (!ids.length) return;
-  const jobs = db.collection("pushJobs");
+  const jobs = db.collection(JobQueue.PUSH);
   const snapshots = await tx.getAll(...ids.map((id) => jobs.doc(id)));
   for (const job of snapshots)
     if (job.exists) tx.update(job.ref, { expiresAt: now });

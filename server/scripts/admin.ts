@@ -3,6 +3,7 @@ import {
   FieldValue,
   type Firestore,
 } from "firebase-admin/firestore";
+import { JobQueue } from "@/types/job-queue";
 import type { PagerReception } from "@shared/events";
 import type { RicUnit } from "@/types/ric-unit";
 import { unitDetails } from "@/firebase";
@@ -12,7 +13,7 @@ export async function deleteEvent(db: Firestore, eventId: string) {
   await db.runTransaction(async (transaction) => {
     const [snapshot, pushes] = await Promise.all([
       transaction.get(db.collection("pagerEvents").doc(eventId)),
-      transaction.get(db.collection("pushJobs").where("active", "==", true)),
+      transaction.get(db.collection(JobQueue.PUSH).where("active", "==", true)),
     ]);
     if (!snapshot.exists) throw new Error("Pager event is missing");
     if (snapshot.get("deleted") !== true) {
@@ -31,7 +32,7 @@ export async function deleteEvent(db: Firestore, eventId: string) {
         updatedAt: FieldValue.serverTimestamp(),
       });
     }
-    transaction.delete(db.collection("eventJobs").doc(eventId));
+    transaction.delete(db.collection(JobQueue.EVENT).doc(eventId));
     transaction.delete(db.collection("pushSessions").doc(eventId));
     for (const push of pushes.docs)
       if (push.get("eventId") === eventId) transaction.delete(push.ref);

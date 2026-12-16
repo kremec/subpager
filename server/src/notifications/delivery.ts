@@ -1,4 +1,4 @@
-import type { QueuedJob } from "@/types/job-queue";
+import { JobQueue, type QueuedJob } from "@/types/job-queue";
 import type { Firestore } from "firebase-admin/firestore";
 import type { PushJob, ClaimedPush } from "@/types/push-job";
 import {
@@ -100,7 +100,7 @@ export class PushDelivery {
     if (this.nextSendAt > Date.now())
       await Bun.sleep(this.nextSendAt - Date.now());
 
-    const job = await claimPush(this.db.collection("pushJobs").doc(id));
+    const job = await claimPush(this.db.collection(JobQueue.PUSH).doc(id));
     if (!job) return;
     await this.deliver(job, PushState.PENDING);
     await this.deliver(job, PushState.RECEIPT);

@@ -10,6 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { z } from "zod";
 import { receptionSchema } from "@/types/reception";
 import type { Page } from "@/types/page";
 import { FirebaseInputError, type FirebaseBackend } from "@/firebase";
@@ -35,13 +36,13 @@ export class Outbox {
     }
   }
 
-  private retain(name: string, error: Error) {
+  private retain(name: string, message: string) {
     const reason = name.endsWith(".tmp") ? "incomplete" : "rejected";
     const path = join(this.directory, name);
     const retained = `${path}.${reason}`;
     renameSync(path, retained);
     this.sync();
-    logError(`Outbox reception retained: ${retained} (${error.message})`);
+    logError(`Outbox reception retained: ${retained} (${message})`);
   }
 
   private sync(path = this.directory) {
@@ -57,8 +58,11 @@ export class Outbox {
     const json = readFileSync(join(this.directory, name), "utf8");
     try {
       return receptionSchema.parse(JSON.parse(json));
-    } catch {
-      this.retain(name, new Error("Invalid outbox reception"));
+    } catch (error) {
+      if (error instanceof SyntaxError) return this.retain(name, error.message);
+      if (error instanceof z.ZodError)
+        return this.retain(name, z.prettifyError(error));
+      throw error;
     }
   }
 
@@ -94,7 +98,7 @@ export class Outbox {
       this.sync();
     } catch (error) {
       if (!(error instanceof FirebaseInputError)) throw error;
-      this.retain(name, error);
+      this.retain(name, error.message);
     }
     this.failures = 0;
     this.report(null);
