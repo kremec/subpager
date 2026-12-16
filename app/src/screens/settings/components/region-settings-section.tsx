@@ -18,7 +18,6 @@ export const RegionSettingsSection: FC = () => {
   );
   const disabled = useConnectionStore((state) => !state.registration);
   const savePreference = useConnectionStore((state) => state.savePreference);
-  const allEnabled = disabledRegions.length === 0;
 
   return (
     <SettingsSectionCard
@@ -26,13 +25,15 @@ export const RegionSettingsSection: FC = () => {
       title={t("dispatchRegions")}
       description={t("dispatchRegionsHint")}
       right={
-        <Button
-          variant="ghost"
-          disabled={disabled}
-          onPress={() => void savePreference("allRegions", !allEnabled)}
-        >
-          {allEnabled ? t("disableAll") : t("enableAll")}
-        </Button>
+        disabledRegions.length > 0 && (
+          <Button
+            variant="ghost"
+            disabled={disabled}
+            onPress={() => void savePreference("allRegions", true)}
+          >
+            {t("enableAll")}
+          </Button>
+        )
       }
     >
       <View style={{ gap: theme.spacing.sm }}>
