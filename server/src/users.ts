@@ -4,9 +4,8 @@ import type {
   Firestore,
   QueryDocumentSnapshot,
 } from "firebase-admin/firestore";
-import type { PushJob, PushRecipient } from "@/types/notifications";
-
-type Alert = Pick<PushJob, "body" | "kind" | "region">;
+import type { Alert } from "@/types/push-job";
+import { PushState, type PushRecipient } from "@/types/push-recipient";
 
 // Share one user subscription between ingestion and push authorization.
 export class FirestoreUsers {
@@ -78,7 +77,7 @@ export class FirestoreUsers {
         deviceId: doc.id,
         expoPushToken: token,
         tokenUpdatedAt: doc.updateTime,
-        state: "pending",
+        state: PushState.PENDING,
         nextAttempt,
         attempts: 0,
       });

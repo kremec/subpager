@@ -1,3 +1,4 @@
+import { PageType } from "@/types/page";
 import { loadConfig } from "@/config";
 import { RadioReceiver } from "@/radio";
 import { Outbox } from "@/outbox";
@@ -86,7 +87,7 @@ async function main() {
         if (stopping) return;
         try {
           const sourceId = client.db.collection("pagerEvents").doc().id;
-          if (call.type !== "tone") outbox.save(call, sourceId);
+          if (call.type !== PageType.TONE) outbox.save(call, sourceId);
           logInfo(
             `Received call ${sourceId}; receivedAt=${call.receivedAt}; RIC=${String(call.ric).padStart(7, "0")}; function=${call.function}; type=${call.type}; content=${JSON.stringify(call.content)}`,
           );

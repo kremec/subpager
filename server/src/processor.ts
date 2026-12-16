@@ -1,3 +1,9 @@
+import {
+  JobQueue,
+  type JobWorker,
+  type QueuedJob,
+  type ScheduledJob,
+} from "@/types/job-queue";
 import type { Firestore } from "firebase-admin/firestore";
 import { PushDelivery } from "@/notifications/delivery";
 import { EventJobs } from "@/event-jobs";
@@ -8,19 +14,12 @@ import { watchSpin } from "@/spin/live";
 import { watchQuery } from "@/watch-query";
 
 // One listener and one due timer per queue. No periodic Firestore reads.
-function startQueue<T>(
-  db: Firestore,
-  name: "pushJobs" | "eventJobs",
-  worker: {
-    run(id: string): Promise<void>;
-    next(jobs: (T & { id: string })[]): { id: string; at: number } | undefined;
-  },
-) {
+function startQueue<T>(db: Firestore, name: JobQueue, worker: JobWorker<T>) {
   const report = createErrorReporter(name);
-  let jobs: (T & { id: string })[] | undefined;
+  let jobs: QueuedJob<T>[] | undefined;
   let timer: ReturnType<typeof setTimeout>;
   let running: Promise<void> | undefined;
-  let retry: { id: string; at: number } | undefined;
+  let retry: ScheduledJob | undefined;
 
   const query = db.collection(name).where("active", "==", true);
   const unsubscribe = watchQuery(name, query, (docs) => {
@@ -89,12 +88,12 @@ export function startProcessor(
   users.start();
   const pushes = startQueue(
     db,
-    "pushJobs",
+    JobQueue.PUSH,
     new PushDelivery(db, users, EXPO_ACCESS_TOKEN),
   );
   const events = startQueue(
     db,
-    "eventJobs",
+    JobQueue.EVENT,
     new EventJobs(db, spin, OPENAI_API_KEY),
   );
   spin?.start();

@@ -1,3 +1,4 @@
+import { EventJobState } from "@/types/event-job";
 import type { SpinEvent } from "@shared/events";
 import {
   FieldValue,
@@ -13,7 +14,7 @@ export const SPIN_MATCHING_HORIZON = 3 * 86_400_000;
 export function eventJob(
   expiresAt: number,
   reviewEventId?: string,
-  state: "location" | "waiting" = "waiting",
+  state: EventJobState.LOCATION | EventJobState.WAITING = EventJobState.WAITING,
 ) {
   return {
     active: true,

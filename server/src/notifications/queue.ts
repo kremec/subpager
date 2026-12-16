@@ -4,7 +4,9 @@ import {
   type Transaction,
   type DocumentReference,
 } from "firebase-admin/firestore";
-import type { PushJob, PushSession, ClaimedPush } from "@/types/notifications";
+import type { PushJob, ClaimedPush } from "@/types/push-job";
+import type { PushSession } from "@/types/push-session";
+import { PushState } from "@/types/push-recipient";
 
 export function queuePushJobs(
   db: Firestore,
@@ -42,7 +44,7 @@ export function claimPush(
     if (
       job.pagerSessionId &&
       job.eventId &&
-      job.recipients.some((recipient) => recipient.state === "pending")
+      job.recipients.some((recipient) => recipient.state === PushState.PENDING)
     ) {
       const sessionRef = db.collection("pushSessions").doc(job.eventId);
       const latest = (await tx.get(sessionRef)).data() as
@@ -60,7 +62,7 @@ export async function savePush(job: ClaimedPush) {
   const { ref, recipients, disableTokens } = job;
   const db = ref.firestore;
   const active = recipients.filter(
-    (r) => r.state === "pending" || r.state === "receipt",
+    (r) => r.state === PushState.PENDING || r.state === PushState.RECEIPT,
   );
   const lastError = recipients.find((r) => r.lastError)?.lastError;
   await db.runTransaction(async (tx) => {
@@ -82,7 +84,7 @@ export async function savePush(job: ClaimedPush) {
       }
     }
 
-    if (recipients.every((r) => r.state === "sent")) {
+    if (recipients.every((r) => r.state === PushState.SENT)) {
       tx.delete(ref);
       return;
     }

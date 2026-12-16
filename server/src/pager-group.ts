@@ -1,5 +1,5 @@
 import type { PagerReception } from "@shared/events";
-import type { Page } from "@/radio/decoder";
+import { PageType, type PageBody } from "@/types/page";
 
 export const echoWindowMs = 60_000;
 
@@ -47,13 +47,11 @@ function comparisonText(content: string) {
     .trim();
 }
 
-type PageBody = Pick<Page, "type" | "function" | "content">;
-
 // Only the fields that must agree even for a noisy decode. The full
 // comparison still runs on each candidate before grouping.
 export function pageKey(page: PageBody) {
   const text = comparisonText(page.content);
-  const exact = page.type !== "alpha" || text.length < 50;
+  const exact = page.type !== PageType.ALPHA || text.length < 50;
   return JSON.stringify([
     page.type,
     page.function,
@@ -70,7 +68,7 @@ export function canGroupPages(anchor: PageBody, page: PageBody) {
   // Changed numbers and short instructions are unsafe to match approximately.
   const budget = Math.min(3, Math.floor(Math.min(a.length, b.length) * 0.02));
   if (
-    anchor.type !== "alpha" ||
+    anchor.type !== PageType.ALPHA ||
     budget === 0 ||
     Math.abs(a.length - b.length) > budget ||
     (a.match(/\d+/g) ?? []).join(" ") !== (b.match(/\d+/g) ?? []).join(" ")

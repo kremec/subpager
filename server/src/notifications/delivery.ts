@@ -1,11 +1,12 @@
+import type { QueuedJob } from "@/types/job-queue";
 import type { Firestore } from "firebase-admin/firestore";
-import type {
-  PushJob,
-  PushPhase,
-  PushRecipient,
-  ClaimedPush,
-  ExpoResult,
-} from "@/types/notifications";
+import type { PushJob, ClaimedPush } from "@/types/push-job";
+import {
+  PushState,
+  type PushPhase,
+  type PushRecipient,
+} from "@/types/push-recipient";
+import { ExpoStatus, type ExpoResult } from "@/types/expo-result";
 import { expoResults } from "@/notifications/expo";
 import { claimPush, savePush } from "@/notifications/queue";
 import { createErrorReporter } from "@/log";
@@ -19,7 +20,7 @@ const permanentErrors = [
 ];
 
 function deadline(job: PushJob, recipient: PushRecipient) {
-  return recipient.state === "receipt"
+  return recipient.state === PushState.RECEIPT
     ? recipient.receiptExpiresAt!
     : job.expiresAt;
 }
@@ -29,11 +30,11 @@ function retry(job: PushJob, recipient: PushRecipient, error: string) {
   const expires = deadline(job, recipient);
   recipient.lastError = error;
   if (expires <= now) {
-    recipient.state = "expired";
+    recipient.state = PushState.EXPIRED;
     return;
   }
   // An accepted push can wait for its receipt. A new alert needs seconds.
-  const step = recipient.state === "receipt" ? 60_000 : 1000;
+  const step = recipient.state === PushState.RECEIPT ? 60_000 : 1000;
   const delay = step * Math.min(60, 2 ** (recipient.attempts - 1));
   recipient.nextAttempt = Math.min(now + delay, expires);
 }
@@ -43,21 +44,21 @@ function applyResult(
   recipient: PushRecipient,
   result?: ExpoResult,
 ) {
-  if (result?.status === "error") {
+  if (result?.status === ExpoStatus.ERROR) {
     const error = result.details?.error ?? "Expo notification error";
     if (!permanentErrors.includes(error)) {
-      recipient.state = "pending";
+      recipient.state = PushState.PENDING;
       return retry(job, recipient, error);
     }
-    recipient.state = "failed";
+    recipient.state = PushState.FAILED;
     recipient.lastError = error;
     if (error === "DeviceNotRegistered") job.disableTokens.push(recipient);
     return;
   }
-  if (result?.status !== "ok")
+  if (result?.status !== ExpoStatus.OK)
     return retry(job, recipient, "Expo result not available");
-  if (recipient.state === "receipt") {
-    recipient.state = "sent";
+  if (recipient.state === PushState.RECEIPT) {
+    recipient.state = PushState.SENT;
     delete recipient.lastError;
     return;
   }
@@ -65,7 +66,7 @@ function applyResult(
     return retry(job, recipient, "Expo ticket not available");
 
   const now = Date.now();
-  recipient.state = "receipt";
+  recipient.state = PushState.RECEIPT;
   recipient.ticketId = result.id;
   recipient.nextAttempt = now + 15 * 60_000;
   recipient.receiptExpiresAt = now + 24 * 3_600_000;
@@ -83,7 +84,7 @@ export class PushDelivery {
     private accessToken?: string,
   ) {}
 
-  next(jobs: (PushJob & { id: string })[]) {
+  next(jobs: QueuedJob<PushJob>[]) {
     let next;
     for (const job of jobs) {
       const at = Math.max(job.leaseUntil, job.nextAttempt);
@@ -101,8 +102,8 @@ export class PushDelivery {
 
     const job = await claimPush(this.db.collection("pushJobs").doc(id));
     if (!job) return;
-    await this.deliver(job, "pending");
-    await this.deliver(job, "receipt");
+    await this.deliver(job, PushState.PENDING);
+    await this.deliver(job, PushState.RECEIPT);
     this.pending = job;
     await this.flush();
   }
@@ -113,13 +114,16 @@ export class PushDelivery {
     for (const recipient of job.recipients) {
       if (recipient.state !== phase) continue;
       if (deadline(job, recipient) <= now) {
-        recipient.state = "expired";
+        recipient.state = PushState.EXPIRED;
         continue;
       }
       if (recipient.nextAttempt > now) continue;
       recipient.attempts++;
-      if (phase === "pending" && !this.users.authorized(recipient, job)) {
-        recipient.state = "failed";
+      if (
+        phase === PushState.PENDING &&
+        !this.users.authorized(recipient, job)
+      ) {
+        recipient.state = PushState.FAILED;
         recipient.lastError =
           "Device approval, token or notification preference changed";
         continue;
@@ -138,7 +142,7 @@ export class PushDelivery {
     try {
       if (job.leaseUntil - now < 10_000)
         throw new Error("Push lease is too close to expiry");
-      if (phase === "pending") this.nextSendAt = now + 167;
+      if (phase === PushState.PENDING) this.nextSendAt = now + 167;
       results = await expoResults(
         job,
         due,

@@ -5,25 +5,20 @@ import {
   type Transaction,
 } from "firebase-admin/firestore";
 import { expirePushJobs, queuePushJobs } from "@/notifications/queue";
-import type { RadioState } from "@/radio";
+import { RadioStatus, type RadioState } from "@/types/radio-state";
+import { HealthAlert, type ReceptionHealth } from "@/types/reception-health";
 import type { FirestoreUsers } from "@/users";
 
-interface ReceptionHealth {
-  outageSince: number | null;
-  notified: false | "audio" | "offline";
-  pushJobIds?: string[];
-}
-
 const alerts = {
-  offline: {
+  [HealthAlert.OFFLINE]: {
     title: "Subpager receiver offline",
     body: "No heartbeat for 5 minutes. Check power, internet and the receiver process.",
   },
-  audio: {
+  [HealthAlert.AUDIO]: {
     title: "Subpager reception is down",
     body: "No radio audio for at least 2 minutes. The receiver is retrying automatically. Check the USB receiver.",
   },
-  recovered: {
+  [HealthAlert.RECOVERED]: {
     title: "Subpager reception restored",
     body: "The receiver is online and radio audio has resumed.",
   },
@@ -46,11 +41,15 @@ export class ReceptionMonitor {
       if (radio) await this.heartbeat(tx, radio, now);
       for (const peer of stale.docs) {
         if (radio && peer.id === this.receiverId) continue;
-        if (peer.get("notified") === "offline") continue;
+        if (peer.get("notified") === HealthAlert.OFFLINE) continue;
         const outageSince = (peer.get("lastSeen") as Timestamp).toMillis();
-        const pushJobIds = this.alert(tx, peer.id, now, "offline");
+        const pushJobIds = this.alert(tx, peer.id, now, HealthAlert.OFFLINE);
         if (pushJobIds.length)
-          tx.update(peer.ref, { outageSince, notified: "offline", pushJobIds });
+          tx.update(peer.ref, {
+            outageSince,
+            notified: HealthAlert.OFFLINE,
+            pushJobIds,
+          });
       }
     });
   }
@@ -61,7 +60,7 @@ export class ReceptionMonitor {
     const lastSeen = FieldValue.serverTimestamp();
     // Silence between calls is normal. Check incoming audio, not pager traffic.
     const healthy =
-      radio.state === "running" &&
+      radio.state === RadioStatus.RUNNING &&
       radio.lastAudioAt !== null &&
       now - Date.parse(radio.lastAudioAt) < 30_000;
     // Keep an outstanding recovery until we have a current maintainer roster.
@@ -72,7 +71,7 @@ export class ReceptionMonitor {
     if (healthy) {
       if (previous?.notified) {
         await expirePushJobs(this.db, tx, previous.pushJobIds ?? [], now);
-        this.alert(tx, this.receiverId, now, "recovered");
+        this.alert(tx, this.receiverId, now, HealthAlert.RECOVERED);
       }
       tx.set(ref, {
         lastSeen,
@@ -85,23 +84,18 @@ export class ReceptionMonitor {
     const outageSince = previous?.outageSince ?? now;
     const pushJobIds =
       now - outageSince >= 120_000
-        ? this.alert(tx, this.receiverId, now, "audio")
+        ? this.alert(tx, this.receiverId, now, HealthAlert.AUDIO)
         : [];
     tx.set(ref, {
       lastSeen,
       outageSince,
-      notified: pushJobIds.length ? "audio" : false,
+      notified: pushJobIds.length ? HealthAlert.AUDIO : false,
       pushJobIds,
       error: radio.error,
     });
   }
 
-  private alert(
-    tx: Transaction,
-    id: string,
-    now: number,
-    cause: keyof typeof alerts,
-  ) {
+  private alert(tx: Transaction, id: string, now: number, cause: HealthAlert) {
     if (!this.users.isConnected) return [];
     const { title, body } = alerts[cause];
     return queuePushJobs(this.db, tx, {

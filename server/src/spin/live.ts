@@ -1,3 +1,4 @@
+import { HubPhase, type HubFrame } from "@/types/hub-frame";
 import { isObject } from "@/validation";
 import { createErrorReporter, logInfo } from "@/log";
 import type { SpinSync } from "@/spin/sync";
@@ -5,15 +6,6 @@ import type { SpinSync } from "@/spin/sync";
 const report = createErrorReporter("SPIN live");
 const decoder = new TextDecoder();
 const separator = "\x1e";
-
-interface HubFrame {
-  type?: number;
-  target?: string;
-  invocationId?: string;
-  error?: unknown;
-  result?: unknown;
-  arguments?: { lokacijaId?: number | string }[];
-}
 
 function incidentIds(message: HubFrame) {
   const ids = new Set<string>();
@@ -66,8 +58,7 @@ function subscribe(
 ) {
   socket.binaryType = "arraybuffer";
   let buffer = "";
-  let phase: "handshake" | "connection" | "subscription" | "ready" =
-    "handshake";
+  let phase = HubPhase.HANDSHAKE;
   let lastReceived = Date.now();
   let heartbeat: ReturnType<typeof setInterval> | undefined;
   const timeout = setTimeout(() => fail("Subscription timed out"), 10_000);
@@ -96,11 +87,11 @@ function subscribe(
 
   function receive(message: HubFrame) {
     if (message.type === 7) return fail("Server closed the connection");
-    if (phase === "ready") {
+    if (phase === HubPhase.READY) {
       for (const id of incidentIds(message)) sync.notify(id);
       return;
     }
-    if (phase === "handshake") {
+    if (phase === HubPhase.HANDSHAKE) {
       if (message.error || message.type !== undefined)
         return fail("Handshake rejected");
       heartbeat = setInterval(() => {
@@ -108,7 +99,7 @@ function subscribe(
           return fail("Server stopped responding");
         send({ type: 6 });
       }, 15_000);
-      phase = "connection";
+      phase = HubPhase.CONNECTION;
       timeout.refresh();
       send({
         type: 1,
@@ -119,10 +110,10 @@ function subscribe(
       return;
     }
     if (message.type !== 3 || message.invocationId !== phase) return;
-    if (phase === "connection") {
+    if (phase === HubPhase.CONNECTION) {
       if (message.error || typeof message.result !== "string")
         return fail("Connection check rejected");
-      phase = "subscription";
+      phase = HubPhase.SUBSCRIPTION;
       timeout.refresh();
       send({
         type: 1,
@@ -135,7 +126,7 @@ function subscribe(
     if (message.error || message.result != null)
       return fail("Subscription rejected");
     clearTimeout(timeout);
-    phase = "ready";
+    phase = HubPhase.READY;
     report(null);
     logInfo(`SPIN live subscribed to public group ${groupId}`);
     sync.recover();

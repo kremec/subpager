@@ -1,15 +1,8 @@
-import type { SpinEvent } from "@shared/events";
+import type { StoredSpinEvent } from "@/types/stored-spin-event";
 import { mkdir, open, readFile, rename } from "node:fs/promises";
 import { dirname } from "node:path";
 import { logError } from "@/log";
 import { isObject } from "@/validation";
-
-export interface StoredSpinEvent extends SpinEvent {
-  nextDetailAt: number;
-  rssRevision?: string;
-  observedAt?: number;
-  descriptionAt?: number;
-}
 
 async function readCache<T>(path: string): Promise<T[]> {
   try {

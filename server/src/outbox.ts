@@ -10,37 +10,10 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { isObject, isPageFunction, isRic } from "@/validation";
-import type { Page } from "@/radio/decoder";
+import { receptionSchema } from "@/types/reception";
+import type { Page } from "@/types/page";
 import { FirebaseInputError, type FirebaseBackend } from "@/firebase";
 import { createErrorReporter, logError } from "@/log";
-
-function isReceptionId(id: string) {
-  return /^(?:[A-Za-z0-9]{20}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/i.test(
-    id,
-  );
-}
-
-export interface Reception extends Page {
-  sourceId: string;
-}
-
-function parseReception(value: unknown): Reception | undefined {
-  if (!isObject(value)) return;
-  const { sourceId, receivedAt, ric, function: fn, type, content } = value;
-  if (
-    typeof sourceId !== "string" ||
-    !isReceptionId(sourceId) ||
-    typeof receivedAt !== "string" ||
-    !Number.isFinite(Date.parse(receivedAt)) ||
-    !isRic(ric) ||
-    !isPageFunction(fn) ||
-    (type !== "alpha" && type !== "numeric" && type !== "tone") ||
-    typeof content !== "string"
-  )
-    return;
-  return { sourceId, receivedAt, ric, function: fn, type, content };
-}
 
 export class Outbox {
   private report = createErrorReporter("Firestore sync");
@@ -83,13 +56,9 @@ export class Outbox {
   private read(name: string) {
     const json = readFileSync(join(this.directory, name), "utf8");
     try {
-      const reception = parseReception(JSON.parse(json));
-      if (!reception) throw new TypeError("Invalid outbox reception");
-      return reception;
-    } catch (error) {
-      if (!(error instanceof SyntaxError || error instanceof TypeError))
-        throw error;
-      this.retain(name, error);
+      return receptionSchema.parse(JSON.parse(json));
+    } catch {
+      this.retain(name, new Error("Invalid outbox reception"));
     }
   }
 

@@ -1,13 +1,11 @@
-import { isRegion } from "@shared/event-filters";
+import { ricUnitSchema } from "@/types/ric-unit";
 import { initConfig, loadConfig } from "@/config";
 import { FirebaseBackend } from "@/firebase";
 import {
   deleteEvent,
   refreshEventUnitNames,
   syncRicUnits,
-  type RicUnit,
 } from "@scripts/admin";
-import { isObject, isRic } from "@/validation";
 import { unlinkSpinEvent } from "@/spin";
 
 async function withFirebase<T>(run: (client: FirebaseBackend) => Promise<T>) {
@@ -20,22 +18,7 @@ async function withFirebase<T>(run: (client: FirebaseBackend) => Promise<T>) {
 }
 
 async function readUnits(path: string) {
-  const value: unknown = await Bun.file(path).json();
-  if (
-    !Array.isArray(value) ||
-    value.some(
-      (unit) =>
-        !isObject(unit) ||
-        !isRic(unit.ric) ||
-        typeof unit.unitName !== "string" ||
-        !unit.unitName.trim() ||
-        (unit.region !== undefined && !isRegion(unit.region)),
-    )
-  )
-    throw new Error(
-      "Mappings must be an array of {ric, unitName, region?} with valid ReCO names",
-    );
-  const units = value as RicUnit[];
+  const units = ricUnitSchema.array().parse(await Bun.file(path).json());
   if (new Set(units.map((unit) => unit.ric)).size !== units.length)
     throw new Error("Mappings contain duplicate RICs");
   return units;

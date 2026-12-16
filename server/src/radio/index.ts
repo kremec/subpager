@@ -14,33 +14,10 @@ import {
 } from "@/radio/audio";
 import { CaptureWindow, PcmRing, secondsToBytes } from "@/radio/clip";
 import { multimonArgs, parseDecoderLine, rtlFmArgs } from "@/radio/decoder";
-import type { Page, RadioConfig } from "@/radio/decoder";
-
-export interface ClipConfig {
-  enabled: boolean;
-  directory: string;
-  preSeconds: number;
-  postSeconds: number;
-}
-
-export interface RadioState {
-  state: "stopped" | "starting" | "running" | "restarting";
-  error: string | null;
-  lastAudioAt: string | null;
-  restartCount: number;
-}
-
-interface ReceiverOptions extends RadioConfig {
-  recoverUsb?: () => Promise<void>;
-  clips: ClipConfig;
-  onCall: (call: Page) => void;
-}
-
-interface PendingClip {
-  capture: CaptureWindow;
-  calls: Page[];
-  startedAt: string;
-}
+import type { Page } from "@/types/page";
+import type { PendingClip } from "@/types/pending-clip";
+import type { ReceiverOptions } from "@/types/receiver-options";
+import { RadioStatus, type RadioState } from "@/types/radio-state";
 
 const RTL_STARTUP_LINE =
   /^(?:Found \d+ device\(s\):|\s+\d+: .+|Using device \d+: .+|Found .+ tuner|Tuner gain set to (?:automatic|[-\d.]+ dB)\.|Tuned to \d+ Hz\.|Oversampling (?:input|output) by: \d+x\.|Buffer size: [\d.]+ms|Exact sample rate is: [\d.]+ Hz|Sampling at \d+ S\/s\.|Output at \d+ Hz\.)$/;
@@ -72,7 +49,7 @@ export class RadioReceiver {
   private fileQueue: Promise<void> = Promise.resolve();
   private queuedClips = 0;
   private state: RadioState = {
-    state: "stopped",
+    state: RadioStatus.STOPPED,
     error: null,
     lastAudioAt: null,
     restartCount: 0,
@@ -106,7 +83,7 @@ export class RadioReceiver {
       } catch (error) {
         if (signal.aborted) break;
         if (initial) throw error;
-        this.state.state = "restarting";
+        this.state.state = RadioStatus.RESTARTING;
         this.state.error =
           error instanceof Error ? error.message : String(error);
         this.report(this.state.error);
@@ -120,7 +97,7 @@ export class RadioReceiver {
   private async listen(started: () => void) {
     const { signal } = this.shutdown;
     const { clips } = this.options;
-    this.state.state = "starting";
+    this.state.state = RadioStatus.STARTING;
     this.state.error = null;
     this.state.lastAudioAt = null;
     this.ring = new PcmRing(
@@ -176,7 +153,7 @@ export class RadioReceiver {
         );
       }
       await Promise.all([once(decoder, "spawn"), once(rtl, "spawn")]);
-      this.state.state = "running";
+      this.state.state = RadioStatus.RUNNING;
       started();
       const reason = await done.promise;
       if (reason) throw new Error(reason);
@@ -286,6 +263,6 @@ export class RadioReceiver {
     this.shutdown.abort();
     await this.running;
     await this.fileQueue;
-    this.state.state = "stopped";
+    this.state.state = RadioStatus.STOPPED;
   }
 }

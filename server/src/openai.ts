@@ -1,3 +1,5 @@
+import { z } from "zod";
+import type { OpenAIRequest } from "@/types/openai-request";
 import { logInfo } from "@/log";
 import { isObject } from "@/validation";
 
@@ -53,18 +55,11 @@ function readOpenAIResponse(payload: unknown): string {
   return texts[0]!;
 }
 
-interface OpenAIRequest {
-  key: string;
-  instructions: string;
-  data: object;
-  name: string;
-  properties: Record<string, object>;
-  maxOutputTokens?: number;
-}
-
-export async function requestOpenAI(options: OpenAIRequest) {
-  const { key, instructions, data, name, properties, maxOutputTokens } =
-    options;
+export async function requestOpenAI<T extends z.ZodObject>(
+  options: OpenAIRequest<T>,
+): Promise<z.output<T>> {
+  const { key, instructions, data, name, schema, maxOutputTokens } = options;
+  const { $schema: _, ...jsonSchema } = z.toJSONSchema(schema);
   const response = await fetch("https://api.openai.com/v1/responses", {
     method: "POST",
     headers: {
@@ -82,12 +77,7 @@ export async function requestOpenAI(options: OpenAIRequest) {
           type: "json_schema",
           name,
           strict: true,
-          schema: {
-            type: "object",
-            properties,
-            required: Object.keys(properties),
-            additionalProperties: false,
-          },
+          schema: jsonSchema,
         },
       },
       max_output_tokens: maxOutputTokens,
@@ -105,7 +95,5 @@ export async function requestOpenAI(options: OpenAIRequest) {
     logInfo(
       `OpenAI ${name} usage; model=${model}; usage=${JSON.stringify(payload.usage)}`,
     );
-  const result: unknown = JSON.parse(readOpenAIResponse(payload));
-  if (!isObject(result)) throw new Error("Expected an OpenAI result object");
-  return result;
+  return schema.parse(JSON.parse(readOpenAIResponse(payload)));
 }

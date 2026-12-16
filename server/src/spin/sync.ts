@@ -1,10 +1,8 @@
+import type { SpinRegions, SpinReport } from "@/types/spin-catalog";
+import type { SpinNotice } from "@/types/spin-notice";
+import type { StoredSpinEvent } from "@/types/stored-spin-event";
 import type { SpinEvent } from "@shared/events";
-import {
-  readEvents,
-  readNotices,
-  writeCache,
-  type StoredSpinEvent,
-} from "@/spin/cache";
+import { readEvents, readNotices, writeCache } from "@/spin/cache";
 import type { Firestore } from "firebase-admin/firestore";
 import { createErrorReporter } from "@/log";
 import { SPIN_MATCHING_HORIZON, updateSpinReport } from "@/spin";
@@ -20,25 +18,19 @@ import {
 const hour = 3_600_000;
 const retry = 300_000;
 
-interface Notice {
-  due: number;
-  attempts: number;
-  expiresAt: number;
-}
-
 export class SpinSync {
   private archived = new Map<string, StoredSpinEvent>();
   private municipalities = new Set<string>();
   private timer: ReturnType<typeof setTimeout> | undefined;
   private running: Promise<void> | undefined;
 
-  private notices = new Map<string, Notice>();
+  private notices = new Map<string, SpinNotice>();
   private pollAt = 0;
   private recoverAll = false;
   private changed = true;
   private abort = new AbortController();
   private report = createErrorReporter("SPIN sync");
-  reports: { event: SpinEvent; hash: string }[] = [];
+  reports: SpinReport[] = [];
   revision = "";
 
   constructor(
@@ -148,7 +140,10 @@ export class SpinSync {
     return failure;
   }
 
-  private async refreshDetails(ids: Set<string>, batch: Map<string, Notice>) {
+  private async refreshDetails(
+    ids: Set<string>,
+    batch: Map<string, SpinNotice>,
+  ) {
     let failure: unknown;
     for (const id of ids) {
       if (this.abort.signal.aborted) return;
@@ -244,8 +239,7 @@ export class SpinSync {
     const response = await this.get(
       "https://spin3.sos112.si/api/javno/odObmocje",
     );
-    const { value }: { value: { items: { naziv: string }[] }[] } =
-      await response.json();
+    const { value }: SpinRegions = await response.json();
     const municipalities = new Set(
       value
         .flatMap((region) => region.items.map((item) => item.naziv.trim()))

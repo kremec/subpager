@@ -1,48 +1,27 @@
+import type { QueuedJob } from "@/types/job-queue";
 import {
   FieldValue,
   type Firestore,
   type Transaction,
   type DocumentSnapshot,
 } from "firebase-admin/firestore";
-import type { SpinEvent } from "@shared/events";
+import {
+  EventJobState,
+  type EventJob,
+  type EventClaim,
+  type EventResult,
+} from "@/types/event-job";
 import { extractLocation } from "@/location";
 import { createErrorReporter } from "@/log";
 import { OpenAIError, openAIRetry } from "@/openai";
 import { eventJob, linkSpinEvent, SPIN_MATCHING_HORIZON } from "@/spin";
 import { hasSpinReport } from "@/spin/feed";
-import { isSpinCandidate, matchSpinEvent, type SpinPager } from "@/spin/match";
+import { isSpinCandidate, matchSpinEvent } from "@/spin/match";
 import type { SpinSync } from "@/spin/sync";
-
-export interface EventJob {
-  active: boolean;
-  state: "location" | "lookup" | "waiting" | "failed";
-  expiresAt: number;
-  nextAttempt: number;
-  leaseUntil: number;
-  failures: number;
-  reviewEventId?: string;
-  checkedRevision?: string;
-  checkedReports?: string[];
-  lastError?: string;
-}
-
-interface Claim extends EventJob, SpinPager {
-  claimId: string;
-}
-
-type Result =
-  | { location: string | null }
-  | {
-      revision: string;
-      reports: string[];
-      match?: SpinEvent;
-      invalid: boolean;
-      deferred?: boolean;
-    };
 
 export class EventJobs {
   private pausedUntil = 0;
-  private pending?: { job: Claim; result: Result };
+  private pending?: { job: EventClaim; result: EventResult };
   private report = createErrorReporter("Event processing");
 
   constructor(
@@ -51,16 +30,18 @@ export class EventJobs {
     private key = "",
   ) {}
 
-  next(jobs: (EventJob & { id: string })[]) {
+  next(jobs: QueuedJob<EventJob>[]) {
     let next;
     const now = Date.now();
     for (const job of jobs) {
       let at = this.canRun(job)
         ? Math.max(this.pausedUntil, job.nextAttempt)
         : Infinity;
-      if (job.state !== "location") at = Math.min(at, job.expiresAt);
+      if (job.state !== EventJobState.LOCATION)
+        at = Math.min(at, job.expiresAt);
       at = Math.max(at, job.leaseUntil);
-      if (job.state === "location" && at <= now) return { id: job.id, at };
+      if (job.state === EventJobState.LOCATION && at <= now)
+        return { id: job.id, at };
       if (at < (next?.at ?? Infinity)) next = { id: job.id, at };
     }
     return next;
@@ -68,10 +49,13 @@ export class EventJobs {
 
   canRun(job: EventJob) {
     if (!this.key) return false;
-    if (job.state === "location") return true;
+    if (job.state === EventJobState.LOCATION) return true;
     const catalog = this.catalog;
     if (!catalog) return false;
-    if (job.state === "waiting" && job.checkedRevision === catalog.revision)
+    if (
+      job.state === EventJobState.WAITING &&
+      job.checkedRevision === catalog.revision
+    )
       return false;
     const checked = new Set(job.checkedReports);
     const dispatch = job.expiresAt - SPIN_MATCHING_HORIZON;
@@ -82,13 +66,13 @@ export class EventJobs {
     );
   }
 
-  private async claim(id: string): Promise<Claim | undefined> {
+  private async claim(id: string): Promise<EventClaim | undefined> {
     const ref = this.db.collection("eventJobs").doc(id);
     return this.db.runTransaction(async (tx) => {
       const job = (await tx.get(ref)).data() as EventJob | undefined;
       const now = Date.now();
       if (!job?.active || job.leaseUntil > now) return;
-      if (job.state !== "location" && job.expiresAt <= now) {
+      if (job.state !== EventJobState.LOCATION && job.expiresAt <= now) {
         tx.delete(ref);
         return;
       }
@@ -125,9 +109,9 @@ export class EventJobs {
     const retry = openAIRetry(job.failures, error);
     const lastError = error instanceof Error ? error.message : String(error);
     // A bad extraction must not permanently prevent matching the original text.
-    if (job.state === "location" && !retry.active)
+    if (job.state === EventJobState.LOCATION && !retry.active)
       return {
-        state: "waiting",
+        state: EventJobState.WAITING,
         failures: 0,
         leaseUntil: 0,
         nextAttempt: Date.now(),
@@ -136,13 +120,13 @@ export class EventJobs {
       };
     return {
       ...retry,
-      state: retry.active ? job.state : "failed",
+      state: retry.active ? job.state : EventJobState.FAILED,
       lastError,
       claimId: FieldValue.delete(),
     };
   }
 
-  private async match(job: Claim): Promise<Result> {
+  private async match(job: EventClaim): Promise<EventResult> {
     const { reports, revision } = this.catalog!;
     const checked = new Set(job.checkedReports);
     const skipNarratives = reports.every(
@@ -154,7 +138,7 @@ export class EventJobs {
       this.key,
       skipNarratives,
     );
-    const deferred = decision.deferred && job.state !== "lookup";
+    const deferred = decision.deferred && job.state !== EventJobState.LOOKUP;
     // A later unit can bring a previously excluded report into the window.
     const dispatch = Date.parse(job.receptions.at(-1)!.time);
     const evaluated = reports.filter(({ event }) => {
@@ -172,7 +156,7 @@ export class EventJobs {
 
   // Commit only while we still own this claim. Requeues and deletions invalidate it.
   private async commit(
-    job: Claim,
+    job: EventClaim,
     write: (tx: Transaction, current: DocumentSnapshot) => Promise<void> | void,
   ) {
     const ref = this.db.collection("eventJobs").doc(job.id);
@@ -223,7 +207,7 @@ export class EventJobs {
         tx.set(current.ref, {
           ...eventJob(expiresAt, link),
           // Retry a failed lookup once without paying to reassess the same narratives.
-          state: result.deferred ? "lookup" : "waiting",
+          state: result.deferred ? EventJobState.LOOKUP : EventJobState.WAITING,
           nextAttempt: Date.now() + (result.deferred ? 60_000 : 0),
           ...(expiresAt === job.expiresAt && {
             checkedRevision: result.revision,
@@ -243,7 +227,7 @@ export class EventJobs {
     if (!job) return;
     try {
       const result =
-        job.state === "location"
+        job.state === EventJobState.LOCATION
           ? await extractLocation(job.content, this.key)
           : await this.match(job);
       this.pending = { job, result };

@@ -1,11 +1,12 @@
 import { showsContent } from "@shared/event-filters";
 import type { FirestoreUsers } from "@/users";
-import type {
-  ClaimedPush,
-  PushRecipient,
-  ExpoResult,
-  PushPhase,
-} from "@/types/notifications";
+import type { ClaimedPush } from "@/types/push-job";
+import {
+  PushState,
+  type PushPhase,
+  type PushRecipient,
+} from "@/types/push-recipient";
+import type { ExpoResult } from "@/types/expo-result";
 
 function message(
   job: ClaimedPush,
@@ -101,7 +102,7 @@ export async function expoResults(
   users: FirestoreUsers,
   accessToken?: string,
 ): Promise<(ExpoResult | undefined)[]> {
-  if (state === "pending") {
+  if (state === PushState.PENDING) {
     const messages = recipients.map((recipient) =>
       message(job, recipient, users),
     );

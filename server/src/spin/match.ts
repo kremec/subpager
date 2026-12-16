@@ -1,17 +1,10 @@
-import type { PagerReception, SpinEvent } from "@shared/events";
+import { spinDecisionSchema, SpinLinkStatus } from "@/types/spin-decision";
+import type { SpinPager } from "@/types/spin-pager";
+import type { SpinEvent } from "@shared/events";
 import { requestOpenAI } from "@/openai";
 import { logInfo } from "@/log";
 import { hasSpinReport } from "@/spin/feed";
 import { geocodeSpinAddress, spinDistanceMetres } from "@/spin/geocode";
-
-export interface SpinPager {
-  id: string;
-  content: string;
-  receptions: PagerReception[];
-  location?: string | null;
-  reviewEventId?: string;
-  spinRejectedEventIds?: string[];
-}
 
 // SPIN publishes approximate coordinates. Early links remain provisional.
 const partialDistanceMetres = 300;
@@ -67,10 +60,6 @@ export async function matchSpinEvent(
   const addresses = points ?? [];
   const units = pager.receptions.map((row) => row.unitName).filter(Boolean);
   const unitName = [...new Set(units)].join(", ");
-  const statuses = currentLinkId
-    ? ["valid", "invalid", "uncertain"]
-    : ["absent"];
-  const addressIndices = [...addresses.keys(), null];
   const value = await requestOpenAI({
     key,
     maxOutputTokens: 1024,
@@ -96,31 +85,13 @@ export async function matchSpinEvent(
       })),
     },
     name: "pager_spin_incident",
-    properties: {
-      incidentId: {
-        type: ["string", "null"],
-        enum: [...candidates.map((event) => event.id), null],
-      },
-      addressIndex: { type: ["integer", "null"], enum: addressIndices },
-      currentLinkStatus: { type: "string", enum: statuses },
-    },
+    schema: spinDecisionSchema(candidates, addresses.length, currentLinkId),
   });
-  if (
-    typeof value.currentLinkStatus !== "string" ||
-    !statuses.includes(value.currentLinkStatus) ||
-    (value.addressIndex !== null &&
-      (typeof value.addressIndex !== "number" ||
-        !addressIndices.includes(value.addressIndex)))
-  )
-    throw new Error("Invalid SPIN match decision");
-
   const chosen = candidates.find((event) => event.id === value.incidentId);
-  if (value.incidentId !== null && !chosen)
-    throw new Error("Invalid SPIN match decision");
 
   // A missing report is not evidence that an existing link was wrong.
   const invalid =
-    value.currentLinkStatus === "invalid" &&
+    value.currentLinkStatus === SpinLinkStatus.INVALID &&
     candidates.some((event) => event.id === currentLinkId);
   if (invalid && chosen?.id === currentLinkId)
     throw new Error("Rejected SPIN link cannot be selected again");

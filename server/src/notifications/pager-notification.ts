@@ -1,7 +1,8 @@
 import type { DocumentReference, Transaction } from "firebase-admin/firestore";
 import type { FirestoreUsers } from "@/users";
 import { queuePushJobs } from "@/notifications/queue";
-import type { PushSession, PagerAlert } from "@/types/notifications";
+import type { PushSession } from "@/types/push-session";
+import { NotificationBatch, type PagerAlert } from "@/types/pager-alert";
 import type { PagerReception } from "@shared/events";
 import { regionOf } from "@shared/event-filters";
 
@@ -13,16 +14,17 @@ const notificationReplacementDelayMs = 2_000;
 export function notificationBatch(
   receptions: PagerReception[],
   receivedAt: number,
-): PagerAlert["batch"] {
+): NotificationBatch {
   let start = -Infinity;
   for (const { time } of receptions) {
     const at = Date.parse(time);
-    if (at > receivedAt) return "earlier";
+    if (at > receivedAt) return NotificationBatch.EARLIER;
     if (at - start <= notificationBatchMs) continue;
     start = at;
-    if (receivedAt - start <= notificationBatchMs) return "existing";
+    if (receivedAt - start <= notificationBatchMs)
+      return NotificationBatch.EXISTING;
   }
-  return "new";
+  return NotificationBatch.NEW;
 }
 
 const receivedAtFormatter = new Intl.DateTimeFormat("en-GB", {
@@ -55,7 +57,7 @@ function buildSession(
 function nextPushSession(alert: PagerAlert) {
   const { previous, batch, sourceId, receptions, reception } = alert;
   const time = Date.parse(reception.time);
-  if (!previous && batch !== "new") return;
+  if (!previous && batch !== NotificationBatch.NEW) return;
   if (!previous || time > previous.start + notificationBatchMs)
     return buildSession(sourceId, time, [reception]);
 
@@ -64,7 +66,8 @@ function nextPushSession(alert: PagerAlert) {
   const end = start + notificationBatchMs;
   if (
     time < previous.start &&
-    (batch !== "earlier" || Date.parse(receptions.at(-1)!.time) > end)
+    (batch !== NotificationBatch.EARLIER ||
+      Date.parse(receptions.at(-1)!.time) > end)
   )
     return;
 

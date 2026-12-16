@@ -4,15 +4,9 @@ import {
   type Firestore,
 } from "firebase-admin/firestore";
 import type { PagerReception } from "@shared/events";
-import type { Region } from "@shared/event-filters";
+import type { RicUnit } from "@/types/ric-unit";
 import { unitDetails } from "@/firebase";
 import { orphanedSpinEvent } from "@/spin";
-
-export interface RicUnit {
-  ric: number;
-  unitName: string;
-  region?: Region;
-}
 
 export async function deleteEvent(db: Firestore, eventId: string) {
   await db.runTransaction(async (transaction) => {

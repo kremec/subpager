@@ -1,3 +1,4 @@
+import { EventJobState } from "@/types/event-job";
 import type { PagerReception } from "@shared/events";
 import { cert, initializeApp, type ServiceAccount } from "firebase-admin/app";
 import {
@@ -9,16 +10,18 @@ import {
 } from "firebase-admin/firestore";
 import { dispatchRegion } from "@/dispatch-region";
 import { FirestoreUsers } from "@/users";
-import type { Config } from "@/config";
+import type { Config } from "@/types/config";
 import {
   notificationBatch,
   queuePagerAlert,
   notificationTtlMs,
 } from "@/notifications/pager-notification";
-import type { PushSession } from "@/types/notifications";
-import type { Reception } from "@/outbox";
+import type { PushSession } from "@/types/push-session";
+import { NotificationBatch } from "@/types/pager-alert";
+import type { Reception } from "@/types/reception";
 import { isObject } from "@/validation";
-import type { Page } from "@/radio/decoder";
+import { PageType } from "@/types/page";
+import type { PagerEvent } from "@/types/pager-event";
 import { eventJob, SPIN_MATCHING_HORIZON } from "@/spin";
 import {
   canGroupPages,
@@ -28,10 +31,6 @@ import {
   pageKey,
   pagerDay,
 } from "@/pager-group";
-
-interface PagerEvent extends Omit<Page, "ric" | "receivedAt"> {
-  receptions: PagerReception[];
-}
 
 export function unitDetails(unit: DocumentSnapshot) {
   const name: unknown = unit.get("unitName");
@@ -145,7 +144,7 @@ export class FirebaseBackend {
   }
 
   async ingest(page: Reception) {
-    if (page.type === "tone") return;
+    if (page.type === PageType.TONE) return;
     const content = normalizeContent(page.content);
     await this.users.ready();
     const now = Date.now();
@@ -166,13 +165,17 @@ export class FirebaseBackend {
       // Keep the matching window anchored to the latest unit, even if an
       // earlier reception arrived late. Preserve any location work in flight.
       const matchUntil = receivedTime + SPIN_MATCHING_HORIZON;
-      if (content && batch === "new" && job?.get("state") !== "location")
+      if (
+        content &&
+        batch === NotificationBatch.NEW &&
+        job?.get("state") !== EventJobState.LOCATION
+      )
         transaction.set(
           jobRef,
           eventJob(
             matchUntil,
             event.get("spinEvent.id"),
-            event.exists ? "waiting" : "location",
+            event.exists ? EventJobState.WAITING : EventJobState.LOCATION,
           ),
         );
       else if (job?.exists && matchUntil > job.get("expiresAt"))

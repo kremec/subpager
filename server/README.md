@@ -1,6 +1,6 @@
 # Subpager server
 
-Receive Slovenian POCSAG pages with a Nooelec NESDR SMArt. This Bun/TypeScript process decodes radio pages, keeps unsent pages in a small filesystem outbox and commits them to Firestore. Firebase Auth provides anonymous identities. Firestore owns event history, device approval and durable push and event jobs; this process uploads events and handles those jobs independently. There is no receiver database or HTTP API. `rtl_fm` demodulates FM and pinned `multimon-ng 1.6.1` decodes POCSAG. Runtime dependencies are the Firebase Admin SDK and `fast-xml-parser` for validated RSS parsing.
+Receive Slovenian POCSAG pages with a Nooelec NESDR SMArt. This Bun/TypeScript process decodes radio pages, keeps unsent pages in a small filesystem outbox and commits them to Firestore. Firebase Auth provides anonymous identities. Firestore owns event history, device approval and durable push and event jobs; this process uploads events and handles those jobs independently. There is no receiver database or HTTP API. `rtl_fm` demodulates FM and pinned `multimon-ng 1.6.1` decodes POCSAG. The receiver uses the Firebase Admin SDK, `fast-xml-parser` for RSS, `fili` for the audio filter and `zod` for input schemas.
 
 ## Branches
 

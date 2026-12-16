@@ -1,10 +1,7 @@
+import type { GursFeature, GursHouseNumber } from "@/types/gurs";
+import type { SpinEvent } from "@shared/events";
+import type { SpinAddress } from "@/types/spin-address";
 import { createErrorReporter } from "@/log";
-
-interface SpinAddress {
-  address: string;
-  latitude: number;
-  longitude: number;
-}
 
 const cache = new Map<string, SpinAddress[]>();
 const report = createErrorReporter("GURS address lookup");
@@ -57,10 +54,7 @@ async function features<T>(
     data.numberMatched !== data.features.length
   )
     throw new Error("Incomplete GURS response");
-  return data.features as {
-    properties: T;
-    geometry: { coordinates: [number, number] };
-  }[];
+  return data.features as GursFeature<T>[];
 }
 
 async function registered(layer: string, names: string[], signal: AbortSignal) {
@@ -81,13 +75,7 @@ async function houseNumbers(
   suffix: string,
   signal: AbortSignal,
 ) {
-  const rows = await features<{
-    ULICA_NAZIV: string | null;
-    NASELJE_NAZIV: string;
-    OBCINA_NAZIV: string;
-    HS_STEVILKA: number;
-    HS_DODATEK: string | null;
-  }>(
+  const rows = await features<GursHouseNumber>(
     "NASLOVI_HS",
     "GEOM,ULICA_NAZIV,NASELJE_NAZIV,OBCINA_NAZIV,HS_STEVILKA,HS_DODATEK",
     [
@@ -223,10 +211,7 @@ export async function geocodeSpinAddress(
   }
 }
 
-export function spinDistanceMetres(
-  a: { latitude?: number; longitude?: number },
-  b: { latitude: number; longitude: number },
-): number {
+export function spinDistanceMetres(a: SpinEvent, b: SpinAddress): number {
   if (a.latitude === undefined || a.longitude === undefined) return Infinity;
   const radians = Math.PI / 180;
   const latitude = (b.latitude - a.latitude) * radians;
