@@ -11,19 +11,17 @@ export function openEventLink(url: string) {
 }
 
 export function shareEvent(event: Event) {
-  const { content, receptions, location, spinEvent } = event;
+  const { content, receptions, spinEvent } = event;
   const units = receptions.map(
-    ({ unitName, timeLabel }) => `• ${unitName} — ${timeLabel}`,
+    ({ unitName, timeLabel }) => `${unitName} (${timeLabel})`,
   );
-  const sections = [content, [t("shareReceivedBy"), ...units].join("\n")];
-  if (location) sections.push(t("shareMap", { url: location.url }));
+  const sections = [content, units.join("\n")];
   if (spinEvent) {
-    const { label, timeLabel, description, url, mapUrl } = spinEvent;
+    const { label, timeLabel, description, url } = spinEvent;
     const report = [
       t("shareSpin", { location: label, time: timeLabel }),
       description,
       url,
-      mapUrl && t("shareApproximateLocation", { url: mapUrl }),
     ];
     sections.push(report.filter(Boolean).join("\n"));
   }
