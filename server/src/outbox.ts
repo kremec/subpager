@@ -11,7 +11,8 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { isObject, isRic, type Page } from "./radio/decoder";
-import { logError } from "./log";
+import { FirebaseInputError, type FirebaseBackend } from "./firebase";
+import { createErrorReporter, logError } from "./log";
 
 function isReceptionId(id: string) {
   return /^(?:[A-Za-z0-9]{20}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/i.test(
@@ -43,25 +44,27 @@ function parseReception(value: unknown): Reception | undefined {
   return { sourceId, receivedAt, ric, function: fn, type, content };
 }
 
-interface PendingReception {
-  name: string;
-  reception: Reception;
-}
-
 export class Outbox {
-  constructor(readonly directory: string) {
+  private report = createErrorReporter("Firestore sync");
+  private failures = 0;
+  private running?: Promise<void>;
+  private retry?: ReturnType<typeof setTimeout>;
+  private stopped = false;
+
+  constructor(
+    private directory: string,
+    private backend: FirebaseBackend,
+  ) {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
-    for (const name of readdirSync(directory).filter((name) =>
-      name.endsWith(".tmp"),
-    )) {
-      if (!this.read(name)) continue;
+    for (const name of readdirSync(directory)) {
+      if (!name.endsWith(".tmp") || !this.read(name)) continue;
       this.sync(join(directory, name));
       renameSync(join(directory, name), join(directory, name.slice(0, -4)));
       this.sync();
     }
   }
 
-  retain(name: string, error: Error) {
+  private retain(name: string, error: Error) {
     const reason = name.endsWith(".tmp") ? "incomplete" : "rejected";
     const path = join(this.directory, name);
     const retained = `${path}.${reason}`;
@@ -109,22 +112,59 @@ export class Outbox {
     }
     renameSync(temporary, join(this.directory, name));
     this.sync();
+    this.upload();
     return reception;
   }
 
-  pending(): PendingReception[] {
-    const pending: PendingReception[] = [];
-    for (const name of readdirSync(this.directory).sort()) {
-      if (!name.endsWith(".json")) continue;
-      const reception = this.read(name);
-      if (reception) pending.push({ name, reception });
-      if (pending.length === 100) break;
-    }
-    return pending;
+  upload() {
+    if (this.stopped || this.retry || this.running) return;
+    // Register the upload before checking for work, even at an empty startup.
+    this.running = Promise.resolve().then(() => this.drain());
   }
 
-  acknowledge(name: string) {
-    rmSync(join(this.directory, name));
-    this.sync();
+  private async uploadFile(name: string) {
+    const reception = this.read(name);
+    if (!reception) return;
+    try {
+      await this.backend.ingest(reception);
+      rmSync(join(this.directory, name));
+      this.sync();
+    } catch (error) {
+      if (!(error instanceof FirebaseInputError)) throw error;
+      this.retain(name, error);
+    }
+    this.failures = 0;
+    this.report(null);
+  }
+
+  private async drain() {
+    try {
+      while (!this.stopped) {
+        const names = readdirSync(this.directory)
+          .filter((name) => name.endsWith(".json"))
+          .sort();
+        if (!names.length) return;
+        for (const name of names) {
+          if (this.stopped) return;
+          await this.uploadFile(name);
+        }
+      }
+    } catch (error) {
+      if (this.stopped) return;
+      this.report(error instanceof Error ? error.message : String(error));
+      const delay = Math.min(300_000, 15_000 * 2 ** this.failures++);
+      this.retry = setTimeout(() => {
+        this.retry = undefined;
+        this.upload();
+      }, delay);
+    } finally {
+      this.running = undefined;
+    }
+  }
+
+  async stop() {
+    this.stopped = true;
+    clearTimeout(this.retry);
+    await this.running;
   }
 }

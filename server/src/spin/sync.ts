@@ -1,9 +1,12 @@
 import type { SpinEvent } from "../../../shared/events";
-import { mkdir, open, readFile, rename } from "node:fs/promises";
-import { dirname } from "node:path";
+import {
+  readEvents,
+  readNotices,
+  writeCache,
+  type StoredSpinEvent,
+} from "./cache";
 import type { Firestore } from "firebase-admin/firestore";
-import { createErrorReporter, logError } from "../log";
-import { isObject } from "../radio/decoder";
+import { createErrorReporter } from "../log";
 import { SPIN_MATCHING_HORIZON, updateSpinReport } from "./index";
 import {
   hasSpinReport,
@@ -17,17 +20,9 @@ import {
 const hour = 3_600_000;
 const retry = 300_000;
 
-interface StoredSpinEvent extends SpinEvent {
-  nextDetailAt: number;
-  rssRevision?: string;
-  observedAt?: number;
-  descriptionAt?: number;
-}
-
 export class SpinSync {
   private archived = new Map<string, StoredSpinEvent>();
   private municipalities = new Set<string>();
-  private loaded = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private running: Promise<void> | undefined;
 
@@ -86,32 +81,37 @@ export class SpinSync {
       next = Math.min(next, notice.due);
     this.timer = setTimeout(
       () => {
-        this.running = this.refresh()
-          .then((failure) => this.report(failure ? String(failure) : null))
-          .catch((error) => {
-            if (this.abort.signal.aborted) return;
-            this.report(error instanceof Error ? error.message : String(error));
-            const retryAt = Date.now() + retry;
-            this.pollAt = Math.min(this.pollAt || Infinity, retryAt);
-            for (const notice of this.notices.values())
-              if (notice.due <= Date.now()) notice.due = retryAt;
-          })
-          .finally(() => {
-            this.running = undefined;
-            this.schedule();
-          });
+        this.running = this.run();
       },
       Math.max(0, next - Date.now()),
     );
   }
 
+  private async run() {
+    try {
+      const failure = await this.refresh();
+      this.report(failure ? String(failure) : null);
+    } catch (error) {
+      if (this.abort.signal.aborted) return;
+      this.report(error instanceof Error ? error.message : String(error));
+      const retryAt = Date.now() + retry;
+      this.pollAt = Math.min(this.pollAt || Infinity, retryAt);
+      for (const notice of this.notices.values())
+        if (notice.due <= Date.now()) notice.due = retryAt;
+    } finally {
+      this.running = undefined;
+      this.schedule();
+    }
+  }
+
   private async refresh() {
-    if (!this.loaded) await this.load();
+    if (!this.municipalities.size) await this.load();
     const recover = this.recoverAll;
     this.recoverAll = false;
     this.prune();
     const now = Date.now();
     const poll = this.pollAt <= now;
+    const ids = new Set<string>();
     let failure: unknown;
     let changed = false;
     if (poll) {
@@ -122,9 +122,6 @@ export class SpinSync {
       } catch (error) {
         failure = error;
       }
-    }
-    const ids = new Set<string>();
-    if (poll) {
       for (const event of this.archived.values())
         if (recover || (event.nextDetailAt && event.nextDetailAt <= Date.now()))
           ids.add(event.id);
@@ -137,32 +134,31 @@ export class SpinSync {
 
     for (const id of ids) {
       if (this.abort.signal.aborted) return;
-      const notice = batch.get(id);
-      let available = false;
-      let failed = false;
-      try {
-        const result = await this.refreshDetail(id);
-        available = result.available;
-        if (result.changed) changed = true;
-      } catch (error) {
-        failed = true;
+      const detail = await this.refreshDetail(id).catch((error) => {
         failure = error;
         const previous = this.archived.get(id);
         if (previous) previous.nextDetailAt = Date.now() + retry;
-      }
+      });
+      if (detail?.changed) changed = true;
+
       // A newer notice might have arrived while this detail was in flight.
+      const notice = batch.get(id);
       if (!notice || this.notices.get(id) !== notice) continue;
+      // After three attempts, retry only network or lookup failures.
       if (
-        available ||
-        (!failed && notice.attempts >= 2) ||
-        notice.expiresAt <= Date.now()
-      )
+        notice.expiresAt <= Date.now() ||
+        (detail && (detail.available || notice.attempts >= 2))
+      ) {
         this.notices.delete(id);
-      else notice.due = Date.now() + (++notice.attempts <= 2 ? 5000 : retry);
+        continue;
+      }
+      notice.attempts++;
+      notice.due = Date.now() + (notice.attempts <= 2 ? 5000 : retry);
     }
     if (this.abort.signal.aborted) return;
     if (changed) {
-      await this.persist();
+      this.prune();
+      await writeCache(this.cachePath, [...this.archived.values()]);
       await this.updateConfirmed();
       this.publish();
     }
@@ -184,6 +180,10 @@ export class SpinSync {
       previous?.eventAt ?? spinReportedAtUtc(fields.reportedAtLocal!);
     if (Date.parse(eventAt) < Date.now() - SPIN_MATCHING_HORIZON)
       return { available: true, changed: false };
+    const narrative =
+      previous && hasSpinReport(previous, this.municipalities)
+        ? previous.description
+        : undefined;
     const event = {
       id,
       title: "SPIN",
@@ -192,11 +192,18 @@ export class SpinSync {
       ...fields,
       description:
         fields.description ??
-        (previous && hasSpinReport(previous, this.municipalities)
-          ? previous.description
-          : (fields.municipality ?? previous?.description ?? "")),
+        narrative ??
+        fields.municipality ??
+        previous?.description ??
+        "",
     };
-    this.storeDetail(event, fields, Date.now());
+    const now = Date.now();
+    this.archived.set(id, {
+      ...event,
+      ...(Object.keys(fields).length > 0 && { observedAt: now }),
+      ...(fields.description && { descriptionAt: now }),
+      nextDetailAt: this.nextDetail(event),
+    });
     const changed =
       !previous ||
       spinRevision(publicSpinEvent(previous)) !==
@@ -218,92 +225,28 @@ export class SpinSync {
     const response = await this.get(
       "https://spin3.sos112.si/api/javno/odObmocje",
     );
-    const payload: unknown = await response.json();
-    if (!isObject(payload) || !Array.isArray(payload.value)) {
-      throw new Error("Invalid SPIN municipality catalog");
-    }
-    const municipalities = new Set<string>();
-    for (const region of payload.value) {
-      if (!isObject(region) || !Array.isArray(region.items)) {
-        throw new Error("Invalid SPIN municipality catalog");
-      }
-      for (const municipality of region.items) {
-        if (
-          !municipality ||
-          typeof municipality.naziv !== "string" ||
-          !municipality.naziv.trim()
-        ) {
-          throw new Error("Invalid SPIN municipality catalog");
-        }
-        municipalities.add(municipality.naziv.trim());
-      }
-    }
+    const { value }: { value: { items: { naziv: string }[] }[] } =
+      await response.json();
+    const municipalities = new Set(
+      value
+        .flatMap((region) => region.items.map((item) => item.naziv.trim()))
+        .filter(Boolean),
+    );
     if (!municipalities.size)
       throw new Error("Empty SPIN municipality catalog");
-    const events = await this.readCache(this.cachePath);
-    const archived = new Map<string, StoredSpinEvent>();
-    for (const event of events) {
-      if (
-        !isObject(event) ||
-        typeof event.id !== "string" ||
-        !/^\d+$/.test(event.id) ||
-        archived.has(event.id) ||
-        typeof event.title !== "string" ||
-        typeof event.description !== "string" ||
-        typeof event.eventAt !== "string" ||
-        !Number.isFinite(Date.parse(event.eventAt)) ||
-        typeof event.nextDetailAt !== "number" ||
-        !Number.isFinite(event.nextDetailAt) ||
-        event.nextDetailAt < 0 ||
-        (event.rssRevision !== undefined &&
-          typeof event.rssRevision !== "string")
-      ) {
-        logError("Skipping invalid SPIN cache entry");
-        continue;
-      }
-      if (!event.municipality && municipalities.has(event.description.trim()))
-        event.municipality = event.description.trim();
-      archived.set(event.id, event as unknown as StoredSpinEvent);
-    }
+    const archived = await readEvents(this.cachePath, municipalities);
     this.archived = archived;
     this.municipalities = municipalities;
-    this.loaded = true;
-  }
-
-  private async readCache(path: string): Promise<unknown[]> {
-    try {
-      const data: unknown = JSON.parse(await readFile(path, "utf8"));
-      if (Array.isArray(data)) return data;
-    } catch (error) {
-      if (isObject(error) && error.code === "ENOENT") return [];
-      if (!(error instanceof SyntaxError)) throw error;
-    }
-    logError("Ignoring invalid SPIN cache: " + path);
-    return [];
   }
 
   private async loadPending(): Promise<void> {
-    const pending = await this.readCache(this.cachePath + ".pending");
-    for (const entry of pending) {
-      if (
-        !isObject(entry) ||
-        typeof entry.id !== "string" ||
-        !/^[1-9]\d*$/.test(entry.id) ||
-        !Number.isSafeInteger(Number(entry.id)) ||
-        typeof entry.expiresAt !== "number" ||
-        !Number.isFinite(entry.expiresAt)
-      ) {
-        logError("Skipping invalid SPIN notice");
-        continue;
-      }
-      if (entry.expiresAt > Date.now()) {
-        if (!this.notices.has(entry.id))
-          this.notices.set(entry.id, {
-            expiresAt: entry.expiresAt,
-            due: Date.now(),
-            attempts: 3,
-          });
-      }
+    for (const entry of await readNotices(this.cachePath)) {
+      if (entry.expiresAt <= Date.now() || this.notices.has(entry.id)) continue;
+      this.notices.set(entry.id, {
+        expiresAt: entry.expiresAt,
+        due: Date.now(),
+        attempts: 3,
+      });
     }
   }
 
@@ -331,29 +274,11 @@ export class SpinSync {
     }
   }
 
-  private async persist(): Promise<void> {
-    this.prune();
-    await this.persistFile(this.cachePath, [...this.archived.values()]);
-  }
-
   private async persistPending(): Promise<void> {
-    await this.persistFile(
+    await writeCache(
       `${this.cachePath}.pending`,
       [...this.notices].map(([id, { expiresAt }]) => ({ id, expiresAt })),
     );
-  }
-
-  private async persistFile(path: string, value: unknown): Promise<void> {
-    await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-    const temporary = `${path}.tmp`;
-    const file = await open(temporary, "w", 0o600);
-    try {
-      await file.writeFile(`${JSON.stringify(value)}\n`);
-      await file.sync();
-    } finally {
-      await file.close();
-    }
-    await rename(temporary, path);
   }
 
   private async updateConfirmed(): Promise<void> {
@@ -389,19 +314,6 @@ export class SpinSync {
         updateSpinReport(tx, doc, report, this.revision),
       );
     }
-  }
-
-  private storeDetail(
-    event: SpinEvent,
-    fields: Partial<SpinEvent>,
-    now: number,
-  ) {
-    this.archived.set(event.id, {
-      ...event,
-      ...(Object.keys(fields).length > 0 && { observedAt: now }),
-      ...(fields.description && { descriptionAt: now }),
-      nextDetailAt: this.nextDetail(event),
-    });
   }
 
   private nextDetail(event: SpinEvent): number {

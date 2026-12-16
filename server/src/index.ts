@@ -1,7 +1,7 @@
 import { loadConfig } from "./config";
 import { RadioReceiver } from "./radio";
 import { Outbox } from "./outbox";
-import { FirebaseBackend, FirebaseWorker } from "./firebase";
+import { FirebaseBackend } from "./firebase";
 import { FirestoreJobsProcessor } from "./processor";
 import { createErrorReporter, logError, logInfo } from "./log";
 import { dirname, join } from "node:path";
@@ -36,8 +36,7 @@ async function main() {
   const { receiverId = "main" } = config;
   const noRadio = process.env.SUBPAGER_NO_RADIO === "1";
   const client = await FirebaseBackend.open(config.firebase);
-  const outbox = new Outbox(config.outbox);
-  const worker = new FirebaseWorker(outbox, client);
+  const outbox = new Outbox(config.outbox, client);
   const processor = new FirestoreJobsProcessor(
     client.db,
     {
@@ -72,7 +71,7 @@ async function main() {
     logInfo("Stopping Subpager");
     clearInterval(monitorTimer);
     await Promise.all([
-      worker.stop(),
+      outbox.stop(),
       processor.stop(),
       receiver?.stop(),
       monitoring,
@@ -87,7 +86,7 @@ async function main() {
     void stop();
   });
   processor.start();
-  worker.upload();
+  outbox.upload();
   if (!noRadio) {
     receiver = new RadioReceiver({
       ...config.radio,
@@ -104,7 +103,6 @@ async function main() {
           logInfo(
             `Received call ${reception.sourceId}; receivedAt=${call.receivedAt}; RIC=${String(call.ric).padStart(7, "0")}; function=${call.function}; type=${call.type}; content=${JSON.stringify(call.content)}`,
           );
-          worker.upload();
         } catch (error) {
           logError(
             `Reception storage failed: ${error instanceof Error ? error.message : "Unexpected error"}`,

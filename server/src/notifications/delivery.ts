@@ -1,4 +1,4 @@
-import { showsContent, type Region } from "../../../shared/event-filters";
+import type { Region } from "../../../shared/event-filters";
 import type { PushSession } from "./pager-notification";
 import {
   FieldValue,
@@ -6,18 +6,17 @@ import {
   type Timestamp,
   type Transaction,
 } from "firebase-admin/firestore";
-import { isObject } from "../radio/decoder";
+import { expoResults, type ExpoResult } from "./expo";
 import { createErrorReporter } from "../log";
 import type { FirestoreUsers } from "../users";
 
-const pushStates = ["pending", "receipt", "sent", "failed", "expired"] as const;
-export type PushState = (typeof pushStates)[number];
+type Phase = "pending" | "receipt";
 
 export interface PushRecipient {
   deviceId: string;
   expoPushToken: string;
   tokenUpdatedAt: Timestamp;
-  state: PushState;
+  state: Phase | "sent" | "failed" | "expired";
   nextAttempt: number;
   attempts: number;
   ticketId?: string;
@@ -27,7 +26,6 @@ export interface PushRecipient {
 
 export interface PushJob {
   active: boolean;
-  state: PushState;
   eventId?: string;
   kind?: "downtime";
   title: string;
@@ -47,7 +45,7 @@ export interface PushJob {
 export function queuePushJobs(
   db: Firestore,
   tx: Transaction,
-  notification: Omit<PushJob, "active" | "state" | "attempts" | "leaseUntil">,
+  notification: Omit<PushJob, "active" | "attempts" | "leaseUntil">,
 ) {
   const { recipients } = notification;
   const jobs = db.collection("pushJobs");
@@ -57,7 +55,6 @@ export function queuePushJobs(
     tx.create(ref, {
       ...notification,
       active: true,
-      state: "pending",
       attempts: 0,
       leaseUntil: 0,
       recipients: recipients.slice(offset, offset + 100),
@@ -67,28 +64,10 @@ export function queuePushJobs(
   return ids;
 }
 
-interface ClaimedPush extends PushJob {
+export interface ClaimedPush extends PushJob {
   id: string;
   session?: PushSession;
-}
-interface PushUpdate {
-  job: ClaimedPush;
   disableTokens: PushRecipient[];
-}
-function scheduled(job: PushJob) {
-  const active = job.recipients.filter(
-    (recipient) =>
-      recipient.state === "pending" || recipient.state === "receipt",
-  );
-  const states = new Set(job.recipients.map((recipient) => recipient.state));
-  const state = pushStates.find((state) => states.has(state)) ?? "expired";
-  return {
-    active: active.length > 0,
-    state,
-    nextAttempt: active.length
-      ? Math.min(...active.map((recipient) => recipient.nextAttempt))
-      : 0,
-  };
 }
 
 const permanentErrors = [
@@ -98,17 +77,52 @@ const permanentErrors = [
   "MismatchSenderId",
 ];
 
-function expoError(payload: Record<string, unknown>) {
-  const details = isObject(payload.details) ? payload.details : {};
-  return typeof details.error === "string" &&
-    (permanentErrors.includes(details.error) ||
-      details.error === "MessageRateExceeded")
-    ? details.error
-    : "Expo notification error";
+function deadline(job: PushJob, recipient: PushRecipient) {
+  return recipient.state === "receipt"
+    ? recipient.receiptExpiresAt!
+    : job.expiresAt;
+}
+
+function retry(job: PushJob, recipient: PushRecipient, error: string) {
+  if (deadline(job, recipient) <= Date.now()) recipient.state = "expired";
+  recipient.nextAttempt =
+    Date.now() + Math.min(60_000, 1000 * 2 ** (recipient.attempts - 1));
+  recipient.lastError = error;
+}
+
+function applyResult(
+  job: ClaimedPush,
+  recipient: PushRecipient,
+  result?: ExpoResult,
+) {
+  if (result?.status === "error") {
+    const error = result.details?.error ?? "Expo notification error";
+    if (permanentErrors.includes(error)) {
+      recipient.state = "failed";
+      recipient.lastError = error;
+      if (error === "DeviceNotRegistered") job.disableTokens.push(recipient);
+    } else {
+      recipient.state = "pending";
+      retry(job, recipient, error);
+    }
+  } else if (result?.status === "ok" && recipient.state === "receipt") {
+    recipient.state = "sent";
+    delete recipient.lastError;
+  } else if (
+    result?.status === "ok" &&
+    typeof result.id === "string" &&
+    result.id.trim()
+  ) {
+    recipient.state = "receipt";
+    recipient.ticketId = result.id;
+    recipient.nextAttempt = Date.now() + 15 * 60_000;
+    recipient.receiptExpiresAt = Date.now() + 24 * 3_600_000;
+    delete recipient.lastError;
+  } else retry(job, recipient, "Expo result not available");
 }
 
 export class PushDelivery {
-  private pendingUpdate?: PushUpdate;
+  private pending?: ClaimedPush;
   private report = createErrorReporter("Push delivery");
   private nextSendAt = 0;
 
@@ -118,205 +132,123 @@ export class PushDelivery {
     private accessToken?: string,
   ) {}
 
-  private async post(endpoint: string, body: object) {
-    const response = await fetch(
-      `https://exp.host/--/api/v2/push/${endpoint}`,
-      {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          ...(this.accessToken
-            ? { authorization: `Bearer ${this.accessToken}` }
-            : {}),
-        },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(10_000),
-      },
-    );
-    if (!response.ok) {
-      await response.body?.cancel();
-      throw new Error(`Expo HTTP ${response.status}`);
-    }
-    const payload: unknown = await response.json();
-    if (!isObject(payload) || payload.errors)
-      throw new Error("Invalid Expo response");
-    return payload.data;
+  async run(id: string) {
+    // Persist accepted tickets before making another request.
+    await this.flush();
+    await this.users.ready();
+    if (this.nextSendAt > Date.now())
+      await Bun.sleep(this.nextSendAt - Date.now());
+
+    const job = await this.claim(id);
+    if (!job) return;
+    await this.deliver(job, "pending");
+    await this.deliver(job, "receipt");
+    this.pending = job;
+    await this.flush();
   }
 
-  private deadline(
-    job: PushJob,
-    recipient: PushRecipient,
-    state = recipient.state,
-  ) {
-    return state === "receipt" ? recipient.receiptExpiresAt! : job.expiresAt;
-  }
-
-  private expoMessage(job: ClaimedPush, recipient: PushRecipient) {
-    const base = {
-      to: recipient.expoPushToken,
-      priority: "high",
-      ttl: Math.max(1, Math.ceil((job.expiresAt - Date.now()) / 1000)),
-    };
-    const revision = job.pagerRevision ?? 0;
-    const pager =
-      job.pagerSessionId && revision
-        ? {
-            eventId: job.eventId,
-            pagerSessionId: job.pagerSessionId,
-            pagerRevision: job.session?.revision ?? revision,
-          }
-        : undefined;
-    const {
-      disabledRegions: disabled,
-      androidPagerRows,
-      iosPagerAlerts,
-    } = this.users.pagerSettings(recipient);
-    const rows = job.session ?? job;
-    const title = rows.title
-      .split("\n")
-      .filter(
-        (_, i) => !rows.rowRegions || !disabled.includes(rows.rowRegions[i]!),
-      )
-      .join("\n");
-    // A later region may be this device's first alert. Only subsequent
-    // visible units can update an existing Android notification.
-    const visibleRevision =
-      job.rowRegions?.filter((region) => !disabled.includes(region)).length ??
-      revision;
-    if (pager && visibleRevision > 1 && androidPagerRows)
-      return {
-        ...base,
-        data: { ...pager, pagerTitle: title, pagerBody: job.body },
-      };
-
-    const interruptionLevel =
-      pager &&
-      iosPagerAlerts &&
-      showsContent(job.body, {
-        showTestEvents: false,
-        showVajaEvents: false,
-      })
-        ? iosPagerAlerts
-        : null;
-    return {
-      ...base,
-      title,
-      body: job.body,
-      data:
-        pager ??
-        (job.kind === "downtime"
-          ? { kind: "downtime" }
-          : { eventId: job.eventId }),
-      // iOS supplies the default critical sound when none is specified.
-      ...(interruptionLevel !== "critical" && { sound: "default" }),
-      ...(interruptionLevel && { interruptionLevel, relevanceScore: 1 }),
-      channelId: "pager-alerts",
-      ...(pager && {
-        tag: pager.pagerSessionId,
-        collapseId: pager.pagerSessionId,
-        ...(title.includes("\n") && { categoryId: "pager-units" }),
-      }),
-    };
-  }
-
-  private async claim(id: string): Promise<ClaimedPush | null> {
+  private async claim(id: string): Promise<ClaimedPush | undefined> {
     const ref = this.db.collection("pushJobs").doc(id);
     return this.db.runTransaction(async (tx) => {
-      const stored = (await tx.get(ref)).data() as PushJob | undefined;
+      const job = (await tx.get(ref)).data() as PushJob | undefined;
       const now = Date.now();
+      if (!job?.active || job.nextAttempt > now || job.leaseUntil > now) return;
+
+      // A retry can use newer rows, but never a different paging session.
+      let session: PushSession | undefined;
       if (
-        !stored?.active ||
-        stored.nextAttempt > now ||
-        stored.leaseUntil > now
-      )
-        return null;
-      // Retried sends must not replace a title that already contains more units.
-      const latestSession =
-        stored.state === "pending" && stored.pagerSessionId && stored.eventId
-          ? ((
-              await tx.get(
-                this.db.collection("pushSessions").doc(stored.eventId),
-              )
-            ).data() as PushSession | undefined)
-          : undefined;
-      const job = {
-        ...stored,
-        id,
-        session:
-          latestSession?.id === stored.pagerSessionId
-            ? latestSession
-            : undefined,
-        recipients: stored.recipients.map((recipient) => ({ ...recipient })),
-        attempts: stored.attempts + 1,
-        leaseUntil: now + 30_000,
-      };
-      for (const recipient of job.recipients) {
-        if (recipient.state !== "pending" && recipient.state !== "receipt")
-          continue;
-        if (this.deadline(job, recipient) <= now) recipient.state = "expired";
-        else if (recipient.nextAttempt <= now) recipient.attempts++;
+        job.pagerSessionId &&
+        job.eventId &&
+        job.recipients.some((recipient) => recipient.state === "pending")
+      ) {
+        const ref = this.db.collection("pushSessions").doc(job.eventId);
+        const latest = (await tx.get(ref)).data() as PushSession | undefined;
+        if (latest?.id === job.pagerSessionId) session = latest;
       }
-      const schedule = scheduled(job);
-      tx.update(ref, {
-        ...schedule,
-        recipients: job.recipients,
-        attempts: job.attempts,
-        leaseUntil: schedule.active ? job.leaseUntil : 0,
-      });
-      return schedule.active ? job : null;
+      const lease = { attempts: job.attempts + 1, leaseUntil: now + 30_000 };
+      tx.update(ref, lease);
+      return { ...job, ...lease, id, session, disableTokens: [] };
     });
   }
 
-  private retry(
-    job: PushJob,
-    recipient: PushRecipient,
-    state: "pending" | "receipt",
-    error: string,
-  ) {
+  private async deliver(job: ClaimedPush, phase: Phase) {
     const now = Date.now();
-    recipient.state =
-      this.deadline(job, recipient, state) > now ? state : "expired";
-    recipient.nextAttempt =
-      now + Math.min(60_000, 1000 * 2 ** Math.min(recipient.attempts - 1, 6));
-    recipient.lastError = error;
-  }
+    const due: PushRecipient[] = [];
+    for (const recipient of job.recipients) {
+      if (recipient.state !== phase) continue;
+      if (deadline(job, recipient) <= now) {
+        recipient.state = "expired";
+        continue;
+      }
+      if (recipient.nextAttempt > now) continue;
+      recipient.attempts++;
+      if (
+        phase === "pending" &&
+        !this.users.authorized(recipient, job.kind, job.body, job.region)
+      ) {
+        recipient.state = "failed";
+        recipient.lastError =
+          "Device approval, token or notification preference changed";
+        continue;
+      }
+      due.push(recipient);
+    }
+    if (!due.length) return;
 
-  private failure(
-    job: PushJob,
-    recipient: PushRecipient,
-    payload: Record<string, unknown>,
-    disableTokens: PushRecipient[],
-  ) {
-    const error = expoError(payload);
-    if (permanentErrors.includes(error)) {
-      recipient.state = "failed";
-      recipient.lastError = error;
-      if (error === "DeviceNotRegistered") disableTokens.push(recipient);
-    } else this.retry(job, recipient, "pending", error);
+    let results;
+    try {
+      if (job.leaseUntil - now < 10_000)
+        throw new Error("Push lease is too close to expiry");
+      if (phase === "pending") this.nextSendAt = now + 167;
+      results = await expoResults(
+        job,
+        due,
+        phase,
+        this.users,
+        this.accessToken,
+      );
+    } catch (error) {
+      for (const recipient of due)
+        retry(
+          job,
+          recipient,
+          error instanceof Error ? error.message : "Expo request failed",
+        );
+      return;
+    }
+
+    for (const [index, recipient] of due.entries())
+      applyResult(job, recipient, results[index]);
   }
 
   private async flush() {
-    if (!this.pendingUpdate) return;
-    const { job, disableTokens } = this.pendingUpdate;
+    const job = this.pending;
+    if (!job) return;
+    const { recipients, disableTokens } = job;
+    const active = recipients.filter(
+      (r) => r.state === "pending" || r.state === "receipt",
+    );
+    const lastError = recipients.find((r) => r.lastError)?.lastError;
     await this.db.runTransaction(async (tx) => {
       const ref = this.db.collection("pushJobs").doc(job.id);
-      const current = (await tx.get(ref)).data() as PushJob | undefined;
-      if (!current?.active || current.attempts !== job.attempts) return;
-      const refs = disableTokens.map((recipient) =>
-        this.db.collection("users").doc(recipient.deviceId),
+      const current = await tx.get(ref);
+      if (!current.get("active") || current.get("attempts") !== job.attempts)
+        return;
+
+      const refs = disableTokens.map((r) =>
+        this.db.collection("users").doc(r.deviceId),
       );
       const devices = refs.length ? await tx.getAll(...refs) : [];
-      const lastError = job.recipients.find(
-        (recipient) => recipient.lastError,
-      )?.lastError;
-      if (job.recipients.every((recipient) => recipient.state === "sent"))
-        tx.delete(ref);
+      if (recipients.every((r) => r.state === "sent")) tx.delete(ref);
       else
         tx.update(ref, {
-          ...scheduled(job),
-          recipients: job.recipients,
+          active: active.length > 0,
+          nextAttempt: active.length
+            ? Math.min(...active.map((r) => r.nextAttempt))
+            : 0,
+          recipients,
           leaseUntil: 0,
-          ...(lastError ? { lastError } : {}),
+          lastError: lastError ?? FieldValue.delete(),
         });
       for (const [index, recipient] of disableTokens.entries()) {
         const device = devices[index]!;
@@ -327,106 +259,7 @@ export class PushDelivery {
           tx.update(refs[index]!, { expoPushToken: FieldValue.delete() });
       }
     });
-    this.pendingUpdate = undefined;
-  }
-
-  private async deliver(
-    job: ClaimedPush,
-    recipients: PushRecipient[],
-    state: "pending" | "receipt",
-  ): Promise<unknown[]> {
-    if (state === "pending") {
-      this.nextSendAt = Date.now() + 167;
-      const tickets = await this.post(
-        "send",
-        recipients.map((recipient) => this.expoMessage(job, recipient)),
-      );
-      if (!Array.isArray(tickets))
-        throw new Error("Invalid Expo ticket or receipt response");
-      return tickets;
-    }
-    const ids = recipients.map((recipient) => recipient.ticketId!);
-    const receipts = await this.post("getReceipts", { ids });
-    if (!isObject(receipts))
-      throw new Error("Invalid Expo ticket or receipt response");
-    return ids.map((id) => receipts[id]);
-  }
-
-  async run(id: string) {
-    // Keep accepted tickets until Firestore acknowledges their writes.
-    await this.flush();
-    await this.users.ready();
-    // Throttle before claiming, so waiting never consumes the job's lease.
-    if (this.nextSendAt > Date.now())
-      await Bun.sleep(this.nextSendAt - Date.now());
-    const job = await this.claim(id);
-    if (!job) return;
-    const disableTokens: PushRecipient[] = [];
-    for (const state of ["pending", "receipt"] as const) {
-      let recipients = job.recipients.filter(
-        (recipient) =>
-          recipient.state === state && recipient.nextAttempt <= Date.now(),
-      );
-      let results: unknown[];
-      try {
-        recipients = recipients.filter((recipient) => {
-          // A disconnected roster throws here, so no stale approval can send.
-          if (
-            state === "pending" &&
-            !this.users.authorized(recipient, job.kind, job.body, job.region)
-          ) {
-            recipient.state = "failed";
-            recipient.lastError =
-              job.kind === "downtime"
-                ? "Device approval, token or downtime preference changed"
-                : "Device approval, token or event preference changed";
-            return false;
-          }
-          if (this.deadline(job, recipient) > Date.now()) return true;
-          recipient.state = "expired";
-          return false;
-        });
-        if (!recipients.length) continue;
-        if (job.leaseUntil - Date.now() < 10_000)
-          throw new Error("Push lease is too close to expiry");
-
-        results = await this.deliver(job, recipients, state);
-      } catch (error) {
-        for (const recipient of recipients)
-          this.retry(
-            job,
-            recipient,
-            state,
-            error instanceof Error ? error.message : "Expo request failed",
-          );
-        continue;
-      }
-      for (const [index, recipient] of recipients.entries()) {
-        const result = results[index];
-        if (!isObject(result))
-          this.retry(job, recipient, state, "Expo result not available");
-        else if (result.status === "error")
-          this.failure(job, recipient, result, disableTokens);
-        else if (result.status === "ok" && state === "receipt")
-          recipient.state = "sent";
-        else if (
-          result.status === "ok" &&
-          typeof result.id === "string" &&
-          result.id.trim()
-        ) {
-          const now = Date.now();
-          recipient.state = "receipt";
-          recipient.ticketId = result.id;
-          recipient.nextAttempt = now + 15 * 60_000;
-          recipient.receiptExpiresAt = now + 24 * 3_600_000;
-        } else this.retry(job, recipient, state, "Invalid Expo result");
-      }
-    }
-    this.pendingUpdate = { job, disableTokens };
-    this.report(
-      job.recipients.find((recipient) => recipient.lastError)?.lastError ??
-        null,
-    );
-    await this.flush();
+    this.pending = undefined;
+    this.report(lastError ?? null);
   }
 }

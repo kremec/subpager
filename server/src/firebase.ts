@@ -10,7 +10,6 @@ import {
 } from "firebase-admin/firestore";
 import { regionOf, type Region } from "../../shared/event-filters";
 import { dispatchRegion } from "./dispatch-region";
-import { createErrorReporter } from "./log";
 import { FirestoreUsers } from "./users";
 import type { Config } from "./config";
 import { queuePushJobs } from "./notifications/delivery";
@@ -21,7 +20,7 @@ import {
   nextPushSession,
   type PushSession,
 } from "./notifications/pager-notification";
-import { type Outbox, type Reception } from "./outbox";
+import type { Reception } from "./outbox";
 import { isObject, type Page } from "./radio/decoder";
 import { orphanedSpinEvent, eventJob, SPIN_MATCHING_HORIZON } from "./spin";
 import {
@@ -48,22 +47,25 @@ function unitDetails(unit: DocumentSnapshot) {
   return { ...(unitName && { unitName }), ...(region && { region }) };
 }
 
-function matchEvent(events: DocumentSnapshot[], pagerEvent: PagerEvent) {
+function matchEvent(
+  events: DocumentSnapshot[],
+  page: Reception,
+  reception: PagerReception,
+) {
   const matches = [];
   for (const doc of events) {
     const candidate = doc.data() as PagerEvent | undefined;
-    if (!candidate || !canGroupPages(candidate, pagerEvent)) continue;
+    if (!candidate || !canGroupPages(candidate, page)) continue;
     const { receptions } = candidate;
     // Deleted events still suppress echoes, but never gain new rows.
-    if (isEcho(receptions, pagerEvent.receptions[0]!)) return "echo";
-    if (doc.get("deleted") !== true)
-      matches.push({ doc, content: candidate.content, receptions });
+    if (isEcho(receptions, reception)) return "echo";
+    if (doc.get("deleted") !== true) matches.push({ doc, receptions });
   }
   return matches.sort(
     (a, b) =>
       a.receptions[0]!.time.localeCompare(b.receptions[0]!.time) ||
       a.doc.id.localeCompare(b.doc.id),
-  )[0];
+  )[0]?.doc;
 }
 
 export class FirebaseInputError extends Error {}
@@ -99,115 +101,116 @@ export class FirebaseBackend {
     return { index, events };
   }
 
-  async ingest(raw: Reception) {
-    if (raw.type === "tone") return;
-    const { sourceId, ric, receivedAt, ...fields } = raw;
+  private async findEvent(tx: Transaction, page: Reception) {
+    const { sourceId, ric, receivedAt } = page;
     const receivedTime = Date.parse(receivedAt);
     const reception = { ric, time: new Date(receivedTime).toISOString() };
-    const pagerEvent: PagerEvent = {
-      ...fields,
-      content: normalizeContent(raw.content),
-      receptions: [reception],
-    };
-    const day = pagerDay(reception.time);
+    const day = pagerDay(receivedTime);
+    const existing = await tx.get(
+      this.db.collection("pagerEvents").doc(sourceId),
+    );
+    if (existing.exists) {
+      if (existing.get("deleted") === true) return;
+      const stored = existing.data() as PagerEvent;
+      if (
+        pagerDay(stored.receptions[0]!.time) !== day ||
+        !isEcho(stored.receptions, reception) ||
+        stored.function !== page.function ||
+        stored.type !== page.type ||
+        // Previously stored events used spaces for line breaks.
+        normalizeContent(stored.content, " ") !==
+          normalizeContent(page.content, " ")
+      )
+        throw new FirebaseInputError(
+          `Source ID ${sourceId} has conflicting content`,
+        );
+      return;
+    }
+
+    const { index, events } = await this.readDay(tx, day);
+    const match = matchEvent(events, page, reception);
+    if (match === "echo") return;
+    // The echo window can straddle midnight. Only suppress a duplicate;
+    // different units and later pages still group by local calendar day.
+    for (const edge of [
+      receivedTime - echoWindowMs,
+      receivedTime + echoWindowMs,
+    ]) {
+      const adjacent = pagerDay(edge);
+      if (adjacent === day) continue;
+      const other = await this.readDay(tx, adjacent);
+      if (matchEvent(other.events, page, reception) === "echo") return;
+    }
+    return { index, event: match ?? existing, reception, receivedTime };
+  }
+
+  async ingest(page: Reception) {
+    if (page.type === "tone") return;
+    const content = normalizeContent(page.content);
     await this.users.ready();
     const now = Date.now();
     await this.db.runTransaction(async (transaction) => {
-      const sourceRef = this.db.collection("pagerEvents").doc(sourceId);
-      const existing = await transaction.get(sourceRef);
-      if (existing.exists) {
-        if (existing.get("deleted") === true) return;
-        const stored = existing.data() as PagerEvent;
-        if (
-          pagerDay(stored.receptions[0]!.time) !== day ||
-          !isEcho(stored.receptions, reception) ||
-          stored.function !== pagerEvent.function ||
-          stored.type !== pagerEvent.type ||
-          // Previously stored events used spaces for line breaks.
-          normalizeContent(stored.content, " ") !==
-            normalizeContent(raw.content, " ")
-        )
-          throw new FirebaseInputError(
-            `Source ID ${sourceId} has conflicting content`,
-          );
-        return;
-      }
-
-      const { index, events } = await this.readDay(transaction, day);
-      const match = matchEvent(events, pagerEvent);
-      if (match === "echo") return;
-      // The echo window can straddle midnight. Only suppress a duplicate;
-      // different units and later pages still group by local calendar day.
-      for (const edge of [
-        receivedTime - echoWindowMs,
-        receivedTime + echoWindowMs,
-      ]) {
-        const adjacent = pagerDay(edge);
-        if (adjacent === day) continue;
-        const other = await this.readDay(transaction, adjacent);
-        if (matchEvent(other.events, pagerEvent) === "echo") return;
-      }
-      const source = match?.doc;
-      const receptions = match?.receptions ?? [];
-      const eventId = source?.id ?? sourceId;
-
+      const target = await this.findEvent(transaction, page);
+      if (!target) return;
+      const { index, event, reception, receivedTime } = target;
+      const eventId = event.id;
+      const receptions: PagerReception[] = event.get("receptions") ?? [];
       const batch = notificationBatch(receptions, receivedTime);
       const fresh = receivedTime + notificationTtlMs > now;
       const pushSessionRef = this.db.collection("pushSessions").doc(eventId);
-      const previousSession =
-        fresh && source
-          ? ((await transaction.get(pushSessionRef)).data() as
-              | PushSession
-              | undefined)
-          : undefined;
-      const infer = batch === "new" && pagerEvent.content.trim();
-      const jobRef = this.db.collection("eventJobs").doc(eventId);
-      const locating =
-        infer &&
-        source &&
-        source.get("location") === undefined &&
-        (await transaction.get(jobRef)).get("state") === "location";
+      let previousSession: PushSession | undefined;
+      if (fresh && event.exists) {
+        const previous = await transaction.get(pushSessionRef);
+        previousSession = previous.data() as PushSession | undefined;
+      }
       const unit = await transaction.get(
-        this.db.collection("ricUnits").doc(String(ric)),
+        this.db.collection("ricUnits").doc(String(page.ric)),
       );
       const namedReception = { ...reception, ...unitDetails(unit) };
 
-      if (source) {
-        transaction.update(source.ref, {
-          receptions: [...receptions, namedReception].sort((a, b) =>
-            a.time.localeCompare(b.time),
-          ),
-          updatedAt: FieldValue.serverTimestamp(),
-        });
-      } else {
-        transaction.set(
-          index.ref,
-          { eventIds: FieldValue.arrayUnion(sourceId) },
-          { merge: true },
-        );
-        transaction.create(sourceRef, {
-          ...pagerEvent,
-          receptions: [namedReception],
-          updatedAt: FieldValue.serverTimestamp(),
-        });
-      }
-
-      if (infer) {
+      if (batch === "new" && content) {
+        const jobRef = this.db.collection("eventJobs").doc(eventId);
         const expiresAt = receivedTime + SPIN_MATCHING_HORIZON;
-        // Keep a first extraction in flight if a later paging session arrives.
-        if (locating) transaction.update(jobRef, { expiresAt });
+        // A later paging session must not restart a location request in flight.
+        if (
+          event.exists &&
+          event.get("location") === undefined &&
+          (await transaction.get(jobRef)).get("state") === "location"
+        )
+          transaction.update(jobRef, { expiresAt });
         else
           transaction.set(
             jobRef,
-            eventJob(expiresAt, source?.get("spinEvent.id"), !source),
+            eventJob(expiresAt, event.get("spinEvent.id"), !event.exists),
           );
+      }
+
+      const update = {
+        receptions: [...receptions, namedReception].sort((a, b) =>
+          a.time.localeCompare(b.time),
+        ),
+        updatedAt: FieldValue.serverTimestamp(),
+      };
+      if (event.exists) transaction.update(event.ref, update);
+      else {
+        transaction.set(
+          index.ref,
+          { eventIds: FieldValue.arrayUnion(eventId) },
+          { merge: true },
+        );
+        transaction.create(event.ref, {
+          type: page.type,
+          function: page.function,
+          content,
+          ...update,
+        });
       }
 
       if (!fresh) return;
       const session = nextPushSession(
         previousSession,
         batch,
-        sourceId,
+        page.sourceId,
         receptions,
         namedReception,
       );
@@ -217,19 +220,13 @@ export class FirebaseBackend {
       // Give the first alert a head start when one upload includes several units.
       const nextAttempt =
         now + (session.revision > 1 ? notificationReplacementDelayMs : 0);
-      const body = match?.content ?? pagerEvent.content;
+      const body = event.get("content") ?? content;
       const region = regionOf(namedReception);
-      const recipients = this.users.recipients(
-        undefined,
-        body,
-        nextAttempt,
-        region,
-      );
       // Keep the window even if only a later unit has subscribers.
       transaction.set(pushSessionRef, session);
       queuePushJobs(this.db, transaction, {
         eventId,
-        recipients,
+        recipients: this.users.recipients(undefined, body, nextAttempt, region),
         title: session.title,
         region,
         rowRegions: session.rowRegions,
@@ -337,60 +334,5 @@ export class FirebaseBackend {
       cursor = page.next;
     } while (cursor);
     return updated;
-  }
-}
-
-export class FirebaseWorker {
-  private report = createErrorReporter("Firestore sync");
-  private failures = 0;
-  private running?: Promise<void>;
-  private retry?: ReturnType<typeof setTimeout>;
-  private stopped = false;
-
-  constructor(
-    private outbox: Outbox,
-    private backend: FirebaseBackend,
-  ) {}
-
-  upload() {
-    if (this.stopped || this.retry || this.running) return;
-    this.running = this.drain()
-      .catch((error) => {
-        if (this.stopped) return;
-        this.report(error instanceof Error ? error.message : String(error));
-        const delay = Math.min(300_000, 15_000 * 2 ** this.failures++);
-        this.retry = setTimeout(() => {
-          this.retry = undefined;
-          this.upload();
-        }, delay);
-      })
-      .finally(() => {
-        this.running = undefined;
-      });
-  }
-
-  private async drain() {
-    while (!this.stopped) {
-      const pending = this.outbox.pending();
-      if (!pending.length) return;
-      for (const item of pending) {
-        if (this.stopped) return;
-        try {
-          await this.backend.ingest(item.reception);
-          this.outbox.acknowledge(item.name);
-        } catch (error) {
-          if (!(error instanceof FirebaseInputError)) throw error;
-          this.outbox.retain(item.name, error);
-        }
-        this.failures = 0;
-        this.report(null);
-      }
-    }
-  }
-
-  async stop() {
-    this.stopped = true;
-    clearTimeout(this.retry);
-    await this.running;
   }
 }
