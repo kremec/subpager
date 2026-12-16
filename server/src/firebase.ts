@@ -180,7 +180,10 @@ export class FirebaseBackend {
           eventJob(matchUntil, event.get("spinEvent.id"), !event.exists),
         );
       else if (job?.exists && matchUntil > job.get("expiresAt"))
-        transaction.update(jobRef, { expiresAt: matchUntil });
+        transaction.update(jobRef, {
+          expiresAt: matchUntil,
+          checkedRevision: FieldValue.delete(),
+        });
 
       const update = {
         receptions: [...receptions, reception].sort((a, b) =>

@@ -156,10 +156,14 @@ export class EventJobs {
       skipNarratives,
     );
     const deferred = decision.deferred && job.state !== "lookup";
-    // Leave skipped provisional reports available to a peer that has them.
-    const evaluated = deferred
-      ? reports.filter((_, i) => hasSpinReport(events[i]!))
-      : reports;
+    // A later unit can bring a previously excluded report into the window.
+    const dispatch = Date.parse(job.receptions.at(-1)!.time);
+    const evaluated = reports.filter((_, i) => {
+      const event = events[i]!;
+      return deferred
+        ? hasSpinReport(event)
+        : isSpinCandidate(event, dispatch, job.reviewEventId);
+    });
     return { ...decision, revision, reports: evaluated, deferred };
   }
 
@@ -194,7 +198,7 @@ export class EventJobs {
 
       // Never publish a stale decision if new evidence arrived during inference.
       if (!expired && result.revision !== this.catalog?.revision) {
-        tx.set(current.ref, eventJob(expiresAt, job.reviewEventId));
+        tx.update(current.ref, { leaseUntil: 0, claimId: FieldValue.delete() });
         return;
       }
       let link = job.reviewEventId;
@@ -218,7 +222,9 @@ export class EventJobs {
           // Retry a failed lookup once without paying to reassess the same narratives.
           state: result.deferred ? "lookup" : "waiting",
           nextAttempt: Date.now() + (result.deferred ? 60_000 : 0),
-          checkedRevision: result.revision,
+          ...(expiresAt === job.expiresAt && {
+            checkedRevision: result.revision,
+          }),
           checkedReports: [
             ...new Set([...(job.checkedReports ?? []), ...result.reports]),
           ],
