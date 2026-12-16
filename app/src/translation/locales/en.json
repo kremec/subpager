@@ -29,8 +29,6 @@
   "feedNoMatches": "No matching events",
   "feedBackToTop": "Back to top",
   "shareEvent": "Share pager event",
-  "shareReceivedBy": "Received by",
-  "shareMap": "Map: %{url}",
   "shareSpin": "SPIN: %{location} — %{time}",
   "shareApproximateLocation": "Approximate location: %{url}",
   "shareFailed": "Could not share event.",
