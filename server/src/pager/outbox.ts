@@ -12,7 +12,8 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { FirebaseInputError, type FirebaseBackend } from "@/firestore/backend";
+import type { FirebaseBackend } from "@/firestore/backend";
+import { FirebaseInputError } from "@/firestore/events";
 import { createErrorReporter, logError } from "@/log";
 
 export class Outbox {

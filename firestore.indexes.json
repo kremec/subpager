@@ -2,12 +2,6 @@
   "indexes": [],
   "fieldOverrides": [
     { "collectionGroup": "pagerDays", "fieldPath": "*", "indexes": [] },
-    { "collectionGroup": "pushJobs", "fieldPath": "*", "indexes": [] },
-    {
-      "collectionGroup": "pushJobs",
-      "fieldPath": "active",
-      "indexes": [{ "order": "ASCENDING", "queryScope": "COLLECTION" }]
-    },
     { "collectionGroup": "eventJobs", "fieldPath": "*", "indexes": [] },
     {
       "collectionGroup": "eventJobs",

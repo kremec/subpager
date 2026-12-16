@@ -1,3 +1,4 @@
+import type { DocumentReference, UpdateData } from "firebase-admin/firestore";
 import type { SpinEvent } from "@shared/events";
 import type { SpinPager } from "@/types/spin/pager";
 
@@ -23,14 +24,25 @@ export interface EventJob {
 
 export interface EventClaim extends EventJob, SpinPager {
   claimId: string;
+  ref: DocumentReference;
+  pager: DocumentReference;
+}
+
+export interface SpinMatch {
+  revision: string;
+  checkedReports: string[];
+  match?: SpinEvent;
+  invalid: boolean;
+  deferred: boolean;
 }
 
 export type EventResult =
   | { location: string | null }
-  | {
-      revision: string;
-      reports: string[];
-      match?: SpinEvent;
-      invalid: boolean;
-      deferred?: boolean;
-    };
+  | SpinMatch
+  | { retry: UpdateData<EventJob> };
+
+export type QueuedEvent = EventJob & { id: string };
+export interface ScheduledJob {
+  id: string;
+  at: number;
+}

@@ -5,6 +5,5 @@ export enum ExpoStatus {
 
 export interface ExpoResult {
   status: ExpoStatus;
-  id?: string;
   details?: { error?: string };
 }

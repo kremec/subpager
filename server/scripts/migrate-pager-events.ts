@@ -1,5 +1,7 @@
 import { EventJobState } from "@/types/pager/event-job";
-import type { SpinEvent } from "@shared/events";
+import { legacyRegion } from "@scripts/legacy-regions";
+import { unitDetails } from "@/types/pager/ric-unit";
+import type { SpinEvent, PagerReception } from "@shared/events";
 import { isDeepStrictEqual } from "node:util";
 import {
   FieldValue,
@@ -7,7 +9,6 @@ import {
   type Firestore,
   type QueryDocumentSnapshot,
 } from "firebase-admin/firestore";
-import { JobQueue } from "@/types/job-queue";
 import { loadConfig } from "@/config";
 import { FirebaseBackend } from "@/firestore/backend";
 import { normalizeContent, pageKey, pagerDay } from "@/pager/group";
@@ -17,25 +18,25 @@ import { publicSpinEvent } from "@/spin/feed";
 // Run with receivers stopped. Safe to resume after a partial copy.
 export async function migratePagerEvents(db: Firestore, apply: boolean) {
   const [
+    units,
     messages,
     reports,
     events,
     days,
     users,
-    pushes,
     locations,
     matches,
     jobs,
   ] = await Promise.all([
+    db.collection("ricUnits").get(),
     db.collection("messages").get(),
     db.collection("spinEvents").get(),
     db.collection("pagerEvents").get(),
     db.collection("pagerDays").get(),
     db.collection("users").get(),
-    db.collection(JobQueue.PUSH).where("active", "==", true).get(),
     db.collection("locationJobs").where("active", "==", true).get(),
     db.collection("spinJobs").where("active", "==", true).get(),
-    db.collection(JobQueue.EVENT).get(),
+    db.collection("eventJobs").get(),
   ]);
   if (
     !locations.empty ||
@@ -50,6 +51,22 @@ export async function migratePagerEvents(db: Firestore, apply: boolean) {
       publicSpinEvent({ ...doc.data(), id: doc.id } as SpinEvent),
     ]),
   );
+  const updates = new Map<QueryDocumentSnapshot, DocumentData>();
+  const directory = new Map(
+    units.docs.map((doc) => {
+      const { unitName, region } = doc.data();
+      const details = unitDetails.parse({
+        unitName,
+        region: region ?? legacyRegion(unitName),
+      });
+      if (region == null) updates.set(doc, { region: details.region });
+      return [doc.id, details];
+    }),
+  );
+  const unassigned = [...directory.values()].filter(
+    (unit) => unit.region === "unknown",
+  ).length;
+  console.log(`${directory.size} RIC mappings, ${unassigned} unassigned`);
   const writes = new Map<string, DocumentData>();
   const byDay = new Map<string, { id: string; key: string }[]>();
   let linked = 0;
@@ -62,6 +79,12 @@ export async function migratePagerEvents(db: Firestore, apply: boolean) {
     const first = event.receptions?.[0];
     if (!event.updatedAt || (!first && !event.deleted))
       throw new Error(`Incomplete message: ${doc.id}`);
+    if (!event.deleted) {
+      event.receptions = event.receptions.map((row: PagerReception) => ({
+        ...row,
+        ...directory.get(String(row.ric)),
+      }));
+    }
     if (first) {
       const day = pagerDay(first.time);
       const entries = byDay.get(day) ?? [];
@@ -95,11 +118,10 @@ export async function migratePagerEvents(db: Firestore, apply: boolean) {
       "reviewStatus",
     ])
       delete job[field];
-    writes.set(`${JobQueue.EVENT}/${doc.id}`, { ...job, leaseUntil: 0 });
+    writes.set(`eventJobs/${doc.id}`, { ...job, leaseUntil: 0 });
   }
   for (const [day, entries] of byDay)
     writes.set(`pagerDays/${day}`, { entries });
-  const updates = new Map<QueryDocumentSnapshot, DocumentData>();
   function renameFields(
     doc: QueryDocumentSnapshot,
     fields: Record<string, string>,
@@ -122,7 +144,6 @@ export async function migratePagerEvents(db: Firestore, apply: boolean) {
       showVajaMessages: "showVajaEvents",
       notifyDowntime: "maintainer",
     });
-  for (const doc of pushes.docs) renameFields(doc, { messageId: "eventId" });
   for (const doc of [...events.docs, ...days.docs, ...jobs.docs]) {
     // The old receiver's bootstrap marker is not a calendar day.
     if (doc.ref.path === "pagerDays/legacy") continue;

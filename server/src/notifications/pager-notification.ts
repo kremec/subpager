@@ -1,6 +1,9 @@
 import type { DocumentReference, Transaction } from "firebase-admin/firestore";
-import type { FirestoreUsers } from "@/firestore/users";
-import { queuePushJobs } from "@/notifications/queue";
+
+import {
+  PushKind,
+  type PushNotification,
+} from "@/types/notifications/push-notification";
 import type { PushSession } from "@/types/notifications/push-session";
 import {
   NotificationBatch,
@@ -11,7 +14,6 @@ import { regionOf } from "@shared/event-filters";
 
 const notificationBatchMs = 180_000;
 export const notificationTtlMs = 300_000;
-const notificationReplacementDelayMs = 2_000;
 
 // Classify against the fixed three-minute windows in reception order.
 export function notificationBatch(
@@ -85,33 +87,22 @@ function nextPushSession(alert: PagerAlert) {
   return buildSession(previous.id, start, [...units.values()]);
 }
 
-export function queuePagerAlert(
+export function pagerNotification(
   tx: Transaction,
-  users: FirestoreUsers,
   ref: DocumentReference,
   alert: PagerAlert,
-) {
+): PushNotification | undefined {
   const session = nextPushSession(alert);
   if (!session) return;
-  const { reception, body, now } = alert;
   const expiresAt = session.start + notificationTtlMs;
-  if (expiresAt <= now) return;
-  // Give the first alert a head start when several units arrive together.
-  const nextAttempt =
-    now + (session.revision > 1 ? notificationReplacementDelayMs : 0);
-  const region = regionOf(reception);
-  // Keep the session even if only a later unit has subscribers.
+  if (expiresAt <= alert.now) return;
   tx.set(ref, session);
-  queuePushJobs(ref.firestore, tx, {
+  return {
+    kind: PushKind.PAGER,
     eventId: ref.id,
-    recipients: users.recipients({ body, region }, nextAttempt),
-    title: session.title,
-    region,
-    rowRegions: session.rowRegions,
-    body,
-    pagerSessionId: session.id,
-    pagerRevision: session.revision,
+    region: regionOf(alert.reception),
+    body: alert.body,
+    session,
     expiresAt,
-    nextAttempt,
-  });
+  };
 }

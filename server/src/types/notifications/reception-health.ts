@@ -7,5 +7,4 @@ export enum HealthAlert {
 export interface ReceptionHealth {
   outageSince: number | null;
   notified: false | HealthAlert.AUDIO | HealthAlert.OFFLINE;
-  pushJobIds?: string[];
 }

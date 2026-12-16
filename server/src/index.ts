@@ -40,9 +40,9 @@ async function main() {
   const outbox = new Outbox(config.outbox, client);
   const stopProcessor = startProcessor(
     client.db,
-    client.users,
     join(dirname(config.outbox), "spin-candidates.json"),
   );
+  client.users.start();
   let receiver: RadioReceiver | undefined;
   const receptionMonitor = new ReceptionMonitor(
     client.db,
@@ -67,6 +67,7 @@ async function main() {
       receiver?.stop(),
       monitoring,
     ]);
+    await client.users.stop();
     await client.db.terminate();
     process.exit(exitCode);
   };

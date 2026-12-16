@@ -39,42 +39,37 @@ export function normalizeContent(content: string, lineBreak = "\n") {
   );
 }
 
-function comparisonText(content: string) {
-  return normalizeContent(content)
+// Allow one decoding error per 50 characters in text pages, at most three.
+function comparison(page: PageBody) {
+  const text = normalizeContent(page.content)
     .normalize("NFD")
     .replace(/\p{M}/gu, "")
     .toUpperCase()
     .replace(/\s+/g, " ")
     .trim();
+  const allowedErrors =
+    page.type === PageType.ALPHA
+      ? Math.min(3, Math.floor(text.length / 50))
+      : 0;
+
+  // Numbers (e.g. house numbers) must match even when letters may differ.
+  // Short and numeric pages require the entire normalized text to match.
+  const signature = allowedErrors ? text.match(/\d+/g) : text;
+  const key = JSON.stringify([page.type, page.function, signature]);
+  return { text, key, allowedErrors };
 }
 
-// Only the fields that must agree even for a noisy decode. The full
-// comparison still runs on each candidate before grouping.
 export function pageKey(page: PageBody) {
-  const text = comparisonText(page.content);
-  const exact = page.type !== PageType.ALPHA || text.length < 50;
-  return JSON.stringify([
-    page.type,
-    page.function,
-    exact ? text : text.match(/\d+/g),
-  ]);
+  return comparison(page).key;
 }
 
 export function canGroupPages(anchor: PageBody, page: PageBody) {
-  if (anchor.type !== page.type || anchor.function !== page.function)
-    return false;
-  const a = comparisonText(anchor.content);
-  const b = comparisonText(page.content);
-  if (a === b) return true;
-  // Changed numbers and short instructions are unsafe to match approximately.
-  const budget = Math.min(3, Math.floor(Math.min(a.length, b.length) * 0.02));
-  if (
-    anchor.type !== PageType.ALPHA ||
-    budget === 0 ||
-    Math.abs(a.length - b.length) > budget ||
-    (a.match(/\d+/g) ?? []).join(" ") !== (b.match(/\d+/g) ?? []).join(" ")
-  )
-    return false;
-  // leven caps the result, so one beyond the budget must remain distinguishable.
-  return leven(a, b, { maxDistance: budget + 1 }) <= budget;
+  const a = comparison(anchor);
+  const b = comparison(page);
+  if (a.key !== b.key) return false;
+  if (a.text === b.text) return true;
+  const allowedErrors = Math.min(a.allowedErrors, b.allowedErrors);
+  return (
+    leven(a.text, b.text, { maxDistance: allowedErrors + 1 }) <= allowedErrors
+  );
 }

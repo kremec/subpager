@@ -1,21 +1,17 @@
 import { z } from "zod";
 
-// Don't turn "14A", "14 / 2" or "14 B," into a different address.
-const houseNumberSuffix =
-  /^(?:-\d|\s*\/\s*[\p{L}\d]|\s*-?\s*\p{L}(?=$|[,.;:)]))/u;
+// Match the literal text at word boundaries, including corrections later in the page.
+const wordStart = /(?<![\p{L}\p{N}])/u;
+const wordEnd = /(?![\p{L}\p{N}/])/u;
+// A separated suffix still belongs to the house number (14 B, 14 / 2).
+const numberEnd = /(?!-\d|\s*\/\s*[\p{L}\d]|\s*-?\s*\p{L}(?=$|[,.;:)]))/u;
 
 function containsLocation(content: string, location: string) {
-  if (!location) return false;
-  // A correction may repeat the same text after an earlier partial match.
-  let start = -1;
-  while ((start = content.indexOf(location, start + 1)) !== -1) {
-    const after = content.slice(start + location.length);
-    if (/[\p{L}\p{N}]/u.test(content[start - 1] ?? "")) continue;
-    if (/^[\p{L}\p{N}/]/u.test(after)) continue;
-    if (/\d$/.test(location) && houseNumberSuffix.test(after)) continue;
-    return true;
-  }
-  return false;
+  const end = /\d$/.test(location) ? numberEnd.source : "";
+  return new RegExp(
+    wordStart.source + RegExp.escape(location) + wordEnd.source + end,
+    "u",
+  ).test(content);
 }
 
 export function locationSchema(content: string) {
@@ -23,7 +19,7 @@ export function locationSchema(content: string) {
     .string()
     .trim()
     .refine(
-      (text) => containsLocation(content, text),
+      (text) => text.length > 0 && containsLocation(content, text),
       "Expected a complete location from the page",
     );
   return z.object({ location: location.nullable() });

@@ -1,29 +1,27 @@
-import {
-  JobQueue,
-  type JobWorker,
-  type QueuedJob,
-  type ScheduledJob,
-} from "@/types/job-queue";
+import type {
+  QueuedEvent,
+  ScheduledJob,
+  EventJob,
+} from "@/types/pager/event-job";
 import type { Firestore } from "firebase-admin/firestore";
-import { PushDelivery } from "@/notifications/delivery";
 import { EventJobs } from "@/pager/event-jobs";
 import { createErrorReporter } from "@/log";
-import type { FirestoreUsers } from "@/firestore/users";
 import { SpinSync } from "@/spin/sync";
 import { watchSpin } from "@/spin/live";
 import { watchQuery } from "@/firestore/watch-query";
 
-// One listener and one due timer per queue. No periodic Firestore reads.
-function startQueue<T>(db: Firestore, name: JobQueue, worker: JobWorker<T>) {
+// One listener and one timer for the next due event.
+function watchEvents(db: Firestore, worker: EventJobs) {
+  const name = "eventJobs";
   const report = createErrorReporter(name);
-  let jobs: QueuedJob<T>[] | undefined;
+  let jobs: QueuedEvent[] | undefined;
   let timer: ReturnType<typeof setTimeout>;
   let running: Promise<void> | undefined;
   let retry: ScheduledJob | undefined;
 
   const query = db.collection(name).where("active", "==", true);
   const unsubscribe = watchQuery(name, query, (docs) => {
-    jobs = docs?.map((doc) => ({ ...(doc.data() as T), id: doc.id }));
+    jobs = docs?.map((doc) => ({ ...(doc.data() as EventJob), id: doc.id }));
     schedule();
   });
 
@@ -64,15 +62,10 @@ function startQueue<T>(db: Firestore, name: JobQueue, worker: JobWorker<T>) {
   return { schedule, stop };
 }
 
-export function startProcessor(
-  db: Firestore,
-  users: FirestoreUsers,
-  cachePath: string,
-) {
+export function startProcessor(db: Firestore, cachePath: string) {
   const {
     SPIN_RSS_URL = "https://spin3.sos112.si/javno/ODApi/184",
     SPIN_GROUP_ID = "10015",
-    EXPO_ACCESS_TOKEN,
     OPENAI_API_KEY,
   } = process.env;
   const spin = SPIN_RSS_URL
@@ -85,23 +78,12 @@ export function startProcessor(
     (!Number.isSafeInteger(group) || group <= 0)
   )
     throw new Error("Invalid public SPIN group ID");
-  users.start();
-  const pushes = startQueue(
-    db,
-    JobQueue.PUSH,
-    new PushDelivery(db, users, EXPO_ACCESS_TOKEN),
-  );
-  const events = startQueue(
-    db,
-    JobQueue.EVENT,
-    new EventJobs(db, spin, OPENAI_API_KEY),
-  );
+  const events = watchEvents(db, new EventJobs(db, spin, OPENAI_API_KEY));
   spin?.start();
   const disconnect =
     spin && SPIN_GROUP_ID !== "0" ? watchSpin(group, spin) : undefined;
   return async () => {
     disconnect?.();
-    users.stop();
-    await Promise.all([pushes.stop(), events.stop(), spin?.stop()]);
+    await Promise.all([events.stop(), spin?.stop()]);
   };
 }

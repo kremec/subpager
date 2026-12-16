@@ -3,18 +3,15 @@ import {
   FieldValue,
   type Firestore,
 } from "firebase-admin/firestore";
-import { JobQueue } from "@/types/job-queue";
 import type { PagerReception } from "@shared/events";
-import type { RicUnit } from "@/types/pager/ric-unit";
-import { unitDetails } from "@/firestore/backend";
+import { unitDetails, type RicUnit } from "@/types/pager/ric-unit";
 import { orphanedSpinEvent } from "@/spin";
 
 export async function deleteEvent(db: Firestore, eventId: string) {
   await db.runTransaction(async (transaction) => {
-    const [snapshot, pushes] = await Promise.all([
-      transaction.get(db.collection("pagerEvents").doc(eventId)),
-      transaction.get(db.collection(JobQueue.PUSH).where("active", "==", true)),
-    ]);
+    const snapshot = await transaction.get(
+      db.collection("pagerEvents").doc(eventId),
+    );
     if (!snapshot.exists) throw new Error("Pager event is missing");
     if (snapshot.get("deleted") !== true) {
       const orphan = await orphanedSpinEvent(transaction, snapshot);
@@ -32,10 +29,8 @@ export async function deleteEvent(db: Firestore, eventId: string) {
         updatedAt: FieldValue.serverTimestamp(),
       });
     }
-    transaction.delete(db.collection(JobQueue.EVENT).doc(eventId));
+    transaction.delete(db.collection("eventJobs").doc(eventId));
     transaction.delete(db.collection("pushSessions").doc(eventId));
-    for (const push of pushes.docs)
-      if (push.get("eventId") === eventId) transaction.delete(push.ref);
   });
 }
 
@@ -62,7 +57,7 @@ export async function syncRicUnits(db: Firestore, units: RicUnit[]) {
 export async function refreshEventUnitNames(db: Firestore) {
   const units = await db.collection("ricUnits").get();
   const details = new Map(
-    units.docs.map((unit) => [unit.id, unitDetails(unit)]),
+    units.docs.map((unit) => [unit.id, unitDetails.parse(unit.data())]),
   );
   const pageSize = 100;
   const events = db

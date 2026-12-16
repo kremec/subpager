@@ -1,4 +1,8 @@
-import { EventJobState } from "@/types/pager/event-job";
+import {
+  EventJobState,
+  type EventClaim,
+  type SpinMatch,
+} from "@/types/pager/event-job";
 import type { SpinEvent } from "@shared/events";
 import {
   FieldValue,
@@ -6,7 +10,6 @@ import {
   type Firestore,
   type Transaction,
 } from "firebase-admin/firestore";
-import { JobQueue } from "@/types/job-queue";
 import { hasSpinReport, publicSpinEvent, spinRevision } from "@/spin/feed";
 
 export const SPIN_MATCHING_HORIZON = 3 * 86_400_000;
@@ -25,6 +28,40 @@ export function eventJob(
     failures: 0,
     leaseUntil: 0,
     ...(reviewEventId && { reviewEventId }),
+  };
+}
+
+// Return the next job only if this link still needs review.
+export async function publishSpinMatch(
+  tx: Transaction,
+  job: EventClaim,
+  result: SpinMatch,
+  expiresAt: number,
+) {
+  let link = job.reviewEventId;
+  if (result.match || result.invalid) {
+    const event = await tx.get(job.pager);
+    const report = await linkSpinEvent(tx, event, result.match);
+    // A peer may have published a different description during inference.
+    if (
+      result.match &&
+      hasSpinReport(result.match) &&
+      report?.description === result.match.description
+    )
+      return;
+    link = report?.id;
+  }
+  if (expiresAt <= Date.now()) return;
+
+  return {
+    ...eventJob(expiresAt, link),
+    ...(result.deferred && {
+      state: EventJobState.LOOKUP,
+      nextAttempt: Date.now() + 60_000,
+    }),
+    // A later unit may have moved the matching window during inference.
+    ...(expiresAt === job.expiresAt && { checkedRevision: result.revision }),
+    checkedReports: result.checkedReports,
   };
 }
 
@@ -70,7 +107,7 @@ export async function updateSpinReport(
       Date.parse(pagerEvent.get("receptions").at(-1).time) +
       SPIN_MATCHING_HORIZON;
     if (expiresAt > now)
-      tx.set(db.collection(JobQueue.EVENT).doc(pagerEvent.id), {
+      tx.set(db.collection("eventJobs").doc(pagerEvent.id), {
         ...eventJob(expiresAt, report.id),
         // Wait for the corrected catalog instead of paying to recheck the old one.
         ...(previousRevision && { checkedRevision: previousRevision }),
@@ -88,7 +125,7 @@ export async function unlinkSpinEvent(db: Firestore, pagerEventId: string) {
     if (typeof eventId !== "string") return false;
     const expiresAt =
       Date.parse(root.get("receptions").at(-1).time) + SPIN_MATCHING_HORIZON;
-    const jobRef = db.collection(JobQueue.EVENT).doc(pagerEventId);
+    const jobRef = db.collection("eventJobs").doc(pagerEventId);
     await linkSpinEvent(tx, root);
     if (expiresAt > Date.now()) tx.set(jobRef, eventJob(expiresAt));
     else tx.delete(jobRef);
@@ -97,34 +134,38 @@ export async function unlinkSpinEvent(db: Firestore, pagerEventId: string) {
 }
 
 // A published narrative takes precedence over a provisional candidate.
-export async function linkSpinEvent(
+async function publishCandidate(
+  tx: Transaction,
+  pager: DocumentSnapshot,
+  candidate: SpinEvent,
+) {
+  const ref = pager.ref.firestore.collection("spinEvents").doc(candidate.id);
+  const event = await tx.get(ref);
+  if (!event.exists) {
+    tx.create(ref, { ...candidate, updatedAt: FieldValue.serverTimestamp() });
+    return candidate;
+  }
+
+  const published = publicSpinEvent({
+    ...event.data(),
+    id: event.id,
+  } as SpinEvent);
+  if (!hasSpinReport(candidate) || hasSpinReport(published)) return published;
+
+  const report = { ...published, ...candidate };
+  await updateSpinReport(tx, event, report, { publishingId: pager.id });
+  return report;
+}
+
+async function linkSpinEvent(
   tx: Transaction,
   pager: DocumentSnapshot,
   candidate?: SpinEvent,
 ) {
-  const db = pager.ref.firestore;
   const oldId = pager.get("spinEvent.id");
   const changed = oldId !== candidate?.id;
   const orphan = changed ? await orphanedSpinEvent(tx, pager) : undefined;
-  let report = candidate;
-  if (report) {
-    const event = await tx.get(db.collection("spinEvents").doc(report.id));
-    if (!event.exists)
-      tx.create(event.ref, {
-        ...report,
-        updatedAt: FieldValue.serverTimestamp(),
-      });
-    else {
-      const published = publicSpinEvent({
-        ...event.data(),
-        id: event.id,
-      } as SpinEvent);
-      if (hasSpinReport(report) && !hasSpinReport(published)) {
-        report = { ...published, ...report };
-        await updateSpinReport(tx, event, report, { publishingId: pager.id });
-      } else report = published;
-    }
-  }
+  const report = candidate && (await publishCandidate(tx, pager, candidate));
   if (
     !changed &&
     report &&

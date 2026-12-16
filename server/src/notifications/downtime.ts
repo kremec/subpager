@@ -4,13 +4,22 @@ import {
   type Firestore,
   type Transaction,
 } from "firebase-admin/firestore";
-import { expirePushJobs, queuePushJobs } from "@/notifications/queue";
+import {
+  PushKind,
+  type PushNotification,
+} from "@/types/notifications/push-notification";
+
 import { RadioStatus, type RadioState } from "@/types/radio/radio-state";
 import {
   HealthAlert,
   type ReceptionHealth,
 } from "@/types/notifications/reception-health";
 import type { FirestoreUsers } from "@/firestore/users";
+
+const OFFLINE_AFTER_MS = 5 * 60_000;
+const AUDIO_ALERT_AFTER_MS = 2 * 60_000;
+const AUDIO_STALE_MS = 30_000;
+const ALERT_TTL_MS = 5 * 60_000;
 
 const alerts = {
   [HealthAlert.OFFLINE]: {
@@ -37,24 +46,26 @@ export class ReceptionMonitor {
   async check(radio?: RadioState) {
     const now = Date.now();
     const health = this.db.collection("receiverHealth");
-    const cutoff = Timestamp.fromMillis(now - 300_000);
-    await this.db.runTransaction(async (tx) => {
+    const cutoff = Timestamp.fromMillis(now - OFFLINE_AFTER_MS);
+    const notifications = await this.db.runTransaction(async (tx) => {
+      const pending: PushNotification[] = [];
       // Read and mark stale receivers in the same transaction so only one peer alerts.
       const stale = await tx.get(health.where("lastSeen", "<=", cutoff));
-      if (radio) await this.heartbeat(tx, radio, now);
+      if (radio) {
+        const cause = await this.heartbeat(tx, radio, now);
+        if (cause) pending.push(this.alert(this.receiverId, now, cause));
+      }
+      if (!this.users.hasMaintainers) return pending;
       for (const peer of stale.docs) {
         if (radio && peer.id === this.receiverId) continue;
         if (peer.get("notified") === HealthAlert.OFFLINE) continue;
         const outageSince = (peer.get("lastSeen") as Timestamp).toMillis();
-        const pushJobIds = this.alert(tx, peer.id, now, HealthAlert.OFFLINE);
-        if (pushJobIds.length)
-          tx.update(peer.ref, {
-            outageSince,
-            notified: HealthAlert.OFFLINE,
-            pushJobIds,
-          });
+        tx.update(peer.ref, { outageSince, notified: HealthAlert.OFFLINE });
+        pending.push(this.alert(peer.id, now, HealthAlert.OFFLINE));
       }
+      return pending;
     });
+    for (const alert of notifications) this.users.send(alert);
   }
 
   private async heartbeat(tx: Transaction, radio: RadioState, now: number) {
@@ -65,49 +76,36 @@ export class ReceptionMonitor {
     const healthy =
       radio.state === RadioStatus.RUNNING &&
       radio.lastAudioAt !== null &&
-      now - Date.parse(radio.lastAudioAt) < 30_000;
+      now - Date.parse(radio.lastAudioAt) < AUDIO_STALE_MS;
     // Keep an outstanding recovery until we have a current maintainer roster.
     if (previous?.notified && (!healthy || !this.users.isConnected)) {
       tx.update(ref, { lastSeen });
       return;
     }
     if (healthy) {
-      if (previous?.notified) {
-        await expirePushJobs(this.db, tx, previous.pushJobIds ?? [], now);
-        this.alert(tx, this.receiverId, now, HealthAlert.RECOVERED);
-      }
-      tx.set(ref, {
-        lastSeen,
-        outageSince: null,
-        notified: false,
-        pushJobIds: [],
-      });
+      tx.set(ref, { lastSeen, outageSince: null, notified: false });
+      if (previous?.notified) return HealthAlert.RECOVERED;
       return;
     }
     const outageSince = previous?.outageSince ?? now;
-    const pushJobIds =
-      now - outageSince >= 120_000
-        ? this.alert(tx, this.receiverId, now, HealthAlert.AUDIO)
-        : [];
+    const alert =
+      now - outageSince >= AUDIO_ALERT_AFTER_MS && this.users.hasMaintainers;
     tx.set(ref, {
       lastSeen,
       outageSince,
-      notified: pushJobIds.length ? HealthAlert.AUDIO : false,
-      pushJobIds,
+      notified: alert ? HealthAlert.AUDIO : false,
       error: radio.error,
     });
+    if (alert) return HealthAlert.AUDIO;
   }
 
-  private alert(tx: Transaction, id: string, now: number, cause: HealthAlert) {
-    if (!this.users.isConnected) return [];
+  private alert(id: string, now: number, cause: HealthAlert): PushNotification {
     const { title, body } = alerts[cause];
-    return queuePushJobs(this.db, tx, {
-      kind: "downtime",
+    return {
+      kind: PushKind.DOWNTIME,
       title: `${title}: ${id}`,
       body,
-      recipients: this.users.recipients({ kind: "downtime", body }, now),
-      expiresAt: now + 300_000,
-      nextAttempt: now,
-    });
+      expiresAt: now + ALERT_TTL_MS,
+    };
   }
 }

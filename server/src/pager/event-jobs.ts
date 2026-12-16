@@ -1,20 +1,16 @@
-import { JobQueue, type QueuedJob } from "@/types/job-queue";
-import {
-  FieldValue,
-  type Firestore,
-  type Transaction,
-  type DocumentSnapshot,
-} from "firebase-admin/firestore";
+import { FieldValue, type Firestore } from "firebase-admin/firestore";
 import {
   EventJobState,
   type EventJob,
+  type QueuedEvent,
   type EventClaim,
   type EventResult,
+  type SpinMatch,
 } from "@/types/pager/event-job";
 import { extractLocation } from "@/location";
 import { createErrorReporter } from "@/log";
 import { OpenAIError, openAIRetry } from "@/openai";
-import { eventJob, linkSpinEvent, SPIN_MATCHING_HORIZON } from "@/spin";
+import { eventJob, publishSpinMatch, SPIN_MATCHING_HORIZON } from "@/spin";
 import { hasSpinReport } from "@/spin/feed";
 import { isSpinCandidate, matchSpinEvent } from "@/spin/match";
 import type { SpinSync } from "@/spin/sync";
@@ -30,16 +26,11 @@ export class EventJobs {
     private key = "",
   ) {}
 
-  next(jobs: QueuedJob<EventJob>[]) {
+  next(jobs: QueuedEvent[]) {
     let next;
     const now = Date.now();
     for (const job of jobs) {
-      let at = this.canRun(job)
-        ? Math.max(this.pausedUntil, job.nextAttempt)
-        : Infinity;
-      if (job.state !== EventJobState.LOCATION)
-        at = Math.min(at, job.expiresAt);
-      at = Math.max(at, job.leaseUntil);
+      const at = this.dueAt(job);
       if (job.state === EventJobState.LOCATION && at <= now)
         return { id: job.id, at };
       if (at < (next?.at ?? Infinity)) next = { id: job.id, at };
@@ -47,7 +38,17 @@ export class EventJobs {
     return next;
   }
 
-  canRun(job: EventJob) {
+  // A receiver without an API key can still remove expired matching jobs.
+  private dueAt(job: EventJob) {
+    const attempt = this.canRun(job)
+      ? Math.max(this.pausedUntil, job.nextAttempt)
+      : Infinity;
+    const expiry =
+      job.state === EventJobState.LOCATION ? Infinity : job.expiresAt;
+    return Math.max(job.leaseUntil, Math.min(attempt, expiry));
+  }
+
+  private canRun(job: EventJob) {
     if (!this.key) return false;
     if (job.state === EventJobState.LOCATION) return true;
     const catalog = this.catalog;
@@ -67,17 +68,15 @@ export class EventJobs {
   }
 
   private async claim(id: string): Promise<EventClaim | undefined> {
-    const ref = this.db.collection(JobQueue.EVENT).doc(id);
+    const ref = this.db.collection("eventJobs").doc(id);
     return this.db.runTransaction(async (tx) => {
       const job = (await tx.get(ref)).data() as EventJob | undefined;
       const now = Date.now();
-      if (!job?.active || job.leaseUntil > now) return;
+      if (!job?.active || this.dueAt(job) > now) return;
       if (job.state !== EventJobState.LOCATION && job.expiresAt <= now) {
         tx.delete(ref);
         return;
       }
-      if (this.pausedUntil > now || job.nextAttempt > now || !this.canRun(job))
-        return;
       if (job.leaseUntil) {
         tx.update(ref, this.retry(job, new Error("Worker lease expired")));
         return;
@@ -97,6 +96,8 @@ export class EventJobs {
         ...job,
         ...lease,
         id,
+        ref,
+        pager: event.ref,
         content: event.get("content"),
         receptions: event.get("receptions"),
         location: event.get("location"),
@@ -107,7 +108,10 @@ export class EventJobs {
 
   private retry(job: EventJob, error: unknown) {
     const retry = openAIRetry(job.failures, error);
-    const lastError = error instanceof Error ? error.message : String(error);
+    const failure = {
+      lastError: error instanceof Error ? error.message : String(error),
+      claimId: FieldValue.delete(),
+    };
     // A bad extraction must not permanently prevent matching the original text.
     if (job.state === EventJobState.LOCATION && !retry.active)
       return {
@@ -115,18 +119,16 @@ export class EventJobs {
         failures: 0,
         leaseUntil: 0,
         nextAttempt: Date.now(),
-        lastError,
-        claimId: FieldValue.delete(),
+        ...failure,
       };
     return {
       ...retry,
       state: retry.active ? job.state : EventJobState.FAILED,
-      lastError,
-      claimId: FieldValue.delete(),
+      ...failure,
     };
   }
 
-  private async match(job: EventClaim): Promise<EventResult> {
+  private async match(job: EventClaim): Promise<SpinMatch> {
     const { reports, revision } = this.catalog!;
     const checked = new Set(job.checkedReports);
     const skipNarratives = reports.every(
@@ -138,110 +140,77 @@ export class EventJobs {
       this.key,
       skipNarratives,
     );
+
+    // A failed address lookup gets one retry. Leave provisional reports
+    // unchecked until then, and out-of-window reports for later units.
     const deferred = decision.deferred && job.state !== EventJobState.LOOKUP;
-    // A later unit can bring a previously excluded report into the window.
-    const dispatch = Date.parse(job.receptions.at(-1)!.time);
-    const evaluated = reports.filter(({ event }) => {
-      return deferred
-        ? hasSpinReport(event)
-        : isSpinCandidate(event, dispatch, job.reviewEventId);
-    });
-    return {
-      ...decision,
-      revision,
-      reports: evaluated.map(({ hash }) => hash),
-      deferred,
-    };
+    const dispatch = job.expiresAt - SPIN_MATCHING_HORIZON;
+    for (const { event, hash } of reports) {
+      if (deferred && !hasSpinReport(event)) continue;
+      if (isSpinCandidate(event, dispatch, job.reviewEventId))
+        checked.add(hash);
+    }
+    return { ...decision, revision, deferred, checkedReports: [...checked] };
   }
 
-  // Commit only while we still own this claim. Requeues and deletions invalidate it.
-  private async commit(
-    job: EventClaim,
-    write: (tx: Transaction, current: DocumentSnapshot) => Promise<void> | void,
-  ) {
-    const ref = this.db.collection(JobQueue.EVENT).doc(job.id);
+  private async commit(job: EventClaim, result: EventResult) {
+    const { ref, pager } = job;
     await this.db.runTransaction(async (tx) => {
       const current = await tx.get(ref);
-      if (current.get("claimId") === job.claimId) await write(tx, current);
-    });
-  }
-
-  private async publish() {
-    if (!this.pending) return;
-    const { job, result } = this.pending;
-    await this.commit(job, async (tx, current) => {
+      // Another receiver, a manual edit or a deletion can invalidate the claim.
+      if (current.get("claimId") !== job.claimId) return;
+      if ("retry" in result) {
+        tx.update(ref, result.retry);
+        return;
+      }
       const expiresAt: number = current.get("expiresAt");
       const expired = expiresAt <= Date.now();
-      const pager = this.db.collection("pagerEvents").doc(job.id);
       if ("location" in result) {
         tx.update(pager, {
           ...result,
           updatedAt: FieldValue.serverTimestamp(),
         });
-        if (expired) tx.delete(current.ref);
-        else tx.set(current.ref, eventJob(expiresAt));
+        if (expired) tx.delete(ref);
+        else tx.set(ref, eventJob(expiresAt));
         return;
       }
 
-      // Never publish a stale decision if new evidence arrived during inference.
+      // Release a stale decision without resetting retry history.
       if (!expired && result.revision !== this.catalog?.revision) {
-        tx.update(current.ref, { leaseUntil: 0, claimId: FieldValue.delete() });
+        tx.update(ref, { leaseUntil: 0, claimId: FieldValue.delete() });
         return;
       }
-      let link = job.reviewEventId;
-      if (result.match || result.invalid) {
-        const event = await tx.get(pager);
-        const report = await linkSpinEvent(tx, event, result.match);
-        if (
-          result.match &&
-          hasSpinReport(result.match) &&
-          report?.description === result.match.description
-        ) {
-          tx.delete(current.ref);
-          return;
-        }
-        link = report?.id;
-      }
-      if (expired) tx.delete(current.ref);
-      else
-        tx.set(current.ref, {
-          ...eventJob(expiresAt, link),
-          // Retry a failed lookup once without paying to reassess the same narratives.
-          state: result.deferred ? EventJobState.LOOKUP : EventJobState.WAITING,
-          nextAttempt: Date.now() + (result.deferred ? 60_000 : 0),
-          ...(expiresAt === job.expiresAt && {
-            checkedRevision: result.revision,
-          }),
-          checkedReports: [
-            ...new Set([...(job.checkedReports ?? []), ...result.reports]),
-          ],
-        });
+      const next = await publishSpinMatch(tx, job, result, expiresAt);
+      if (next) tx.set(ref, next);
+      else tx.delete(ref);
     });
-    this.pending = undefined;
   }
 
-  async run(id: string) {
-    // If a write failed, retry the paid result before starting another request.
-    if (this.pending) return this.publish();
-    const job = await this.claim(id);
-    if (!job) return;
+  private async process(job: EventClaim): Promise<EventResult> {
     try {
       const result =
         job.state === EventJobState.LOCATION
           ? await extractLocation(job.content, this.key)
           : await this.match(job);
-      this.pending = { job, result };
       this.report(null);
+      return result;
     } catch (error) {
       const retry = this.retry(job, error);
       if (error instanceof OpenAIError && error.blocked)
         this.pausedUntil = retry.nextAttempt;
       this.report(retry.lastError);
-      await this.commit(job, (tx, current) => {
-        tx.update(current.ref, retry);
-      });
-      return;
+      return { retry };
     }
-    await this.publish();
+  }
+
+  async run(id: string) {
+    // When Firestore fails, persist the previous result before paying again.
+    if (!this.pending) {
+      const job = await this.claim(id);
+      if (!job) return;
+      this.pending = { job, result: await this.process(job) };
+    }
+    await this.commit(this.pending.job, this.pending.result);
+    this.pending = undefined;
   }
 }

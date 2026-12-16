@@ -1,55 +1,47 @@
+import type { PushSession } from "@/types/notifications/push-session";
 import { showsContent } from "@shared/event-filters";
-import type { FirestoreUsers } from "@/firestore/users";
-import type { ClaimedPush } from "@/types/notifications/push-job";
+import { IosPagerAlerts, type Device } from "@/types/notifications/device";
 import {
-  PushState,
-  type PushPhase,
-  type PushRecipient,
-} from "@/types/notifications/push-recipient";
-import type { ExpoResult } from "@/types/notifications/expo-result";
+  PushKind,
+  type PushNotification,
+} from "@/types/notifications/push-notification";
+import { ExpoStatus, type ExpoResult } from "@/types/notifications/expo-result";
+import { logError } from "@/log";
 
 function message(
-  job: ClaimedPush,
-  recipient: PushRecipient,
-  users: FirestoreUsers,
+  alert: PushNotification,
+  device: Device,
+  latest?: PushSession,
 ) {
+  const { body, expiresAt } = alert;
   const base = {
-    to: recipient.expoPushToken,
+    to: device.expoPushToken,
     priority: "high",
-    ttl: Math.max(1, Math.ceil((job.expiresAt - Date.now()) / 1000)),
+    ttl: Math.max(1, Math.ceil((expiresAt - Date.now()) / 1000)),
   };
-  const { eventId, pagerSessionId, pagerRevision, body } = job;
-  const { disabledRegions, androidPagerRows, iosPagerAlerts } =
-    users.pagerSettings(recipient);
-  const rows = job.session ?? job;
-  const title = rows.title
-    .split("\n")
-    .filter(
-      (_, i) =>
-        !rows.rowRegions || !disabledRegions.includes(rows.rowRegions[i]!),
-    )
-    .join("\n");
-  if (!pagerSessionId || !pagerRevision) {
+  if (alert.kind === PushKind.DOWNTIME)
     return {
       ...base,
-      title,
+      title: alert.title,
       body,
       sound: "default",
       channelId: "pager-alerts",
-      data: job.kind === "downtime" ? { kind: "downtime" } : { eventId },
+      data: { kind: alert.kind },
     };
-  }
 
-  const data = {
-    eventId,
-    pagerSessionId,
-    pagerRevision: job.session?.revision ?? pagerRevision,
-  };
-
-  // Use the original rows for this decision, even if a retry shows a newer title.
-  const visibleUnits =
-    job.rowRegions?.filter((region) => !disabledRegions.includes(region))
-      .length ?? pagerRevision;
+  const { disabledRegions, androidPagerRows, iosPagerAlerts } = device;
+  const { eventId } = alert;
+  const session = latest ?? alert.session;
+  const rows = session.title
+    .split("\n")
+    .filter((_, i) => !disabledRegions.includes(session.rowRegions[i]!));
+  const title = rows.join("\n");
+  const pagerSessionId = session.id;
+  const data = { eventId, pagerSessionId, pagerRevision: session.revision };
+  // The first unit visible to this device must still make an audible alert.
+  const visibleUnits = alert.session.rowRegions.filter(
+    (region) => !disabledRegions.includes(region),
+  ).length;
   if (androidPagerRows && visibleUnits > 1)
     return { ...base, data: { ...data, pagerTitle: title, pagerBody: body } };
 
@@ -69,48 +61,39 @@ function message(
     collapseId: pagerSessionId,
     ...(title.includes("\n") && { categoryId: "pager-units" }),
     // iOS supplies the default critical sound when none is specified.
-    ...(level !== "critical" && { sound: "default" }),
+    ...(level !== IosPagerAlerts.CRITICAL && { sound: "default" }),
     ...(level && { interruptionLevel: level, relevanceScore: 1 }),
   };
 }
 
-async function post(endpoint: string, body: object, accessToken?: string) {
-  const response = await fetch(`https://exp.host/--/api/v2/push/${endpoint}`, {
+export async function sendPush(
+  alert: PushNotification,
+  devices: Device[],
+  latest?: PushSession,
+) {
+  if (!devices.length || Date.now() >= alert.expiresAt) return;
+  const accessToken = process.env.EXPO_ACCESS_TOKEN;
+  const response = await fetch("https://exp.host/--/api/v2/push/send", {
     method: "POST",
     headers: {
       "content-type": "application/json",
-      ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}),
+      ...(accessToken && { authorization: `Bearer ${accessToken}` }),
     },
-    body: JSON.stringify(body),
+    body: JSON.stringify(
+      devices.map((device) => message(alert, device, latest)),
+    ),
     signal: AbortSignal.timeout(10_000),
   });
   if (!response.ok) {
     await response.body?.cancel();
     throw new Error(`Expo HTTP ${response.status}`);
   }
-
-  const payload = await response.json();
-  if (!payload.data || payload.errors) throw new Error("Invalid Expo response");
-  return payload.data;
-}
-
-// Tickets are positional; receipts are keyed by the ticket ID.
-export async function expoResults(
-  job: ClaimedPush,
-  recipients: PushRecipient[],
-  state: PushPhase,
-  users: FirestoreUsers,
-  accessToken?: string,
-): Promise<(ExpoResult | undefined)[]> {
-  if (state === PushState.PENDING) {
-    const messages = recipients.map((recipient) =>
-      message(job, recipient, users),
-    );
-    const tickets = await post("send", messages, accessToken);
-    if (!Array.isArray(tickets)) throw new Error("Invalid Expo tickets");
-    return tickets;
-  }
-  const ids = recipients.map((recipient) => recipient.ticketId!);
-  const receipts = await post("getReceipts", { ids }, accessToken);
-  return ids.map((id) => receipts[id]);
+  const { data, errors } = await response.json();
+  if (errors || !Array.isArray(data) || data.length !== devices.length)
+    throw new Error("Invalid Expo response");
+  for (const ticket of data as ExpoResult[])
+    if (ticket.status !== ExpoStatus.OK)
+      logError(
+        `Expo rejected push: ${ticket.details?.error ?? "unknown error"}`,
+      );
 }
