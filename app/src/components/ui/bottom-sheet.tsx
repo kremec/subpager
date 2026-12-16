@@ -25,6 +25,7 @@ export const BottomSheet: FC<PropsWithChildren<BottomSheetProps>> = (props) => {
     <NativeBottomSheet
       index={visible ? 0 : -1}
       backgroundStyle={{ backgroundColor: colors.surface }}
+      contentWindowInsets={{ top }}
       enablePanDownToClose
       onClose={onClose}
     >
