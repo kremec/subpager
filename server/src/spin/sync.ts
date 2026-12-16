@@ -32,6 +32,7 @@ export class SpinSync {
   >();
   private pollAt = 0;
   private recoverAll = false;
+  private changed = true;
   private abort = new AbortController();
   private report = createErrorReporter("SPIN sync");
   events: SpinEvent[] = [];
@@ -95,7 +96,8 @@ export class SpinSync {
       if (this.abort.signal.aborted) return;
       this.report(error instanceof Error ? error.message : String(error));
       const retryAt = Date.now() + retry;
-      this.pollAt = Math.min(this.pollAt || Infinity, retryAt);
+      this.pollAt =
+        this.pollAt <= Date.now() ? retryAt : Math.min(this.pollAt, retryAt);
       for (const notice of this.notices.values())
         if (notice.due <= Date.now()) notice.due = retryAt;
     } finally {
@@ -113,12 +115,11 @@ export class SpinSync {
     const poll = this.pollAt <= now;
     const ids = new Set<string>();
     let failure: unknown;
-    let changed = false;
     if (poll) {
       this.pollAt = now + hour;
       try {
         await this.readFeed();
-        changed = true;
+        if (recover) this.changed = true;
       } catch (error) {
         failure = error;
       }
@@ -134,12 +135,11 @@ export class SpinSync {
 
     for (const id of ids) {
       if (this.abort.signal.aborted) return;
-      const detail = await this.refreshDetail(id).catch((error) => {
+      const available = await this.refreshDetail(id).catch((error) => {
         failure = error;
         const previous = this.archived.get(id);
         if (previous) previous.nextDetailAt = Date.now() + retry;
       });
-      if (detail?.changed) changed = true;
 
       // A newer notice might have arrived while this detail was in flight.
       const notice = batch.get(id);
@@ -147,7 +147,7 @@ export class SpinSync {
       // After three attempts, retry only network or lookup failures.
       if (
         notice.expiresAt <= Date.now() ||
-        (detail && (detail.available || notice.attempts >= 2))
+        (available !== undefined && (available || notice.attempts >= 2))
       ) {
         this.notices.delete(id);
         continue;
@@ -156,11 +156,17 @@ export class SpinSync {
       notice.due = Date.now() + (notice.attempts <= 2 ? 5000 : retry);
     }
     if (this.abort.signal.aborted) return;
-    if (changed) {
-      this.prune();
-      await writeCache(this.cachePath, [...this.archived.values()]);
-      await this.updateConfirmed();
+    this.prune();
+    // Persist new details even if Firestore is offline, including any peer corrections.
+    try {
+      if (this.changed) await this.updateConfirmed();
+    } finally {
+      if (this.changed || ids.size)
+        await writeCache(this.cachePath, [...this.archived.values()]);
+    }
+    if (this.changed) {
       this.publish();
+      this.changed = false;
     }
     if (batch.size) await this.persistPending();
     if (failure && poll)
@@ -175,11 +181,10 @@ export class SpinSync {
     const fields = parseSpinDetail(await response.json());
     const available = !!fields.reportedAtLocal && !!fields.municipality;
     const previous = this.archived.get(id);
-    if (!previous && !available) return { available: false, changed: false };
+    if (!previous && !available) return false;
     const eventAt =
       previous?.eventAt ?? spinReportedAtUtc(fields.reportedAtLocal!);
-    if (Date.parse(eventAt) < Date.now() - SPIN_MATCHING_HORIZON)
-      return { available: true, changed: false };
+    if (Date.parse(eventAt) < Date.now() - SPIN_MATCHING_HORIZON) return true;
     const narrative =
       previous && hasSpinReport(previous, this.municipalities)
         ? previous.description
@@ -204,11 +209,13 @@ export class SpinSync {
       ...(fields.description && { descriptionAt: now }),
       nextDetailAt: this.nextDetail(event),
     });
-    const changed =
+    if (
       !previous ||
       spinRevision(publicSpinEvent(previous)) !==
-        spinRevision(publicSpinEvent(event));
-    return { available, changed };
+        spinRevision(publicSpinEvent(event))
+    )
+      this.changed = true;
+    return available;
   }
 
   private async get(url: string): Promise<Response> {
@@ -270,7 +277,10 @@ export class SpinSync {
   private prune(): void {
     const cutoff = Date.now() - SPIN_MATCHING_HORIZON;
     for (const [id, event] of this.archived) {
-      if (Date.parse(event.eventAt) < cutoff) this.archived.delete(id);
+      if (Date.parse(event.eventAt) < cutoff) {
+        this.archived.delete(id);
+        this.changed = true;
+      }
     }
   }
 
@@ -354,6 +364,7 @@ export class SpinSync {
         event.description = previous.description;
       }
       this.archived.set(event.id, event);
+      this.changed = true;
     }
   }
 }

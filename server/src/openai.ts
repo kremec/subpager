@@ -2,22 +2,22 @@ import { logInfo } from "./log";
 import { isObject } from "./radio/decoder";
 
 const model = "gpt-6-luna";
-const pauseStatuses = [401, 403, 429];
-
-export function isOpenAIPaused(lastError?: string) {
-  return pauseStatuses.some((status) => lastError === `OpenAI HTTP ${status}`);
-}
-
 export class OpenAIError extends Error {
+  get blocked() {
+    return [401, 403, 429].includes(this.status);
+  }
+
   constructor(readonly status: number) {
     super(`OpenAI HTTP ${status}`);
   }
 }
 
-export function openAIRetry(failures: number, status?: number) {
-  const blocked = status !== undefined && pauseStatuses.includes(status);
+export function openAIRetry(failures: number, error: unknown) {
+  const blocked = error instanceof OpenAIError && error.blocked;
   const count = failures + (blocked ? 0 : 1);
-  const active = status !== 400 && (blocked || count < 5);
+  const active =
+    !(error instanceof OpenAIError && error.status === 400) &&
+    (blocked || count < 5);
   return {
     failures: count,
     active,

@@ -1,8 +1,7 @@
 import type { Firestore } from "firebase-admin/firestore";
-import { PushDelivery } from "./notifications/delivery";
+import { PushDelivery, type PushJob } from "./notifications/delivery";
 import { EventJobs, type EventJob } from "./event-jobs";
 import { createErrorReporter, logInfo } from "./log";
-import { isOpenAIPaused } from "./openai";
 import type { FirestoreUsers } from "./users";
 import { SpinSync } from "./spin/sync";
 import { SpinLive } from "./spin/live";
@@ -11,18 +10,13 @@ export interface ProcessorOptions {
   openaiApiKey?: string;
   expoAccessToken?: string;
   spinRssUrl?: string;
-  spinCachePath?: string;
+  spinCachePath: string;
   spinGroupId?: number;
 }
 
-type ScheduledJob = { id: string } & (
-  | EventJob
-  | { nextAttempt: number; leaseUntil: number; lastError?: string }
-);
-
 // One listener and one due timer per queue. No periodic Firestore reads.
-class JobQueue {
-  private jobs: ScheduledJob[] = [];
+class JobQueue<T> {
+  private jobs: (T & { id: string })[] = [];
   private timer: ReturnType<typeof setTimeout> | undefined;
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   private running: Promise<void> | undefined;
@@ -35,7 +29,12 @@ class JobQueue {
   constructor(
     private db: Firestore,
     private collection: "pushJobs" | "eventJobs",
-    private worker: EventJobs | PushDelivery,
+    private worker: {
+      run(id: string): Promise<void>;
+      next(
+        jobs: (T & { id: string })[],
+      ): { id: string; at: number } | undefined;
+    },
   ) {
     this.report = createErrorReporter(collection);
   }
@@ -53,13 +52,10 @@ class JobQueue {
             logInfo(`${this.collection} listener connected`);
           }
           this.connected = true;
-          this.jobs = snapshot.docs.map(
-            (doc) =>
-              ({
-                ...doc.data(),
-                id: doc.id,
-              }) as ScheduledJob,
-          );
+          this.jobs = snapshot.docs.map((doc) => ({
+            ...(doc.data() as T),
+            id: doc.id,
+          }));
           this.schedule();
         },
         (error) => {
@@ -79,37 +75,13 @@ class JobQueue {
   schedule() {
     if (this.stopped || !this.connected || this.running) return;
     clearTimeout(this.timer);
-    const next = this.retry ?? this.nextJob();
+    const next = this.retry ?? this.worker.next(this.jobs);
     if (!next) return;
     const delay = Math.max(0, next.at - Date.now());
     this.timer = setTimeout(
       () => this.run(next.id),
       Math.min(2_147_483_647, delay),
     );
-  }
-
-  private nextJob() {
-    let pause = 0;
-    if (this.worker instanceof EventJobs) {
-      for (const job of this.jobs) {
-        if (isOpenAIPaused(job.lastError))
-          pause = Math.max(pause, job.nextAttempt);
-      }
-    }
-    let next: { id: string; at: number } | undefined;
-    for (const job of this.jobs) {
-      let at = Math.max(job.nextAttempt, pause);
-      if (this.worker instanceof EventJobs && "state" in job) {
-        if (!this.worker.canRun(job)) at = Infinity;
-        if (job.state !== "location") at = Math.min(at, job.expiresAt);
-        // Extract locations before rechecking SPIN matches.
-        else if (Math.max(at, job.leaseUntil) <= Date.now())
-          return { id: job.id, at };
-      }
-      at = Math.max(at, job.leaseUntil);
-      if (at < (next?.at ?? Infinity)) next = { id: job.id, at };
-    }
-    return next;
   }
 
   private run(id: string) {
@@ -141,7 +113,7 @@ class JobQueue {
 }
 
 export class FirestoreJobsProcessor {
-  private queues: JobQueue[];
+  private queues: (JobQueue<EventJob> | JobQueue<PushJob>)[];
   private spin?: SpinSync;
   private spinLive?: SpinLive;
   constructor(
@@ -156,7 +128,7 @@ export class FirestoreJobsProcessor {
         db,
         options.spinRssUrl,
         () => events.schedule(),
-        options.spinCachePath ?? "./data/spin-candidates.json",
+        options.spinCachePath,
       );
       this.spin = spin;
       if (options.spinGroupId !== undefined)

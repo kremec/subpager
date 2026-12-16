@@ -132,6 +132,15 @@ export class PushDelivery {
     private accessToken?: string,
   ) {}
 
+  next(jobs: (PushJob & { id: string })[]) {
+    let next;
+    for (const job of jobs) {
+      const at = Math.max(job.leaseUntil, job.nextAttempt);
+      if (!next || at < next.at) next = { id: job.id, at };
+    }
+    return next;
+  }
+
   async run(id: string) {
     // Persist accepted tickets before making another request.
     await this.flush();

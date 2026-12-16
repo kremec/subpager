@@ -8,9 +8,10 @@ import type { SpinEvent } from "../../shared/events";
 import { extractLocation, type LocationResult } from "./location";
 import { createErrorReporter } from "./log";
 import { OpenAIError, openAIRetry } from "./openai";
-import { eventJob, linkSpinEvent } from "./spin";
+import { notificationBatchMs } from "./notifications/pager-notification";
+import { eventJob, linkSpinEvent, SPIN_MATCHING_HORIZON } from "./spin";
 import { hasSpinReport } from "./spin/feed";
-import { matchSpinEvent, type SpinPager } from "./spin/match";
+import { matchSpinEvent, partialWindowMs, type SpinPager } from "./spin/match";
 import type { SpinSync } from "./spin/sync";
 
 export interface EventJob {
@@ -37,9 +38,11 @@ type Result =
       reports: string[];
       match?: SpinEvent;
       invalid: boolean;
+      deferred?: boolean;
     };
 
 export class EventJobs {
+  private pausedUntil = 0;
   private pending?: { job: Claim; result: Result };
   private report = createErrorReporter("Event processing");
 
@@ -49,6 +52,21 @@ export class EventJobs {
     private key = "",
   ) {}
 
+  next(jobs: (EventJob & { id: string })[]) {
+    let next;
+    const now = Date.now();
+    for (const job of jobs) {
+      let at = this.canRun(job)
+        ? Math.max(this.pausedUntil, job.nextAttempt)
+        : Infinity;
+      if (job.state !== "location") at = Math.min(at, job.expiresAt);
+      at = Math.max(at, job.leaseUntil);
+      if (job.state === "location" && at <= now) return { id: job.id, at };
+      if (at < (next?.at ?? Infinity)) next = { id: job.id, at };
+    }
+    return next;
+  }
+
   canRun(job: EventJob) {
     if (!this.key) return false;
     if (job.state === "location") return true;
@@ -57,7 +75,18 @@ export class EventJobs {
     if (job.state !== "waiting") return true;
     if (job.checkedRevision === catalog.revision) return false;
     const checked = new Set(job.checkedReports);
-    return catalog.reports.some((report) => !checked.has(report));
+    // A later unit can extend dispatch within this paging session.
+    // The matcher checks the exact time from the latest reception.
+    const start = job.expiresAt - SPIN_MATCHING_HORIZON;
+    return catalog.events.some((event, i) => {
+      if (checked.has(catalog.reports[i]!)) return false;
+      if (event.id === job.reviewEventId || hasSpinReport(event)) return true;
+      const offset = Date.parse(event.eventAt) - start;
+      return (
+        offset >= -partialWindowMs &&
+        offset <= partialWindowMs + notificationBatchMs
+      );
+    });
   }
 
   private async claim(id: string): Promise<Claim | undefined> {
@@ -99,10 +128,7 @@ export class EventJobs {
   }
 
   private retry(job: EventJob, error: unknown) {
-    const retry = openAIRetry(
-      job.failures,
-      error instanceof OpenAIError ? error.status : undefined,
-    );
+    const retry = openAIRetry(job.failures, error);
     const lastError = error instanceof Error ? error.message : String(error);
     // A bad extraction must not permanently prevent matching the original text.
     if (job.state === "location" && !retry.active)
@@ -124,7 +150,12 @@ export class EventJobs {
 
   private async match(job: Claim): Promise<Result> {
     const { events, reports, revision } = this.catalog!;
-    const decision = await matchSpinEvent(job, events, this.key);
+    const decision = await matchSpinEvent(
+      job,
+      events,
+      this.key,
+      job.checkedRevision === revision,
+    );
     return { revision, reports, ...decision };
   }
 
@@ -180,7 +211,9 @@ export class EventJobs {
       else
         tx.set(current.ref, {
           ...eventJob(expiresAt, link),
-          state: "waiting",
+          // Retry a failed lookup once without paying to reassess the same narratives.
+          state: result.deferred ? "pending" : "waiting",
+          nextAttempt: Date.now() + (result.deferred ? 60_000 : 0),
           checkedRevision: result.revision,
           checkedReports: [
             ...new Set([...(job.checkedReports ?? []), ...result.reports]),
@@ -204,6 +237,8 @@ export class EventJobs {
       this.report(null);
     } catch (error) {
       const retry = this.retry(job, error);
+      if (error instanceof OpenAIError && error.blocked)
+        this.pausedUntil = retry.nextAttempt;
       this.report(retry.lastError);
       await this.commit(job, (tx, current) => {
         tx.update(current.ref, retry);

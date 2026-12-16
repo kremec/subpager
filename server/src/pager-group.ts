@@ -47,10 +47,21 @@ function comparisonText(content: string) {
     .trim();
 }
 
-export function canGroupPages(
-  anchor: Pick<Page, "type" | "function" | "content">,
-  page: Pick<Page, "type" | "function" | "content">,
-) {
+type PageBody = Pick<Page, "type" | "function" | "content">;
+
+// Only the fields that must agree even for a noisy decode. The full
+// comparison still runs on each candidate before grouping.
+export function pageKey(page: PageBody) {
+  const text = comparisonText(page.content);
+  const exact = page.type !== "alpha" || text.length < 50;
+  return JSON.stringify([
+    page.type,
+    page.function,
+    exact ? text : text.match(/\d+/g),
+  ]);
+}
+
+export function canGroupPages(anchor: PageBody, page: PageBody) {
   if (anchor.type !== page.type || anchor.function !== page.function)
     return false;
   const a = comparisonText(anchor.content);

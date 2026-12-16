@@ -147,9 +147,22 @@ async function lookup(
   // place or a longer official street, not the name of the building.
   if (!local.length && context.length) {
     if (context.some((part) => !/^[a-z0-9. -]+$/.test(part))) return [];
+    // A landmark and town often share one clause ("LIDL KRANJ").
+    // Keep abbreviated names together ("Vel. Lašče" is not "Lašče").
+    const towns = context.flatMap((part) => {
+      const words = part.split(" ");
+      if (words.length === 1 || part.includes(".")) return [part];
+      return [
+        part,
+        ...words
+          .slice(1)
+          .slice(-3)
+          .map((_, i) => words.slice(-i - 1).join(" ")),
+      ];
+    });
     const conflict = await Promise.all([
-      registered("NASELJA", prefix ? [...context, before] : context, signal),
-      registered("OBCINE", context, signal),
+      registered("NASELJA", prefix ? [...towns, before] : towns, signal),
+      registered("OBCINE", towns, signal),
       prefix && registered("ULICE", [before], signal),
     ]);
     if (conflict.some(Boolean)) return [];

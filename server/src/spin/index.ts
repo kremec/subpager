@@ -5,7 +5,7 @@ import {
   type Firestore,
   type Transaction,
 } from "firebase-admin/firestore";
-import { hasSpinReport, publicSpinEvent } from "./feed";
+import { hasSpinReport, publicSpinEvent, spinRevision } from "./feed";
 
 export const SPIN_MATCHING_HORIZON = 3 * 86_400_000;
 
@@ -121,6 +121,13 @@ export async function linkSpinEvent(
       } else report = published;
     }
   }
+  if (
+    !changed &&
+    report &&
+    spinRevision(publicSpinEvent(pager.get("spinEvent"))) ===
+      spinRevision(report)
+  )
+    return report;
   tx.update(pager.ref, {
     spinEvent: report ?? FieldValue.delete(),
     ...(oldId &&

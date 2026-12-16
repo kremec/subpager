@@ -28,6 +28,7 @@ import {
   echoWindowMs,
   isEcho,
   normalizeContent,
+  pageKey,
   pagerDay,
 } from "./pager-group";
 
@@ -89,26 +90,18 @@ export class FirebaseBackend {
     return new FirebaseBackend(getFirestore(app));
   }
 
-  // Even two receivers finding no match must contend on the same day.
-  private async readDay(tx: Transaction, day: string) {
-    const index = await tx.get(this.db.collection("pagerDays").doc(day));
-    const ids = index.get("eventIds") as string[] | undefined;
-    const events = ids?.length
-      ? await tx.getAll(
-          ...ids.map((id) => this.db.collection("pagerEvents").doc(id)),
-        )
-      : [];
-    return { index, events };
-  }
-
   private async findEvent(tx: Transaction, page: Reception) {
     const { sourceId, ric, receivedAt } = page;
     const receivedTime = Date.parse(receivedAt);
     const reception = { ric, time: new Date(receivedTime).toISOString() };
     const day = pagerDay(receivedTime);
-    const existing = await tx.get(
-      this.db.collection("pagerEvents").doc(sourceId),
-    );
+    const events = this.db.collection("pagerEvents");
+    const days = this.db.collection("pagerDays");
+    const [existing, unit, index] = (await tx.getAll(
+      events.doc(sourceId),
+      this.db.collection("ricUnits").doc(String(ric)),
+      days.doc(day),
+    )) as [DocumentSnapshot, DocumentSnapshot, DocumentSnapshot];
     if (existing.exists) {
       if (existing.get("deleted") === true) return;
       const stored = existing.data() as PagerEvent;
@@ -117,7 +110,6 @@ export class FirebaseBackend {
         !isEcho(stored.receptions, reception) ||
         stored.function !== page.function ||
         stored.type !== page.type ||
-        // Previously stored events used spaces for line breaks.
         normalizeContent(stored.content, " ") !==
           normalizeContent(page.content, " ")
       )
@@ -127,21 +119,37 @@ export class FirebaseBackend {
       return;
     }
 
-    const { index, events } = await this.readDay(tx, day);
-    const match = matchEvent(events, page, reception);
+    const key = pageKey(page);
+    const candidates = async (doc: DocumentSnapshot) => {
+      const entries: { id: string; key: string }[] = doc.get("entries") ?? [];
+      const refs = entries
+        .filter((entry) => entry.key === key)
+        .map(({ id }) => events.doc(id));
+      return refs.length
+        ? matchEvent(await tx.getAll(...refs), page, reception)
+        : undefined;
+    };
+    const match = await candidates(index);
     if (match === "echo") return;
-    // The echo window can straddle midnight. Only suppress a duplicate;
-    // different units and later pages still group by local calendar day.
+    // Adjacent days can suppress an echo but never join the current event.
     for (const edge of [
       receivedTime - echoWindowMs,
       receivedTime + echoWindowMs,
     ]) {
       const adjacent = pagerDay(edge);
-      if (adjacent === day) continue;
-      const other = await this.readDay(tx, adjacent);
-      if (matchEvent(other.events, page, reception) === "echo") return;
+      if (
+        adjacent !== day &&
+        (await candidates(await tx.get(days.doc(adjacent)))) === "echo"
+      )
+        return;
     }
-    return { index, event: match ?? existing, reception, receivedTime };
+    return {
+      key,
+      index,
+      event: match ?? existing,
+      reception: { ...reception, ...unitDetails(unit) },
+      receivedTime,
+    };
   }
 
   async ingest(page: Reception) {
@@ -152,7 +160,7 @@ export class FirebaseBackend {
     await this.db.runTransaction(async (transaction) => {
       const target = await this.findEvent(transaction, page);
       if (!target) return;
-      const { index, event, reception, receivedTime } = target;
+      const { key, index, event, reception, receivedTime } = target;
       const eventId = event.id;
       const receptions: PagerReception[] = event.get("receptions") ?? [];
       const batch = notificationBatch(receptions, receivedTime);
@@ -163,10 +171,6 @@ export class FirebaseBackend {
         const previous = await transaction.get(pushSessionRef);
         previousSession = previous.data() as PushSession | undefined;
       }
-      const unit = await transaction.get(
-        this.db.collection("ricUnits").doc(String(page.ric)),
-      );
-      const namedReception = { ...reception, ...unitDetails(unit) };
 
       if (batch === "new" && content) {
         const jobRef = this.db.collection("eventJobs").doc(eventId);
@@ -186,7 +190,7 @@ export class FirebaseBackend {
       }
 
       const update = {
-        receptions: [...receptions, namedReception].sort((a, b) =>
+        receptions: [...receptions, reception].sort((a, b) =>
           a.time.localeCompare(b.time),
         ),
         updatedAt: FieldValue.serverTimestamp(),
@@ -195,7 +199,7 @@ export class FirebaseBackend {
       else {
         transaction.set(
           index.ref,
-          { eventIds: FieldValue.arrayUnion(eventId) },
+          { entries: FieldValue.arrayUnion({ id: eventId, key }) },
           { merge: true },
         );
         transaction.create(event.ref, {
@@ -212,7 +216,7 @@ export class FirebaseBackend {
         batch,
         page.sourceId,
         receptions,
-        namedReception,
+        reception,
       );
       if (!session) return;
       const expiresAt = session.start + notificationTtlMs;
@@ -221,7 +225,7 @@ export class FirebaseBackend {
       const nextAttempt =
         now + (session.revision > 1 ? notificationReplacementDelayMs : 0);
       const body = event.get("content") ?? content;
-      const region = regionOf(namedReception);
+      const region = regionOf(reception);
       // Keep the window even if only a later unit has subscribers.
       transaction.set(pushSessionRef, session);
       queuePushJobs(this.db, transaction, {

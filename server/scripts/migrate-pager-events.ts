@@ -8,7 +8,7 @@ import {
 } from "firebase-admin/firestore";
 import { loadConfig } from "../src/config";
 import { FirebaseBackend } from "../src/firebase";
-import { normalizeContent, pagerDay } from "../src/pager-group";
+import { normalizeContent, pageKey, pagerDay } from "../src/pager-group";
 import { publicSpinEvent } from "../src/spin/feed";
 
 // Run with receivers stopped. Safe to resume after a partial copy.
@@ -48,7 +48,7 @@ export async function migratePagerEvents(db: Firestore, apply: boolean) {
     ]),
   );
   const writes = new Map<string, DocumentData>();
-  const byDay = new Map<string, string[]>();
+  const byDay = new Map<string, { id: string; key: string }[]>();
   let linked = 0;
   for (const doc of messages.docs) {
     const { spinEventId, ...event } = doc.data();
@@ -61,9 +61,16 @@ export async function migratePagerEvents(db: Firestore, apply: boolean) {
       throw new Error(`Incomplete message: ${doc.id}`);
     if (first) {
       const day = pagerDay(first.time);
-      const ids = byDay.get(day) ?? [];
-      ids.push(doc.id);
-      byDay.set(day, ids);
+      const entries = byDay.get(day) ?? [];
+      entries.push({
+        id: doc.id,
+        key: pageKey({
+          type: event.type,
+          function: event.function,
+          content: event.content,
+        }),
+      });
+      byDay.set(day, entries);
     }
     if (spinEventId && !event.deleted) {
       const report = spin.get(spinEventId);
@@ -84,8 +91,8 @@ export async function migratePagerEvents(db: Firestore, apply: boolean) {
       delete job[field];
     writes.set(`eventJobs/${doc.id}`, { ...job, leaseUntil: 0 });
   }
-  for (const [day, eventIds] of byDay)
-    writes.set(`pagerDays/${day}`, { eventIds });
+  for (const [day, entries] of byDay)
+    writes.set(`pagerDays/${day}`, { entries });
   const updates = new Map<QueryDocumentSnapshot, DocumentData>();
   function renameFields(
     doc: QueryDocumentSnapshot,
@@ -101,7 +108,6 @@ export async function migratePagerEvents(db: Firestore, apply: boolean) {
       patch[oldKey] = FieldValue.delete();
     }
     if (Object.keys(patch).length) updates.set(doc, patch);
-    return data;
   }
 
   for (const doc of users.docs)
@@ -112,11 +118,24 @@ export async function migratePagerEvents(db: Firestore, apply: boolean) {
     });
   for (const doc of pushes.docs) renameFields(doc, { messageId: "eventId" });
   for (const doc of [...events.docs, ...days.docs, ...jobs.docs]) {
-    const data =
-      doc.ref.parent.id === "pagerDays"
-        ? renameFields(doc, { messageIds: "eventIds" })
-        : doc.data();
-    if (!isDeepStrictEqual(writes.get(doc.ref.path), data))
+    if (doc.ref.path === "pagerDays/legacy") continue;
+    const expected = writes.get(doc.ref.path);
+    const data = doc.data();
+    if (doc.ref.parent.id === "pagerDays" && expected && !data.entries) {
+      // The old index used insertion order, not document-ID order.
+      const ids = data.messageIds ?? data.eventIds;
+      const rebuilt = byDay.get(doc.id)!.map(({ id }) => id);
+      if (
+        !Array.isArray(ids) ||
+        !isDeepStrictEqual(ids.toSorted(), rebuilt.sort())
+      )
+        throw new Error(`Conflicting day: ${doc.id}`);
+      updates.set(doc, {
+        ...expected,
+        messageIds: FieldValue.delete(),
+        eventIds: FieldValue.delete(),
+      });
+    } else if (!isDeepStrictEqual(expected, data))
       throw new Error(`Conflicting document: ${doc.ref.path}`);
     writes.delete(doc.ref.path);
   }

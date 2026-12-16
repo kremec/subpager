@@ -28,10 +28,9 @@ function validateLocation(value: unknown, content: string): LocationResult {
     const after = content.slice(at + location.length);
     if (
       /[\p{L}\p{N}]/u.test(content[at - 1] ?? "") ||
-      /^[\p{L}\p{N}/]|^\s*[-/]\s*(?:\d+\p{L}?|\p{L})(?![\p{L}\p{N}])/u.test(
-        after,
-      ) ||
-      (/\d$/.test(location) && /^\s+\p{L}(?=$|[^\p{L}\p{N}])/u.test(after))
+      /^[\p{L}\p{N}/]/u.test(after) ||
+      (/\d$/.test(location) &&
+        /^(?:-\d|\s*\/\s*[\p{L}\d]|\s*-?\s*\p{L}(?=$|[,.;:)]))/u.test(after))
     )
       continue;
     return { location };
