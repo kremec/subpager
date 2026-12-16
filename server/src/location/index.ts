@@ -9,15 +9,9 @@ export interface LocationResult {
 function validateLocation(value: unknown, content: string): LocationResult {
   if (!isObject(value)) throw new Error("Invalid location result");
   const { location } = value;
-  if (
-    location !== null &&
-    (typeof location !== "string" ||
-      !location ||
-      location.trim() !== location ||
-      !content.includes(location))
-  )
-    throw new Error("Location is not an exact source substring or null");
-  if (!location) return { location };
+  if (location === null) return { location };
+  if (typeof location !== "string" || !location || location.trim() !== location)
+    throw new Error("Invalid location result");
 
   // A corrected address can also be a prefix of an earlier, rejected one.
   for (
@@ -35,7 +29,9 @@ function validateLocation(value: unknown, content: string): LocationResult {
       continue;
     return { location };
   }
-  throw new Error("Location truncates a source word or house number");
+  throw new Error(
+    "Location must match complete words and house numbers in the source",
+  );
 }
 
 export async function extractLocation(content: string, key: string) {

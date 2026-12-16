@@ -37,17 +37,11 @@ function readOpenAIResponse(payload: unknown): string {
     !Array.isArray(payload.output)
   )
     throw new Error("OpenAI response did not complete");
+  const output = payload.output.filter(isObject);
+  const finals = output.filter((item) => item.phase === "final_answer");
   const texts: string[] = [];
-  const finals = payload.output.filter(
-    (item) => isObject(item) && item.phase === "final_answer",
-  );
-  const output = finals.length
-    ? finals
-    : payload.output.filter(
-        (item) => !isObject(item) || item.phase !== "commentary",
-      );
-  for (const item of output) {
-    if (!isObject(item) || !Array.isArray(item.content)) continue;
+  for (const item of finals.length ? finals : output) {
+    if (item.phase === "commentary" || !Array.isArray(item.content)) continue;
     for (const part of item.content) {
       if (!isObject(part)) throw new Error("Invalid OpenAI output");
       if (part.type === "refusal") throw new Error("OpenAI request refused");

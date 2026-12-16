@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { isObject, isRic, type Page } from "./radio/decoder";
+import { isObject, isPageFunction, isRic, type Page } from "./radio/decoder";
 import { FirebaseInputError, type FirebaseBackend } from "./firebase";
 import { createErrorReporter, logError } from "./log";
 
@@ -33,10 +33,7 @@ function parseReception(value: unknown): Reception | undefined {
     typeof receivedAt !== "string" ||
     !Number.isFinite(Date.parse(receivedAt)) ||
     !isRic(ric) ||
-    typeof fn !== "number" ||
-    !Number.isInteger(fn) ||
-    fn < 0 ||
-    fn > 3 ||
+    !isPageFunction(fn) ||
     (type !== "alpha" && type !== "numeric" && type !== "tone") ||
     typeof content !== "string"
   )

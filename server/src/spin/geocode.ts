@@ -113,13 +113,14 @@ async function lookup(
   text: string,
   signal: AbortSignal,
 ): Promise<SpinAddress[]> {
-  // Allow a note after the address. A lone letter can be a house suffix,
-  // except "v" ("in") introducing a description.
   const match =
-    /(?:^|, *)(([a-z0-9. -]+?) \/?(\d{1,4})([a-z]| [a-z](?=,|$))?)(?=,|$| (?:v |(?![a-z]\b|km\b))[a-z. ()-]+$)/.exec(
+    /(?:^|, *)(([a-z0-9. -]+?) \/?(\d{1,4})([a-z]| [a-z](?=,|$))?)(?=,|$| ([a-z. ()-]+)$)/.exec(
       text,
     );
   if (!match) return [];
+  // Don't mistake a house suffix or distance for a note. "v" means "in".
+  const note = match[5];
+  if (note && !note.startsWith("v ") && /^(?:[a-z]|km)\b/.test(note)) return [];
   const before = match[2]!.trim();
   const number = match[3]!;
   const suffix = match[4]?.trim() ?? "";

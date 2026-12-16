@@ -1,16 +1,14 @@
-export type PageType = "alpha" | "numeric" | "tone";
-
 export interface Page {
   receivedAt: string;
   ric: number;
   function: number;
-  type: PageType;
+  type: "alpha" | "numeric" | "tone";
   content: string;
 }
 
 export interface RadioConfig {
   frequencyHz: number;
-  device: string | number;
+  device: string;
   gain: number | "auto";
   ppm: number;
   rtlFmPath: string;
@@ -30,10 +28,19 @@ export function isRic(value: unknown): value is number {
   );
 }
 
+export function isPageFunction(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value <= 3
+  );
+}
+
 export function rtlFmArgs(config: RadioConfig): string[] {
   return [
     "-d",
-    String(config.device),
+    config.device,
     "-f",
     String(config.frequencyHz),
     "-M",
@@ -78,32 +85,12 @@ export function parseDecoderLine(
   }
   if (!isObject(value)) return null;
   const { demod_name, address, function: fn, alpha, numeric } = value;
-  if (
-    demod_name !== "POCSAG1200" ||
-    !isRic(address) ||
-    typeof fn !== "number" ||
-    !Number.isInteger(fn) ||
-    fn < 0 ||
-    fn > 3
-  )
+  if (demod_name !== "POCSAG1200" || !isRic(address) || !isPageFunction(fn))
     return null;
-  const type =
-    typeof alpha === "string"
-      ? "alpha"
-      : typeof numeric === "string"
-        ? "numeric"
-        : "tone";
-  const content =
-    typeof alpha === "string"
-      ? alpha
-      : typeof numeric === "string"
-        ? numeric
-        : "";
-  return {
-    ric: address,
-    function: fn,
-    type,
-    content,
-    receivedAt,
-  };
+  const page = { ric: address, function: fn, receivedAt };
+  if (typeof alpha === "string")
+    return { ...page, type: "alpha", content: alpha };
+  if (typeof numeric === "string")
+    return { ...page, type: "numeric", content: numeric };
+  return { ...page, type: "tone", content: "" };
 }
