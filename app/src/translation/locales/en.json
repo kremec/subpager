@@ -45,7 +45,7 @@
   "showTestEvents": "Tests",
   "showVajaEvents": "Drills",
   "selectedRegionsHint": "These filters apply to all selected regions.",
-  "dispatchRegionsHint": "Region filters apply only to units with a known ReCO.",
+  "dispatchRegionsHint": "Unassigned includes units without a known region.",
   "dispatchRegions": "Filter by region (ReCO)",
   "regionUnknown": "Unassigned",
   "eventSettingsSaveFailed": "Could not save event settings.",
