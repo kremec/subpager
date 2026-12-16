@@ -1,4 +1,4 @@
-import { regions } from "@shared/event-filters";
+import { regions, withoutUnknownRegion } from "@shared/event-filters";
 import { z } from "zod";
 
 export enum IosPagerAlerts {
@@ -9,7 +9,10 @@ export enum IosPagerAlerts {
 export const deviceSchema = z.object({
   approved: z.literal(true),
   expoPushToken: z.string().min(1),
-  disabledRegions: z.array(z.enum(regions)).default([]),
+  disabledRegions: z
+    .array(z.enum(regions))
+    .transform(withoutUnknownRegion)
+    .default([]),
   showTestEvents: z.boolean().optional(),
   showVajaEvents: z.boolean().optional(),
   maintainer: z.boolean().catch(false),

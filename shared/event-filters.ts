@@ -1,4 +1,4 @@
-export const regions = [
+export const dispatchRegions = [
   "Brežice",
   "Celje",
   "Koper",
@@ -12,10 +12,15 @@ export const regions = [
   "Ptuj",
   "Slovenj Gradec",
   "Trbovlje",
-  "unknown",
 ] as const;
 
+export const regions = [...dispatchRegions, "unknown"] as const;
 export type Region = (typeof regions)[number];
+
+// Older clients could disable the fallback for unmapped units.
+export function withoutUnknownRegion(values: Region[]): Region[] {
+  return values.filter((region) => region !== "unknown");
+}
 
 export function isRegion(value: unknown): value is Region {
   return regions.some((region) => region === value);

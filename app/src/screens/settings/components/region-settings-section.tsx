@@ -9,7 +9,7 @@ import { SettingsSectionCard } from "@/screens/settings/components/settings-sect
 import { useConnectionStore } from "@/stores/connection-store";
 import { useTheme } from "@/theme/use-theme";
 import { t } from "@/translation/use-translation";
-import { regions } from "@shared/event-filters";
+import { dispatchRegions } from "@shared/event-filters";
 
 export const RegionSettingsSection: FC = () => {
   const theme = useTheme();
@@ -36,23 +36,20 @@ export const RegionSettingsSection: FC = () => {
       }
     >
       <View style={{ gap: theme.spacing.sm }}>
-        {regions.map((region) => {
-          const label = region === "unknown" ? t("regionUnknown") : region;
-          return (
-            <ListRow
-              key={region}
-              title={label}
-              right={
-                <Switch
-                  accessibilityLabel={label}
-                  value={!disabledRegions.includes(region)}
-                  disabled={disabled}
-                  onValueChange={(value) => void savePreference(region, value)}
-                />
-              }
-            />
-          );
-        })}
+        {dispatchRegions.map((region) => (
+          <ListRow
+            key={region}
+            title={region}
+            right={
+              <Switch
+                accessibilityLabel={region}
+                value={!disabledRegions.includes(region)}
+                disabled={disabled}
+                onValueChange={(value) => void savePreference(region, value)}
+              />
+            }
+          />
+        ))}
       </View>
     </SettingsSectionCard>
   );

@@ -1,11 +1,18 @@
 import { z } from "zod";
 
-import { type Region, regions } from "@shared/event-filters";
+import {
+  dispatchRegions,
+  regions,
+  withoutUnknownRegion,
+} from "@shared/event-filters";
 
 export const preferencesSchema = z.object({
   showTestEvents: z.boolean().catch(true),
   showVajaEvents: z.boolean().catch(true),
-  disabledRegions: z.array(z.enum(regions)).catch([]),
+  disabledRegions: z
+    .array(z.enum(regions))
+    .transform(withoutUnknownRegion)
+    .catch([]),
 });
 
 export const settingsSchema = z.object({
@@ -21,5 +28,5 @@ export type Settings = z.infer<typeof settingsSchema>;
 export type EventPreference =
   | "showTestEvents"
   | "showVajaEvents"
-  | Region
+  | (typeof dispatchRegions)[number]
   | "allRegions";

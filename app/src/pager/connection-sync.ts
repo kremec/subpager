@@ -53,7 +53,7 @@ function watchDevice(uid: string) {
   useConnectionStore.setState({
     uid,
     approved: !!saved,
-    preferences: saved ?? preferencesSchema.parse({}),
+    preferences: preferencesSchema.parse(saved ?? {}),
     registration: undefined,
     failed: false,
   });
