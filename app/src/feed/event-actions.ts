@@ -17,12 +17,11 @@ export function shareEvent(event: Event) {
   );
   const sections = [content, units.join("\n")];
   if (spinEvent) {
-    const { label, timeLabel, description, url, mapUrl } = spinEvent;
+    const { label, timeLabel, description, url } = spinEvent;
     const report = [
       t("shareSpin", { location: label, time: timeLabel }),
       description,
       url,
-      mapUrl && t("shareApproximateLocation", { url: mapUrl }),
     ];
     sections.push(report.filter(Boolean).join("\n"));
   }

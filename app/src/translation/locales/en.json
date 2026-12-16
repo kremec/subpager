@@ -30,7 +30,6 @@
   "feedBackToTop": "Back to top",
   "shareEvent": "Share pager event",
   "shareSpin": "SPIN: %{location} — %{time}",
-  "shareApproximateLocation": "Approximate location: %{url}",
   "shareFailed": "Could not share event.",
   "openMap": "Open %{location} in Google Maps",
   "openLinkFailed": "Could not open link.",
