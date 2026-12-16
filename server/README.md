@@ -219,7 +219,11 @@ SPIN detail data adds municipality, category and approximate coordinates. Known 
 
 To correct a link manually, run `bun run spin:unlink EVENT_ID` from `server/` with its admin configuration. This removes the canonical pager's link, preserves reports still linked to other canonical pagers, and queues recent events for rematching.
 
-Only approved phones can read `pagerEvents`. The server owns `spinEvents`, `ricUnits`, `pagerDays`, `receiverHealth`, `pushSessions` and `eventJobs`. Only the Admin SDK can access them. SPIN matching and corrections never send notifications.
+Only approved phones can read `pagerEvents`. The server owns `spinEvents`, `ricUnits`, `pagerDays`, `receiverHealth`, `pushSessions` and `eventJobs`. Only the Admin SDK can access them. SPIN ingestion, matching and corrections never send notifications.
+
+### Pager event migration
+
+Installations still using `messages` can find the [one-time migration instructions and scripts at commit `0b6a122`](https://github.com/kremec/subpager/blob/0b6a122e301c40101ace0c8b33349b6b0372840e/server/README.md#pager-event-migration). Do not rerun the migration on a live `pagerEvents` feed.
 
 ## Event fields
 
