@@ -17,9 +17,9 @@ export const EventSettingsSection: FC = () => {
 
   return (
     <SettingsSectionCard
-      icon={IconName.ALARM}
+      icon={IconName.CATEGORY}
       title={t("eventTypes")}
-      description={t("selectedRegionsHint")}
+      description={t("eventTypesHint")}
     >
       <View style={{ gap: theme.spacing.sm }}>
         {(["showTestEvents", "showVajaEvents"] as const).map((preference) => (

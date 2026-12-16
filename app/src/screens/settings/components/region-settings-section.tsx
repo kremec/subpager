@@ -20,7 +20,7 @@ export const RegionSettingsSection: FC = () => {
 
   return (
     <SettingsSectionCard
-      icon={IconName.COMPASS}
+      icon={IconName.BUILDING_BROADCAST_TOWER}
       title={t("dispatchRegions")}
       description={t("dispatchRegionsHint")}
     >
