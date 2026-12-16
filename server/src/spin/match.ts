@@ -1,5 +1,5 @@
-import { spinDecisionSchema, SpinLinkStatus } from "@/types/spin-decision";
-import type { SpinPager } from "@/types/spin-pager";
+import { spinDecisionSchema, SpinLinkStatus } from "@/types/spin/decision";
+import type { SpinPager } from "@/types/spin/pager";
 import type { SpinEvent } from "@shared/events";
 import { requestOpenAI } from "@/openai";
 import { logInfo } from "@/log";

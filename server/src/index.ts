@@ -1,8 +1,8 @@
-import { PageType } from "@/types/page";
+import { PageType } from "@/types/pager/page";
 import { loadConfig } from "@/config";
 import { RadioReceiver } from "@/radio";
-import { Outbox } from "@/outbox";
-import { FirebaseBackend } from "@/firebase";
+import { Outbox } from "@/pager/outbox";
+import { FirebaseBackend } from "@/firestore/backend";
 import { startProcessor } from "@/processor";
 import { createErrorReporter, logError, logInfo } from "@/log";
 import { dirname, join } from "node:path";

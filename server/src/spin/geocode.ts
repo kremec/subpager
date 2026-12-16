@@ -1,6 +1,6 @@
-import type { GursFeature, GursHouseNumber } from "@/types/gurs";
+import type { GursFeature, GursHouseNumber } from "@/types/spin/gurs";
 import type { SpinEvent } from "@shared/events";
-import type { SpinAddress } from "@/types/spin-address";
+import type { SpinAddress } from "@/types/spin/address";
 import { createErrorReporter } from "@/log";
 
 const cache = new Map<string, SpinAddress[]>();

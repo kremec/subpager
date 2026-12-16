@@ -1,6 +1,5 @@
-import type { SpinRegions, SpinReport } from "@/types/spin-catalog";
-import type { SpinNotice } from "@/types/spin-notice";
-import type { StoredSpinEvent } from "@/types/stored-spin-event";
+import type { SpinRegions, SpinReport } from "@/types/spin/catalog";
+import type { SpinNotice, StoredSpinEvent } from "@/types/spin/cache";
 import type { SpinEvent } from "@shared/events";
 import { readEvents, readNotices, writeCache } from "@/spin/cache";
 import type { Firestore } from "firebase-admin/firestore";

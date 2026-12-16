@@ -1,4 +1,5 @@
-import { EventJobState } from "@/types/event-job";
+import { PageType, type PagerEvent, type Reception } from "@/types/pager/page";
+import { EventJobState } from "@/types/pager/event-job";
 import type { PagerReception } from "@shared/events";
 import { cert, initializeApp, type ServiceAccount } from "firebase-admin/app";
 import {
@@ -9,20 +10,17 @@ import {
   type Firestore,
 } from "firebase-admin/firestore";
 import { JobQueue } from "@/types/job-queue";
-import { dispatchRegion } from "@/dispatch-region";
-import { FirestoreUsers } from "@/users";
+import { dispatchRegion } from "@/pager/dispatch-region";
+import { FirestoreUsers } from "@/firestore/users";
 import type { Config } from "@/types/config";
 import {
   notificationBatch,
   queuePagerAlert,
   notificationTtlMs,
 } from "@/notifications/pager-notification";
-import type { PushSession } from "@/types/push-session";
-import { NotificationBatch } from "@/types/pager-alert";
-import type { Reception } from "@/types/reception";
+import type { PushSession } from "@/types/notifications/push-session";
+import { NotificationBatch } from "@/types/notifications/pager-alert";
 import { isObject } from "@/validation";
-import { PageType } from "@/types/page";
-import type { PagerEvent } from "@/types/pager-event";
 import { eventJob, SPIN_MATCHING_HORIZON } from "@/spin";
 import {
   canGroupPages,
@@ -31,7 +29,7 @@ import {
   normalizeContent,
   pageKey,
   pagerDay,
-} from "@/pager-group";
+} from "@/pager/group";
 
 export function unitDetails(unit: DocumentSnapshot) {
   const name: unknown = unit.get("unitName");

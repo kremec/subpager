@@ -1,3 +1,4 @@
+import type { PagerReception } from "@shared/events";
 import { z } from "zod";
 
 export enum PageType {
@@ -27,3 +28,17 @@ export const page = z.object({
 
 export type Page = z.infer<typeof page>;
 export type PageBody = Pick<Page, "type" | "function" | "content">;
+
+export const receptionSchema = page.extend({
+  sourceId: z
+    .string()
+    .regex(
+      /^(?:[A-Za-z0-9]{20}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/i,
+    ),
+});
+
+export type Reception = z.infer<typeof receptionSchema>;
+
+export interface PagerEvent extends PageBody {
+  receptions: PagerReception[];
+}

@@ -1,8 +1,11 @@
 import type { DocumentReference, Transaction } from "firebase-admin/firestore";
-import type { FirestoreUsers } from "@/users";
+import type { FirestoreUsers } from "@/firestore/users";
 import { queuePushJobs } from "@/notifications/queue";
-import type { PushSession } from "@/types/push-session";
-import { NotificationBatch, type PagerAlert } from "@/types/pager-alert";
+import type { PushSession } from "@/types/notifications/push-session";
+import {
+  NotificationBatch,
+  type PagerAlert,
+} from "@/types/notifications/pager-alert";
 import type { PagerReception } from "@shared/events";
 import { regionOf } from "@shared/event-filters";
 

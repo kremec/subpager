@@ -1,5 +1,5 @@
 import type { CaptureWindow } from "@/radio/clip";
-import type { Page } from "@/types/page";
+import type { Page } from "@/types/pager/page";
 
 export interface PendingClip {
   capture: CaptureWindow;

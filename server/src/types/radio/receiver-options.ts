@@ -1,5 +1,5 @@
 import type { Config, RadioConfig } from "@/types/config";
-import type { Page } from "@/types/page";
+import type { Page } from "@/types/pager/page";
 
 export interface ReceiverOptions extends RadioConfig {
   recoverUsb?: () => Promise<void>;

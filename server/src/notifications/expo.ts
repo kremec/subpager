@@ -1,12 +1,12 @@
 import { showsContent } from "@shared/event-filters";
-import type { FirestoreUsers } from "@/users";
-import type { ClaimedPush } from "@/types/push-job";
+import type { FirestoreUsers } from "@/firestore/users";
+import type { ClaimedPush } from "@/types/notifications/push-job";
 import {
   PushState,
   type PushPhase,
   type PushRecipient,
-} from "@/types/push-recipient";
-import type { ExpoResult } from "@/types/expo-result";
+} from "@/types/notifications/push-recipient";
+import type { ExpoResult } from "@/types/notifications/expo-result";
 
 function message(
   job: ClaimedPush,

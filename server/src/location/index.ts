@@ -1,4 +1,4 @@
-import { locationSchema } from "@/types/location";
+import { locationSchema } from "@/types/pager/location";
 import { requestOpenAI } from "@/openai";
 import instructions from "@/location/instructions.txt" with { type: "text" };
 

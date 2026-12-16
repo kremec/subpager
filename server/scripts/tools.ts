@@ -1,6 +1,6 @@
-import { ricUnitSchema } from "@/types/ric-unit";
+import { ricUnitSchema } from "@/types/pager/ric-unit";
 import { initConfig, loadConfig } from "@/config";
-import { FirebaseBackend } from "@/firebase";
+import { FirebaseBackend } from "@/firestore/backend";
 import {
   deleteEvent,
   refreshEventUnitNames,

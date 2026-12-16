@@ -14,10 +14,10 @@ import {
 } from "@/radio/audio";
 import { CaptureWindow, PcmRing, secondsToBytes } from "@/radio/clip";
 import { multimonArgs, parseDecoderLine, rtlFmArgs } from "@/radio/decoder";
-import type { Page } from "@/types/page";
-import type { PendingClip } from "@/types/pending-clip";
-import type { ReceiverOptions } from "@/types/receiver-options";
-import { RadioStatus, type RadioState } from "@/types/radio-state";
+import type { Page } from "@/types/pager/page";
+import type { PendingClip } from "@/types/radio/pending-clip";
+import type { ReceiverOptions } from "@/types/radio/receiver-options";
+import { RadioStatus, type RadioState } from "@/types/radio/radio-state";
 
 const RTL_STARTUP_LINE =
   /^(?:Found \d+ device\(s\):|\s+\d+: .+|Using device \d+: .+|Found .+ tuner|Tuner gain set to (?:automatic|[-\d.]+ dB)\.|Tuned to \d+ Hz\.|Oversampling (?:input|output) by: \d+x\.|Buffer size: [\d.]+ms|Exact sample rate is: [\d.]+ Hz|Sampling at \d+ S\/s\.|Output at \d+ Hz\.)$/;

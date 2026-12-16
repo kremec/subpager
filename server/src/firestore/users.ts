@@ -1,11 +1,14 @@
-import { watchQuery } from "@/watch-query";
+import { watchQuery } from "@/firestore/watch-query";
 import { showsContent, type Region } from "@shared/event-filters";
 import type {
   Firestore,
   QueryDocumentSnapshot,
 } from "firebase-admin/firestore";
-import type { Alert } from "@/types/push-job";
-import { PushState, type PushRecipient } from "@/types/push-recipient";
+import type { Alert } from "@/types/notifications/push-job";
+import {
+  PushState,
+  type PushRecipient,
+} from "@/types/notifications/push-recipient";
 
 // Share one user subscription between ingestion and push authorization.
 export class FirestoreUsers {

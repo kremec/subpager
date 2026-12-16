@@ -151,26 +151,14 @@ export function hasSpinReport(
   );
 }
 
-const localOffset = new Intl.DateTimeFormat("en", {
-  timeZone: "Europe/Ljubljana",
-  timeZoneName: "longOffset",
-});
-
-// Public detail times have no offset; RSS times already include one.
+// SPIN's local times use the later occurrence when the autumn hour repeats.
 export function spinReportedAtUtc(local: string): string {
-  const nominal = Date.parse(`${local}Z`);
-  const offset = (timestamp: number) => {
-    const zone = localOffset
-      .formatToParts(timestamp)
-      .find((part) => part.type === "timeZoneName")!.value;
-    const match = /^GMT\+0([12]):00$/.exec(zone);
-    if (!match) throw new Error("Invalid SPIN timezone offset");
-    return Number(match[1]) * 3_600_000;
-  };
-  let timestamp = nominal;
-  for (let attempt = 0; attempt < 3; attempt++)
-    timestamp = nominal - offset(timestamp);
-  if (timestamp + offset(timestamp) !== nominal)
+  const time = Temporal.PlainDateTime.from(local);
+  const zoned = time.toZonedDateTime("Europe/Ljubljana", {
+    disambiguation: "later",
+  });
+  // Reject nonexistent local times during the spring transition.
+  if (!zoned.toPlainDateTime().equals(time))
     throw new Error("Invalid SPIN local report time");
-  return new Date(timestamp).toISOString();
+  return zoned.toInstant().toString({ fractionalSecondDigits: 3 });
 }

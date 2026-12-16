@@ -1,4 +1,4 @@
-import { HubPhase, type HubFrame } from "@/types/hub-frame";
+import { HubPhase, type HubFrame } from "@/types/spin/hub-frame";
 import { isObject } from "@/validation";
 import { createErrorReporter, logInfo } from "@/log";
 import type { SpinSync } from "@/spin/sync";

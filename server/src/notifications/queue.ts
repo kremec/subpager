@@ -5,9 +5,9 @@ import {
   type DocumentReference,
 } from "firebase-admin/firestore";
 import { JobQueue } from "@/types/job-queue";
-import type { PushJob, ClaimedPush } from "@/types/push-job";
-import type { PushSession } from "@/types/push-session";
-import { PushState } from "@/types/push-recipient";
+import type { PushJob, ClaimedPush } from "@/types/notifications/push-job";
+import type { PushSession } from "@/types/notifications/push-session";
+import { PushState } from "@/types/notifications/push-recipient";
 
 export function queuePushJobs(
   db: Firestore,

@@ -5,8 +5,8 @@ import {
 } from "firebase-admin/firestore";
 import { JobQueue } from "@/types/job-queue";
 import type { PagerReception } from "@shared/events";
-import type { RicUnit } from "@/types/ric-unit";
-import { unitDetails } from "@/firebase";
+import type { RicUnit } from "@/types/pager/ric-unit";
+import { unitDetails } from "@/firestore/backend";
 import { orphanedSpinEvent } from "@/spin";
 
 export async function deleteEvent(db: Firestore, eventId: string) {

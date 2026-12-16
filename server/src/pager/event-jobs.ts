@@ -10,7 +10,7 @@ import {
   type EventJob,
   type EventClaim,
   type EventResult,
-} from "@/types/event-job";
+} from "@/types/pager/event-job";
 import { extractLocation } from "@/location";
 import { createErrorReporter } from "@/log";
 import { OpenAIError, openAIRetry } from "@/openai";

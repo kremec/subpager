@@ -1,5 +1,6 @@
+import leven from "leven";
 import type { PagerReception } from "@shared/events";
-import { PageType, type PageBody } from "@/types/page";
+import { PageType, type PageBody } from "@/types/pager/page";
 
 export const echoWindowMs = 60_000;
 
@@ -74,22 +75,6 @@ export function canGroupPages(anchor: PageBody, page: PageBody) {
     (a.match(/\d+/g) ?? []).join(" ") !== (b.match(/\d+/g) ?? []).join(" ")
   )
     return false;
-  let previous = Array.from({ length: b.length + 1 }, (_, i) => i);
-  for (let i = 1; i <= a.length; i++) {
-    const current = Array<number>(b.length + 1).fill(Infinity);
-    current[0] = i;
-    for (
-      let j = Math.max(1, i - budget);
-      j <= Math.min(b.length, i + budget);
-      j++
-    ) {
-      current[j] = Math.min(
-        current[j - 1]! + 1,
-        previous[j]! + 1,
-        previous[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1),
-      );
-    }
-    previous = current;
-  }
-  return previous[b.length]! <= budget;
+  // leven caps the result, so one beyond the budget must remain distinguishable.
+  return leven(a, b, { maxDistance: budget + 1 }) <= budget;
 }

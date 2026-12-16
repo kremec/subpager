@@ -1,4 +1,4 @@
-import { EventJobState } from "@/types/event-job";
+import { EventJobState } from "@/types/pager/event-job";
 import type { SpinEvent } from "@shared/events";
 import {
   FieldValue,

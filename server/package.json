@@ -20,9 +20,10 @@
     "format:check": "oxfmt --check"
   },
   "dependencies": {
+    "@audio/biquad": "1.3.0",
     "fast-xml-parser": "^5.11.2",
-    "fili": "2.0.3",
     "firebase-admin": "^14.5.0",
+    "leven": "^4.1.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

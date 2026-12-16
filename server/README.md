@@ -1,6 +1,14 @@
 # Subpager server
 
-Receive Slovenian POCSAG pages with a Nooelec NESDR SMArt. This Bun/TypeScript process decodes radio pages, keeps unsent pages in a small filesystem outbox and commits them to Firestore. Firebase Auth provides anonymous identities. Firestore owns event history, device approval and durable push and event jobs; this process uploads events and handles those jobs independently. There is no receiver database or HTTP API. `rtl_fm` demodulates FM and pinned `multimon-ng 1.6.1` decodes POCSAG. The receiver uses the Firebase Admin SDK, `fast-xml-parser` for RSS, `fili` for the audio filter and `zod` for input schemas.
+Receive Slovenian POCSAG pages with a Nooelec NESDR SMArt. This Bun/TypeScript process decodes radio pages, keeps unsent pages in a small filesystem outbox and commits them to Firestore. Firebase Auth provides anonymous identities. Firestore owns event history, device approval and durable push and event jobs; this process uploads events and handles those jobs independently. There is no receiver database or HTTP API. `rtl_fm` demodulates FM and pinned `multimon-ng 1.6.1` decodes POCSAG. The receiver uses the Firebase Admin SDK, `fast-xml-parser` for RSS, `@audio/biquad` for the audio filter, `leven` for noisy text comparisons and `zod` for input schemas.
+
+## Source layout
+
+- `src/index.ts` starts the receiver and `src/processor.ts` runs the job queues.
+- `radio/` decodes audio. `pager/` keeps the outbox, groups receptions and processes event jobs.
+- `firestore/` commits receptions and watches users and jobs. `notifications/` handles alerts and delivery.
+- `location/` extracts destinations. `spin/` finds and updates matching incidents.
+- `types/` groups schemas, enums and types by feature. Administration and deployment live in `server/scripts/`.
 
 ## Branches
 
@@ -16,7 +24,7 @@ The [University of Ljubljana receiver study](https://www.lait.fe.uni-lj.si/gradi
 
 ## Install and run on Linux
 
-On Debian or Ubuntu, install [Bun](https://bun.sh/docs/installation), then run from the repository root:
+On Debian or Ubuntu, install [Bun](https://bun.sh/docs/installation) 1.4 or newer, then run from the repository root:
 
 ```sh
 bun install
@@ -187,7 +195,7 @@ Publish a complete JSON array with `bun run ric:sync FILE`:
 
 The command replaces the admin-only `ricUnits` catalog: `ricUnits/{RIC}` contains `{ ric, unitName, region? }` with an unpadded document ID. Omitted mappings are deleted, and an empty array clears the collection. RICs must be unique integers from 0 to 2097151 and names must be nonempty. The receiver copies each unit's name and dispatch region onto its reception. A call can contain units from several regions. Neither the receiving antenna nor the incident address determines the unit's region.
 
-Use the [ReCO name](https://www.gov.si/drzavna-uprava/organi-v-sestavi/uprava-za-zascito-in-resevanje/o-upravi/urad-za-obvescanje-in-alarmiranje/) from [the shared list](../shared/event-filters.ts), or `unknown` to explicitly leave a unit unassigned. For older entries without a region, [the receiver](src/dispatch-region.ts) recognizes known fire association labels using [regional coverage](https://www.gov.si/drzavna-uprava/organi-v-sestavi/uprava-za-zascito-in-resevanje/o-upravi/urad-za-regijsko-delovanje/). Unrecognized or conflicting names stay Unassigned. Add explicit assignments when extending the directory to new areas.
+Use the [ReCO name](https://www.gov.si/drzavna-uprava/organi-v-sestavi/uprava-za-zascito-in-resevanje/o-upravi/urad-za-obvescanje-in-alarmiranje/) from [the shared list](../shared/event-filters.ts), or `unknown` to explicitly leave a unit unassigned. For older entries without a region, [the receiver](src/pager/dispatch-region.ts) recognizes known fire association labels using [regional coverage](https://www.gov.si/drzavna-uprava/organi-v-sestavi/uprava-za-zascito-in-resevanje/o-upravi/urad-za-regijsko-delovanje/). Unrecognized or conflicting names stay Unassigned. Add explicit assignments when extending the directory to new areas.
 
 After updating the catalog, `ric:sync` refreshes existing events. It updates the `updatedAt` cursor only for changed events and queues no jobs. Rerun a failed import to finish synchronization, or run `bun run ric:sync --refresh` to refresh from Firebase without a mapping file. Run mapping imports and refreshes one at a time.
 

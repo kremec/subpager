@@ -1,3 +1,4 @@
+import { receptionSchema, type Page } from "@/types/pager/page";
 import {
   closeSync,
   fsyncSync,
@@ -11,9 +12,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { receptionSchema } from "@/types/reception";
-import type { Page } from "@/types/page";
-import { FirebaseInputError, type FirebaseBackend } from "@/firebase";
+import { FirebaseInputError, type FirebaseBackend } from "@/firestore/backend";
 import { createErrorReporter, logError } from "@/log";
 
 export class Outbox {

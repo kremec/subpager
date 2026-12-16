@@ -1,5 +1,5 @@
 import type { PagerReception } from "@shared/events";
-import type { PushSession } from "@/types/push-session";
+import type { PushSession } from "@/types/notifications/push-session";
 
 export enum NotificationBatch {
   NEW = "new",

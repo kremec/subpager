@@ -1,4 +1,4 @@
-import { EventJobState } from "@/types/event-job";
+import { EventJobState } from "@/types/pager/event-job";
 import type { SpinEvent } from "@shared/events";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -9,8 +9,8 @@ import {
 } from "firebase-admin/firestore";
 import { JobQueue } from "@/types/job-queue";
 import { loadConfig } from "@/config";
-import { FirebaseBackend } from "@/firebase";
-import { normalizeContent, pageKey, pagerDay } from "@/pager-group";
+import { FirebaseBackend } from "@/firestore/backend";
+import { normalizeContent, pageKey, pagerDay } from "@/pager/group";
 import { SPIN_MATCHING_HORIZON } from "@/spin";
 import { publicSpinEvent } from "@/spin/feed";
 

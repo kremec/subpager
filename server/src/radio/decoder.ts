@@ -1,6 +1,6 @@
 import { SAMPLE_RATE } from "@/radio/audio";
 import type { RadioConfig } from "@/types/config";
-import { decoderLine, PageType, type Page } from "@/types/page";
+import { decoderLine, PageType, type Page } from "@/types/pager/page";
 
 export function rtlFmArgs(config: RadioConfig): string[] {
   return [

@@ -1,5 +1,5 @@
 import type { SpinEvent } from "@shared/events";
-import type { SpinPager } from "@/types/spin-pager";
+import type { SpinPager } from "@/types/spin/pager";
 
 export enum EventJobState {
   LOCATION = "location",

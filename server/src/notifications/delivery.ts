@@ -1,16 +1,16 @@
 import { JobQueue, type QueuedJob } from "@/types/job-queue";
 import type { Firestore } from "firebase-admin/firestore";
-import type { PushJob, ClaimedPush } from "@/types/push-job";
+import type { PushJob, ClaimedPush } from "@/types/notifications/push-job";
 import {
   PushState,
   type PushPhase,
   type PushRecipient,
-} from "@/types/push-recipient";
-import { ExpoStatus, type ExpoResult } from "@/types/expo-result";
+} from "@/types/notifications/push-recipient";
+import { ExpoStatus, type ExpoResult } from "@/types/notifications/expo-result";
 import { expoResults } from "@/notifications/expo";
 import { claimPush, savePush } from "@/notifications/queue";
 import { createErrorReporter } from "@/log";
-import type { FirestoreUsers } from "@/users";
+import type { FirestoreUsers } from "@/firestore/users";
 
 const permanentErrors = [
   "DeviceNotRegistered",

@@ -5,9 +5,12 @@ import {
   type Transaction,
 } from "firebase-admin/firestore";
 import { expirePushJobs, queuePushJobs } from "@/notifications/queue";
-import { RadioStatus, type RadioState } from "@/types/radio-state";
-import { HealthAlert, type ReceptionHealth } from "@/types/reception-health";
-import type { FirestoreUsers } from "@/users";
+import { RadioStatus, type RadioState } from "@/types/radio/radio-state";
+import {
+  HealthAlert,
+  type ReceptionHealth,
+} from "@/types/notifications/reception-health";
+import type { FirestoreUsers } from "@/firestore/users";
 
 const alerts = {
   [HealthAlert.OFFLINE]: {

@@ -1,7 +1,7 @@
 import type { DocumentReference } from "firebase-admin/firestore";
 import type { Region } from "@shared/event-filters";
-import type { PushRecipient } from "@/types/push-recipient";
-import type { PushSession } from "@/types/push-session";
+import type { PushRecipient } from "@/types/notifications/push-recipient";
+import type { PushSession } from "@/types/notifications/push-session";
 
 export interface PushJob {
   active: boolean;
