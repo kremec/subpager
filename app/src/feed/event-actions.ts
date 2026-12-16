@@ -13,7 +13,7 @@ export function openEventLink(url: string) {
 export function shareEvent(event: Event) {
   const { content, receptions, spinEvent } = event;
   const units = receptions.map(
-    ({ unitName, timeLabel }) => `${unitName} — ${timeLabel}`,
+    ({ unitName, timeLabel }) => `${unitName} (${timeLabel})`,
   );
   const sections = [content, units.join("\n")];
   if (spinEvent) {
