@@ -8,15 +8,14 @@ import type { SpinEvent } from "../../shared/events";
 import { extractLocation, type LocationResult } from "./location";
 import { createErrorReporter } from "./log";
 import { OpenAIError, openAIRetry } from "./openai";
-import { notificationBatchMs } from "./notifications/pager-notification";
 import { eventJob, linkSpinEvent, SPIN_MATCHING_HORIZON } from "./spin";
 import { hasSpinReport } from "./spin/feed";
-import { matchSpinEvent, partialWindowMs, type SpinPager } from "./spin/match";
+import { isSpinCandidate, matchSpinEvent, type SpinPager } from "./spin/match";
 import type { SpinSync } from "./spin/sync";
 
 export interface EventJob {
   active: boolean;
-  state: "location" | "pending" | "waiting" | "failed";
+  state: "location" | "pending" | "lookup" | "waiting" | "failed";
   expiresAt: number;
   nextAttempt: number;
   leaseUntil: number;
@@ -72,21 +71,16 @@ export class EventJobs {
     if (job.state === "location") return true;
     const catalog = this.catalog;
     if (!catalog?.events.length) return false;
-    if (job.state !== "waiting") return true;
-    if (job.checkedRevision === catalog.revision) return false;
+    if (job.state === "pending") return true;
+    if (job.state === "waiting" && job.checkedRevision === catalog.revision)
+      return false;
     const checked = new Set(job.checkedReports);
-    // A later unit can extend dispatch within this paging session.
-    // The matcher checks the exact time from the latest reception.
-    const start = job.expiresAt - SPIN_MATCHING_HORIZON;
-    return catalog.events.some((event, i) => {
-      if (checked.has(catalog.reports[i]!)) return false;
-      if (event.id === job.reviewEventId || hasSpinReport(event)) return true;
-      const offset = Date.parse(event.eventAt) - start;
-      return (
-        offset >= -partialWindowMs &&
-        offset <= partialWindowMs + notificationBatchMs
-      );
-    });
+    const dispatch = job.expiresAt - SPIN_MATCHING_HORIZON;
+    return catalog.events.some(
+      (event, i) =>
+        !checked.has(catalog.reports[i]!) &&
+        isSpinCandidate(event, dispatch, job.reviewEventId),
+    );
   }
 
   private async claim(id: string): Promise<Claim | undefined> {
@@ -99,7 +93,8 @@ export class EventJobs {
         tx.delete(ref);
         return;
       }
-      if (job.nextAttempt > now || !this.canRun(job)) return;
+      if (this.pausedUntil > now || job.nextAttempt > now || !this.canRun(job))
+        return;
       if (job.leaseUntil) {
         tx.update(ref, this.retry(job, new Error("Worker lease expired")));
         return;
@@ -150,13 +145,22 @@ export class EventJobs {
 
   private async match(job: Claim): Promise<Result> {
     const { events, reports, revision } = this.catalog!;
+    const checked = new Set(job.checkedReports);
+    const skipNarratives = events.every(
+      (event, i) => !hasSpinReport(event) || checked.has(reports[i]!),
+    );
     const decision = await matchSpinEvent(
       job,
       events,
       this.key,
-      job.checkedRevision === revision,
+      skipNarratives,
     );
-    return { revision, reports, ...decision };
+    const deferred = decision.deferred && job.state !== "lookup";
+    // Leave skipped provisional reports available to a peer that has them.
+    const evaluated = deferred
+      ? reports.filter((_, i) => hasSpinReport(events[i]!))
+      : reports;
+    return { ...decision, revision, reports: evaluated, deferred };
   }
 
   // Commit only while we still own this claim. Requeues and deletions invalidate it.
@@ -212,7 +216,7 @@ export class EventJobs {
         tx.set(current.ref, {
           ...eventJob(expiresAt, link),
           // Retry a failed lookup once without paying to reassess the same narratives.
-          state: result.deferred ? "pending" : "waiting",
+          state: result.deferred ? "lookup" : "waiting",
           nextAttempt: Date.now() + (result.deferred ? 60_000 : 0),
           checkedRevision: result.revision,
           checkedReports: [

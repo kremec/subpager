@@ -9,7 +9,7 @@ export interface PushSession {
   revision: number;
 }
 
-export const notificationBatchMs = 180_000;
+const notificationBatchMs = 180_000;
 export const notificationTtlMs = 300_000;
 export const notificationReplacementDelayMs = 2_000;
 

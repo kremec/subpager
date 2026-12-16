@@ -9,6 +9,7 @@ import {
 import { loadConfig } from "../src/config";
 import { FirebaseBackend } from "../src/firebase";
 import { normalizeContent, pageKey, pagerDay } from "../src/pager-group";
+import { SPIN_MATCHING_HORIZON } from "../src/spin";
 import { publicSpinEvent } from "../src/spin/feed";
 
 // Run with receivers stopped. Safe to resume after a partial copy.
@@ -82,6 +83,8 @@ export async function migratePagerEvents(db: Firestore, apply: boolean) {
   }
   for (const doc of matches.docs) {
     const job = doc.data();
+    const latest = writes.get(`pagerEvents/${doc.id}`)?.receptions?.at(-1);
+    if (latest) job.expiresAt = Date.parse(latest.time) + SPIN_MATCHING_HORIZON;
     for (const field of [
       "attempts",
       "result",
@@ -118,6 +121,7 @@ export async function migratePagerEvents(db: Firestore, apply: boolean) {
     });
   for (const doc of pushes.docs) renameFields(doc, { messageId: "eventId" });
   for (const doc of [...events.docs, ...days.docs, ...jobs.docs]) {
+    // The old receiver's bootstrap marker is not a calendar day.
     if (doc.ref.path === "pagerDays/legacy") continue;
     const expected = writes.get(doc.ref.path);
     const data = doc.data();

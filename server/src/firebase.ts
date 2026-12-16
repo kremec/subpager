@@ -166,28 +166,21 @@ export class FirebaseBackend {
       const batch = notificationBatch(receptions, receivedTime);
       const fresh = receivedTime + notificationTtlMs > now;
       const pushSessionRef = this.db.collection("pushSessions").doc(eventId);
-      let previousSession: PushSession | undefined;
-      if (fresh && event.exists) {
-        const previous = await transaction.get(pushSessionRef);
-        previousSession = previous.data() as PushSession | undefined;
-      }
+      const jobRef = this.db.collection("eventJobs").doc(eventId);
+      const [job, sessionDoc] = event.exists
+        ? await transaction.getAll(jobRef, ...(fresh ? [pushSessionRef] : []))
+        : [];
 
-      if (batch === "new" && content) {
-        const jobRef = this.db.collection("eventJobs").doc(eventId);
-        const expiresAt = receivedTime + SPIN_MATCHING_HORIZON;
-        // A later paging session must not restart a location request in flight.
-        if (
-          event.exists &&
-          event.get("location") === undefined &&
-          (await transaction.get(jobRef)).get("state") === "location"
-        )
-          transaction.update(jobRef, { expiresAt });
-        else
-          transaction.set(
-            jobRef,
-            eventJob(expiresAt, event.get("spinEvent.id"), !event.exists),
-          );
-      }
+      // Keep the matching window anchored to the latest unit, even if an
+      // earlier reception arrived late. Preserve any location work in flight.
+      const matchUntil = receivedTime + SPIN_MATCHING_HORIZON;
+      if (content && batch === "new" && job?.get("state") !== "location")
+        transaction.set(
+          jobRef,
+          eventJob(matchUntil, event.get("spinEvent.id"), !event.exists),
+        );
+      else if (job?.exists && matchUntil > job.get("expiresAt"))
+        transaction.update(jobRef, { expiresAt: matchUntil });
 
       const update = {
         receptions: [...receptions, reception].sort((a, b) =>
@@ -212,7 +205,7 @@ export class FirebaseBackend {
 
       if (!fresh) return;
       const session = nextPushSession(
-        previousSession,
+        sessionDoc?.data() as PushSession | undefined,
         batch,
         page.sourceId,
         receptions,
