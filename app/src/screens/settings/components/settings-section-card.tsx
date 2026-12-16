@@ -1,13 +1,14 @@
 import { type FC, type PropsWithChildren } from "react";
 import { View } from "react-native";
 
+import type { Icon } from "@tabler/icons-react-native";
+
 import { Card } from "@/components/ui/card";
-import { Icon, type IconName } from "@/components/ui/icon";
 import { Typography } from "@/components/ui/typography";
 import { useTheme } from "@/theme/use-theme";
 
 interface SettingsSectionCardProps {
-  icon: IconName;
+  icon: Icon;
   title: string;
   description: string;
 }
@@ -15,7 +16,7 @@ interface SettingsSectionCardProps {
 export const SettingsSectionCard: FC<
   PropsWithChildren<SettingsSectionCardProps>
 > = (props) => {
-  const { icon, title, description, children } = props;
+  const { icon: SectionIcon, title, description, children } = props;
   const theme = useTheme();
 
   return (
@@ -36,7 +37,11 @@ export const SettingsSectionCard: FC<
               justifyContent: "center",
             }}
           >
-            <Icon name={icon} size={28} color={theme.colors.textSecondary} />
+            <SectionIcon
+              strokeWidth={1.8}
+              size={28}
+              color={theme.colors.textSecondary}
+            />
           </View>
           <View style={{ flex: 1, gap: theme.spacing.xxs }}>
             <Typography variant="titleSmall">{title}</Typography>
