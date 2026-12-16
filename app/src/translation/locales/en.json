@@ -47,6 +47,7 @@
   "selectedRegionsHint": "These filters apply to all selected regions.",
   "dispatchRegionsHint": "Calls follow each unit’s dispatch region.",
   "dispatchRegions": "Dispatch regions (ReCO)",
+  "regionUnknown": "Unassigned",
   "disableAll": "Disable all",
   "enableAll": "Enable all",
   "eventSettingsSaveFailed": "Could not save event settings.",
