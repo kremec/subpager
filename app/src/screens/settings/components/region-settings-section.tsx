@@ -2,7 +2,6 @@ import { type FC } from "react";
 import { View } from "react-native";
 
 import { ListRow } from "@/components/list-row";
-import { Button } from "@/components/ui/button";
 import { IconName } from "@/components/ui/icon";
 import { Switch } from "@/components/ui/switch";
 import { SettingsSectionCard } from "@/screens/settings/components/settings-section-card";
@@ -24,17 +23,6 @@ export const RegionSettingsSection: FC = () => {
       icon={IconName.COMPASS}
       title={t("dispatchRegions")}
       description={t("dispatchRegionsHint")}
-      right={
-        disabledRegions.length > 0 && (
-          <Button
-            variant="ghost"
-            disabled={disabled}
-            onPress={() => void savePreference("allRegions", true)}
-          >
-            {t("enableAll")}
-          </Button>
-        )
-      }
     >
       <View style={{ gap: theme.spacing.sm }}>
         {regions.map((region) => {

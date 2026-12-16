@@ -23,7 +23,6 @@ import {
 import { t } from "@/translation/use-translation";
 import type { PushRegistration } from "@/types/connection";
 import type { EventPreference } from "@/types/settings";
-import { regions } from "@shared/event-filters";
 
 export function getFirebase() {
   const config = Constants.expoConfig?.extra
@@ -57,9 +56,8 @@ export function saveEventPreference(
   if (preference === "showTestEvents" || preference === "showVajaEvents")
     return setDoc(user, { [preference]: enabled }, { merge: true });
 
-  const selected = preference === "allRegions" ? regions : [preference];
   const disabledRegions = enabled
-    ? arrayRemove(...selected)
-    : arrayUnion(...selected);
+    ? arrayRemove(preference)
+    : arrayUnion(preference);
   return setDoc(user, { disabledRegions }, { merge: true });
 }

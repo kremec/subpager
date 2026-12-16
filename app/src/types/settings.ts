@@ -18,8 +18,4 @@ export const settingsSchema = z.object({
 export type Preferences = z.infer<typeof preferencesSchema>;
 export type Settings = z.infer<typeof settingsSchema>;
 
-export type EventPreference =
-  | "showTestEvents"
-  | "showVajaEvents"
-  | Region
-  | "allRegions";
+export type EventPreference = "showTestEvents" | "showVajaEvents" | Region;

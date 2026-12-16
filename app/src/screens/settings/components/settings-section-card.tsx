@@ -1,4 +1,4 @@
-import { type FC, type PropsWithChildren, type ReactNode } from "react";
+import { type FC, type PropsWithChildren } from "react";
 import { View } from "react-native";
 
 import { Card } from "@/components/ui/card";
@@ -10,13 +10,12 @@ interface SettingsSectionCardProps {
   icon: IconName;
   title: string;
   description: string;
-  right?: ReactNode;
 }
 
 export const SettingsSectionCard: FC<
   PropsWithChildren<SettingsSectionCardProps>
 > = (props) => {
-  const { icon, title, description, right, children } = props;
+  const { icon, title, description, children } = props;
   const theme = useTheme();
 
   return (
@@ -45,7 +44,6 @@ export const SettingsSectionCard: FC<
               {description}
             </Typography>
           </View>
-          {right}
         </View>
         {children && <View>{children}</View>}
       </View>
