@@ -1,5 +1,4 @@
 import { createErrorReporter } from "../log";
-import { isObject } from "../radio/decoder";
 
 interface SpinAddress {
   address: string;
@@ -19,80 +18,101 @@ function normalized(text: string) {
     .replace(/\s+/g, " ");
 }
 
-// Ask GURS for all plausible street or settlement names in one request.
-// A pager can omit č/š/ž. Wildcards are only for retrieval; verify every result below.
-async function lookup(names: string[], number: string, suffix: string) {
-  const patterns = names.map((name) => name.replace(/[csz]/g, "_"));
-  const matches = (field: string) =>
-    patterns.map((name) => `${field} ILIKE '${name}'`).join(" OR ");
-  const url = new URL("https://ipi.eprostor.gov.si/wfs-si-gurs-kn/wfs");
+// Pagers often omit č/š/ž. Wildcards are only for retrieval, never acceptance.
+function matches(field: string, names: string[]) {
+  return names
+    .map((name) => `${field} ILIKE '${name.replace(/[csz]/g, "_")}'`)
+    .join(" OR ");
+}
+
+async function features<T>(
+  layer: string,
+  fields: string,
+  filter: string,
+  signal: AbortSignal,
+) {
+  const region = layer === "NASLOVI_HS" ? "KN" : "RPE";
+  const url = new URL(
+    `https://ipi.eprostor.gov.si/wfs-si-gurs-${region.toLowerCase()}/wfs`,
+  );
   url.search = new URLSearchParams({
     service: "WFS",
     version: "2.0.0",
     request: "GetFeature",
-    typeNames: "SI.GURS.KN:NASLOVI_HS",
+    typeNames: `SI.GURS.${region}:${layer}`,
     srsName: "EPSG:4326",
     outputFormat: "application/json",
-    propertyName:
-      "GEOM,ULICA_NAZIV,NASELJE_NAZIV,OBCINA_NAZIV,HS_STEVILKA,HS_DODATEK",
+    propertyName: fields,
     count: "100",
-    CQL_FILTER: [
-      `HS_STEVILKA=${number}`,
-      suffix ? `HS_DODATEK ILIKE '${suffix}'` : "HS_DODATEK IS NULL",
-      `(${matches("ULICA_NAZIV")} OR (ULICA_NAZIV IS NULL AND (${matches("NASELJE_NAZIV")})))`,
-    ].join(" AND "),
+    CQL_FILTER: filter,
   }).toString();
-
-  const response = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+  const response = await fetch(url, { signal });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  const data: unknown = await response.json();
+  const data = await response.json();
   if (
-    !isObject(data) ||
     !Array.isArray(data.features) ||
     data.numberMatched !== data.features.length
   )
-    throw new Error("Invalid or incomplete GURS response");
-  return data.features.map(({ properties, geometry }) => {
-    const {
-      ULICA_NAZIV,
-      NASELJE_NAZIV,
-      OBCINA_NAZIV,
-      HS_STEVILKA,
-      HS_DODATEK,
-    } = properties;
-    const [longitude, latitude] = geometry.coordinates;
-    const street = ULICA_NAZIV ?? NASELJE_NAZIV;
-    if (
-      typeof street !== "string" ||
-      typeof NASELJE_NAZIV !== "string" ||
-      typeof OBCINA_NAZIV !== "string" ||
-      !Number.isFinite(longitude) ||
-      !Number.isFinite(latitude) ||
-      Math.abs(longitude) > 180 ||
-      Math.abs(latitude) > 90
-    )
-      throw new Error("Invalid GURS address");
-    return {
-      street,
-      town: NASELJE_NAZIV,
-      municipality: OBCINA_NAZIV,
-      number: String(HS_STEVILKA),
-      suffix: normalized(HS_DODATEK ?? ""),
-      longitude,
-      latitude,
-    };
-  });
+    throw new Error("Incomplete GURS response");
+  return data.features as {
+    properties: T;
+    geometry: { coordinates: [number, number] };
+  }[];
 }
 
-export async function geocodeSpinAddress(
-  location: string,
-): Promise<SpinAddress[] | null> {
-  const cached = cache.get(location);
-  if (cached) return cached;
+async function registered(layer: string, names: string[], signal: AbortSignal) {
+  const rows = await features<{ NAZIV: string }>(
+    layer,
+    "NAZIV",
+    matches("NAZIV", names),
+    signal,
+  );
+  return rows.some(({ properties }) =>
+    names.includes(normalized(properties.NAZIV)),
+  );
+}
 
-  const text = normalized(location);
-  // Keep the full location for display. Only a complete house number can give
-  // a point precise enough for the provisional match distance check.
+async function houseNumbers(
+  names: string[],
+  number: string,
+  suffix: string,
+  signal: AbortSignal,
+) {
+  const rows = await features<{
+    ULICA_NAZIV: string | null;
+    NASELJE_NAZIV: string;
+    OBCINA_NAZIV: string;
+    HS_STEVILKA: number;
+    HS_DODATEK: string | null;
+  }>(
+    "NASLOVI_HS",
+    "GEOM,ULICA_NAZIV,NASELJE_NAZIV,OBCINA_NAZIV,HS_STEVILKA,HS_DODATEK",
+    [
+      `HS_STEVILKA=${number}`,
+      suffix ? `HS_DODATEK ILIKE '${suffix}'` : "HS_DODATEK IS NULL",
+      `(${matches("ULICA_NAZIV", names)} OR (ULICA_NAZIV IS NULL AND (${matches("NASELJE_NAZIV", names)})))`,
+    ].join(" AND "),
+    signal,
+  );
+  return rows
+    .filter(
+      ({ properties: p }) =>
+        String(p.HS_STEVILKA) === number &&
+        normalized(p.HS_DODATEK ?? "") === suffix,
+    )
+    .map(({ properties: p, geometry }) => ({
+      street: p.ULICA_NAZIV ?? p.NASELJE_NAZIV,
+      town: p.NASELJE_NAZIV,
+      municipality: p.OBCINA_NAZIV,
+      longitude: geometry.coordinates[0],
+      latitude: geometry.coordinates[1],
+    }));
+}
+
+async function lookup(
+  text: string,
+  signal: AbortSignal,
+): Promise<SpinAddress[]> {
   const match =
     /(?:^|, *)(([a-z0-9. -]+?) \/?(\d{1,4})([a-z]| [a-z](?=,|$))?)(?=,|$| (?:pri|pred|za|ob|nasproti|na|v) )/.exec(
       text,
@@ -103,48 +123,69 @@ export async function geocodeSpinAddress(
   const suffix = match[4]?.trim() ?? "";
   const words = before.split(" ").slice(-5);
   const names = words.map((_, i) => words.slice(i).join(" "));
-  const features = await lookup(names, number, suffix).catch((error) => {
-    report(error.message);
-    return null;
-  });
-  if (!features) return null;
-  report(null);
-
-  // Prefer "Nova vas" over "Vas", then use any stated town to disambiguate.
-  const exact = features.filter(
-    (row) => row.number === number && row.suffix === suffix,
-  );
+  const points = await houseNumbers(names, number, suffix, signal);
+  // Prefer "Nova vas" over "Vas", then use a stated town to disambiguate.
   const name = names.find((name) =>
-    exact.some((row) => normalized(row.street) === name),
+    points.some((p) => normalized(p.street) === name),
   );
   if (!name) return [];
-  const prefix = before.slice(0, -name.length);
-  const context = text.replace(match[1]!, prefix).replace(/[, ]+/g, " ").trim();
-  const points = exact.filter((row) => normalized(row.street) === name);
-  const local = points.filter(({ town, municipality }) =>
+  const exact = points.filter((p) => normalized(p.street) === name);
+  const prefix = before.slice(0, -name.length).trim();
+  const context = text
+    .replace(match[1]!, prefix)
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const places = " " + context.join(" ") + " ";
+  const local = exact.filter(({ town, municipality }) =>
     [town, municipality].some((place) =>
-      (" " + context + " ").includes(" " + normalized(place) + " "),
+      places.includes(" " + normalized(place) + " "),
     ),
   );
-  // Unknown locality: don't drop it to force a match in another town.
-  if (
-    !local.length &&
-    context &&
-    (text.includes(",") || !/^(pri|pred|za|ob|nasproti|na|v)\b/.test(context))
-  )
-    return [];
-  const result = (local.length ? local : points).map(
+
+  // A venue can precede an address just like a town. Reject a conflicting
+  // place or a longer official street, not the name of the building.
+  if (!local.length && context.length) {
+    if (context.some((part) => !/^[a-z0-9. -]+$/.test(part))) return [];
+    const conflict = await Promise.all([
+      registered("NASELJA", prefix ? [...context, before] : context, signal),
+      registered("OBCINE", context, signal),
+      prefix && registered("ULICE", [before], signal),
+    ]);
+    if (conflict.some(Boolean)) return [];
+  }
+  return (local.length ? local : exact).map(
     ({ street, town, municipality, latitude, longitude }) => {
+      if (!Number.isFinite(latitude) || !Number.isFinite(longitude))
+        throw new Error("Missing GURS coordinates");
       const places = [...new Set([town, municipality])].filter(
         (place) => place !== street,
       );
-      const address = [street + " " + number + suffix, ...places].join(", ");
-      return { address, latitude, longitude };
+      return {
+        address: [street + " " + number + suffix, ...places].join(", "),
+        latitude,
+        longitude,
+      };
     },
   );
-  if (cache.size >= 200) cache.delete(cache.keys().next().value!);
-  cache.set(location, result);
-  return result;
+}
+
+export async function geocodeSpinAddress(
+  location: string,
+): Promise<SpinAddress[] | null> {
+  const text = normalized(location);
+  const cached = cache.get(text);
+  if (cached) return cached;
+  try {
+    const result = await lookup(text, AbortSignal.timeout(10_000));
+    if (cache.size >= 200) cache.delete(cache.keys().next().value!);
+    cache.set(text, result);
+    report(null);
+    return result;
+  } catch (error) {
+    report(error instanceof Error ? error.message : String(error));
+    return null;
+  }
 }
 
 export function spinDistanceMetres(
