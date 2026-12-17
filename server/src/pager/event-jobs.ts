@@ -11,7 +11,11 @@ import { extractLocation } from "@/location";
 import { createErrorReporter } from "@/log";
 import { OpenAIError, openAIRetry } from "@/openai";
 import { eventJob, publishSpinMatch, SPIN_MATCHING_HORIZON } from "@/spin";
-import { isSpinCandidate, matchSpinEvent } from "@/spin/match";
+import {
+  isSpinCandidate,
+  matchSpinEvent,
+  needsSpinAddress,
+} from "@/spin/match";
 import type { SpinSync } from "@/spin/sync";
 
 export class EventJobs {
@@ -132,24 +136,26 @@ export class EventJobs {
     const checked = new Set(job.checkedReports);
     // A new incident isn't new evidence for a previously declined report.
     // Reviews still need the other candidates in case the link is invalid.
-    const candidates = job.reviewEventId
-      ? reports
-      : reports.filter(({ hash }) => !checked.has(hash));
+    const declined = new Set(
+      reports
+        .filter(({ hash }) => !job.reviewEventId && checked.has(hash))
+        .map(({ event }) => event.id),
+    );
     const decision = await matchSpinEvent(
       job,
-      candidates.map(({ event }) => event),
+      reports.map(({ event }) => event),
       this.key,
+      declined,
     );
 
     // Retry a failed lookup once, then wait for a catalog change. Never
     // mark skipped reports checked, including those outside the window.
     const deferred = decision.deferred && job.state !== EventJobState.LOOKUP;
     const dispatch = job.expiresAt - SPIN_MATCHING_HORIZON;
-    if (!decision.deferred) {
-      for (const { event, hash } of candidates) {
-        if (isSpinCandidate(event, dispatch, job.reviewEventId))
-          checked.add(hash);
-      }
+    for (const { event, hash } of reports) {
+      if (decision.deferred && needsSpinAddress(event)) continue;
+      if (isSpinCandidate(event, dispatch, job.reviewEventId))
+        checked.add(hash);
     }
     return { ...decision, revision, deferred, checkedReports: [...checked] };
   }
