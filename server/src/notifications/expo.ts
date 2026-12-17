@@ -53,10 +53,7 @@ function message(
     : null;
   return {
     ...base,
-    // Android can truncate the first alert to a single line, even when expanded.
-    title: androidPagerRows
-      ? title.replace(/^(.+) · (.+)$/gm, "$2 · $1")
-      : title,
+    title,
     body,
     data,
     channelId: "pager-alerts",

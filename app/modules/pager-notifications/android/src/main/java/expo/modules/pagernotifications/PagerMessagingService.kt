@@ -16,15 +16,6 @@ private const val REVISION = "pagerRevision"
 private fun JSONObject?.sessionTag() =
   this?.optString("pagerSessionId")?.takeIf { it.isNotBlank() }
 
-private fun compactTitle(titles: List<String>): String {
-  if (titles.size == 1) return titles.first()
-  // Rows arrive in reception order as "unit · dd/mm/yyyy, HH:mm".
-  val first = titles.first().substringAfterLast(", ")
-  val last = titles.last().substringAfterLast(", ")
-  val time = if (first == last) first else "$first–$last"
-  return "${titles.size} units · $time"
-}
-
 class PagerMessagingService : ExpoFirebaseMessagingService() {
   override val firebaseMessagingDelegate by lazy {
     object : FirebaseMessagingDelegate(this@PagerMessagingService) {
@@ -68,7 +59,7 @@ class PagerMessagingService : ExpoFirebaseMessagingService() {
     }
     // Retain the original sound channel, icon, visibility and tap behavior.
     val replacement = Notification.Builder.recoverBuilder(this, current.notification)
-      .setContentTitle(compactTitle(titles))
+      .setContentTitle(titles.first())
       .setContentText(body)
       .setStyle(Notification.DecoratedCustomViewStyle())
       .setCustomBigContentView(expanded)
