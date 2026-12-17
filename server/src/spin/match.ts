@@ -53,7 +53,8 @@ export async function matchSpinEvent(
       isSpinCandidate(event, dispatch, reviewEventId),
   );
   const points =
-    pager.location && eligible.some(needsSpinAddress)
+    pager.location &&
+    eligible.some((event) => !declined.has(event.id) && needsSpinAddress(event))
       ? await geocodeSpinAddress(pager.location)
       : [];
   const deferred = points === null;
@@ -75,6 +76,9 @@ export async function matchSpinEvent(
   const candidates = eligible.filter((event) =>
     deferred ? !needsSpinAddress(event) : !distant(event),
   );
+  // Without the current report, a review can neither confirm nor replace it.
+  if (currentLinkId && !candidates.some((event) => event.id === currentLinkId))
+    return { invalid: false, deferred };
   const selectable = candidates.filter((event) => !declined.has(event.id));
   if (!selectable.length) return { invalid: conflict, deferred };
   const units = pager.receptions.map((row) => row.unitName).filter(Boolean);
@@ -109,11 +113,8 @@ export async function matchSpinEvent(
   });
   const chosen = selectable.find((event) => event.id === value.incidentId);
 
-  // A missing report is not evidence that an existing link was wrong.
   const invalid =
-    conflict ||
-    (value.currentLinkStatus === SpinLinkStatus.INVALID &&
-      candidates.some((event) => event.id === currentLinkId));
+    conflict || value.currentLinkStatus === SpinLinkStatus.INVALID;
   if (invalid && chosen && chosen.id === reviewEventId)
     throw new Error("Rejected SPIN link cannot be selected again");
   let match = chosen;
