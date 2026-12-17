@@ -11,8 +11,11 @@ import { extractLocation } from "@/location";
 import { createErrorReporter } from "@/log";
 import { OpenAIError, openAIRetry } from "@/openai";
 import { eventJob, publishSpinMatch, SPIN_MATCHING_HORIZON } from "@/spin";
-import { hasSpinReport } from "@/spin/feed";
-import { isSpinCandidate, matchSpinEvent } from "@/spin/match";
+import {
+  isSpinCandidate,
+  matchSpinEvent,
+  needsSpinAddress,
+} from "@/spin/match";
 import type { SpinSync } from "@/spin/sync";
 
 export class EventJobs {
@@ -131,22 +134,26 @@ export class EventJobs {
   private async match(job: EventClaim): Promise<SpinMatch> {
     const { reports, revision } = this.catalog!;
     const checked = new Set(job.checkedReports);
-    const skipNarratives = reports.every(
-      ({ event, hash }) => !hasSpinReport(event) || checked.has(hash),
+    // A new incident isn't new evidence for a previously declined report.
+    // Reviews still need the other candidates in case the link is invalid.
+    const declined = new Set(
+      reports
+        .filter(({ hash }) => !job.reviewEventId && checked.has(hash))
+        .map(({ event }) => event.id),
     );
     const decision = await matchSpinEvent(
       job,
       reports.map(({ event }) => event),
       this.key,
-      skipNarratives,
+      declined,
     );
 
-    // A failed address lookup gets one retry. Leave provisional reports
-    // unchecked until then, and out-of-window reports for later units.
+    // Retry a failed lookup once, then wait for a catalog change. Never
+    // mark skipped reports checked, including those outside the window.
     const deferred = decision.deferred && job.state !== EventJobState.LOOKUP;
     const dispatch = job.expiresAt - SPIN_MATCHING_HORIZON;
     for (const { event, hash } of reports) {
-      if (deferred && !hasSpinReport(event)) continue;
+      if (decision.deferred && needsSpinAddress(event)) continue;
       if (isSpinCandidate(event, dispatch, job.reviewEventId))
         checked.add(hash);
     }
