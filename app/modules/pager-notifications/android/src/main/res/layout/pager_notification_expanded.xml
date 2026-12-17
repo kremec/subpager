@@ -12,7 +12,7 @@
 
     <TextView
         android:id="@+id/pager_notification_body"
-        style="@style/TextAppearance.Compat.Notification.Line2"
+        style="@style/TextAppearance.Compat.Notification"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp" />
