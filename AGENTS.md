@@ -9,5 +9,5 @@ Use Bun and TypeScript. Keep the smallest clear solution and follow the existing
 - The root pre-commit hook checks both workspaces. Add tests only when there is a concrete need.
 - Run Expo and EAS commands from `app/`. Keep the existing EAS project, package identifiers and signing credentials.
 - Keep server secrets, configuration, decoder binaries, recordings and the outbox out of Git and EAS uploads.
-- Do not start services, builds, deployments or real notifications as routine verification.
+- For routine verification, do not start services, builds, deployments or real notifications. The only exceptions are the local Expo/Metro server and development builds described in `app/AGENTS.md`.
 - Preserve concurrent changes. App and server protocol changes should be reviewed together.

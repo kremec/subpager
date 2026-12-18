@@ -58,6 +58,7 @@ export const Example: FC<ExampleProps> = (props) => {
 
 ### Commands
 
-- Don't run dev server commands (e.g. `bun dev`) - assume it's already running.
-- Don't run build commands unless specifically told to.
+- For local testing, reuse an Expo/Metro server only if it serves the correct checkout and environment. Otherwise, start a temporary local server on a free port without asking. Stop only the server you started when testing is done.
+- When needed for verification, including before/after and transition testing, you may build the development app locally and install it on a simulator or emulator without asking.
+- Unless explicitly requested, don't run other builds (including production builds) or install apps on physical devices.
 - Use direct checks: `bun --check`, `bunx --no-install tsc --noEmit`, `bunx --no-install oxlint src`, and `bunx --no-install oxfmt --check`.
