@@ -17,7 +17,7 @@ App routes in `src/app/` delegate to screens in `src/screens/`. Shared UI lives 
 
 After changing `src/db/schema.ts`, run `bunx --no-install drizzle-kit generate --name <name>` from `app/` and check in the generated files under `drizzle/`. The bootstrap hook runs migrations before reading cached approval. Bun applies the same Drizzle patch as Subcycle and Subsocial to release one-time SQLite statements.
 
-Do not start another Metro server if one is running. Native dependency and permission changes require a new native build. Subpager blocks external storage read/write permissions.
+Reuse Metro only if it serves the correct checkout and environment. Otherwise, start a temporary server on a free port and stop it after testing. Native dependency and permission changes require a new native build. Subpager blocks external storage read/write permissions.
 
 EAS uses the uploaded `google-services.json` when present so local and cloud builds use the same Firebase client file for fingerprinting.
 
