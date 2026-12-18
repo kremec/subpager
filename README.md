@@ -25,7 +25,7 @@ bun run server:start  # radio receiver and background workers
 bun run server:deploy # deploy server changes to the TV box
 ```
 
-Use one Metro server and one receiver process per local outbox. See [multiple receivers](server/README.md#multiple-receivers) for regional hosts. Server commands run from `server/`, so its ignored `.env`, `config.json`, `bin/` and `data/` remain local to that directory. See the workspace READMEs for configuration and hardware commands.
+Use one receiver process per local outbox. See [multiple receivers](server/README.md#multiple-receivers) for regional hosts. Server commands run from `server/`, so its ignored `.env`, `config.json`, `bin/` and `data/` remain local to that directory. See the workspace READMEs for configuration and hardware commands.
 
 ## Firebase
 
