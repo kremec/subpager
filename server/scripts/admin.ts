@@ -4,6 +4,7 @@ import {
   type Firestore,
 } from "firebase-admin/firestore";
 import type { PagerReception } from "@shared/events";
+import { isDeepStrictEqual } from "node:util";
 import { unitDetails, type RicUnit } from "@/types/pager/ric-unit";
 import { orphanedSpinEvent } from "@/spin";
 
@@ -34,31 +35,32 @@ export async function deleteEvent(db: Firestore, eventId: string) {
   });
 }
 
-export async function syncRicUnits(db: Firestore, units: RicUnit[]) {
+async function ricCatalog(db: Firestore, units?: RicUnit[]) {
   const collection = db.collection("ricUnits");
-  const existing = await collection.get();
-  const ids = new Set(units.map((unit) => String(unit.ric)));
+  const { docs } = await collection.get();
+  if (!units)
+    return new Map(docs.map((doc) => [doc.id, unitDetails.parse(doc.data())]));
+
+  const existing = new Map(docs.map((doc) => [doc.id, doc]));
   const writer = db.bulkWriter();
   try {
-    await Promise.all([
-      ...units.map((unit) =>
-        writer.set(collection.doc(String(unit.ric)), unit),
-      ),
-      ...existing.docs
-        .filter((doc) => !ids.has(doc.id))
-        .map((doc) => writer.delete(doc.ref)),
-    ]);
+    const writes = [];
+    for (const unit of units) {
+      const id = String(unit.ric);
+      if (!isDeepStrictEqual(existing.get(id)?.data(), unit))
+        writes.push(writer.set(collection.doc(id), unit));
+      existing.delete(id);
+    }
+    for (const doc of existing.values()) writes.push(writer.delete(doc.ref));
+    await Promise.all(writes);
   } finally {
     await writer.close();
   }
-  return refreshEventUnitNames(db);
+  return new Map(units.map(({ ric, ...details }) => [String(ric), details]));
 }
 
-export async function refreshEventUnitNames(db: Firestore) {
-  const units = await db.collection("ricUnits").get();
-  const details = new Map(
-    units.docs.map((unit) => [unit.id, unitDetails.parse(unit.data())]),
-  );
+export async function syncRicUnits(db: Firestore, units?: RicUnit[]) {
+  const details = await ricCatalog(db, units);
   const pageSize = 100;
   const events = db
     .collection("pagerEvents")

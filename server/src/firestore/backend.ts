@@ -1,6 +1,9 @@
 import { PageType, type Reception } from "@/types/pager/page";
 import { EventJobState } from "@/types/pager/event-job";
-import type { EventTarget } from "@/types/pager/event-target";
+import {
+  NotificationBatch,
+  type EventTarget,
+} from "@/types/pager/event-target";
 import { cert, initializeApp, type ServiceAccount } from "firebase-admin/app";
 import {
   FieldValue,
@@ -17,7 +20,6 @@ import {
   notificationTtlMs,
 } from "@/notifications/pager-notification";
 import type { PushSession } from "@/types/notifications/push-session";
-import { NotificationBatch } from "@/types/notifications/pager-alert";
 import { eventJob, SPIN_MATCHING_HORIZON } from "@/spin";
 import { findEvent, saveEvent } from "@/firestore/events";
 
@@ -67,8 +69,7 @@ export class FirebaseBackend {
     const alert = await this.db.runTransaction(async (transaction) => {
       const target = await findEvent(this.db, transaction, page);
       if (!target) return;
-      const { event, receivedTime, receptions, reception, batch, content } =
-        target;
+      const { event, receivedTime } = target;
       const eventId = event.id;
       const fresh = receivedTime + notificationTtlMs > now;
       const pushSessionRef = this.db.collection("pushSessions").doc(eventId);
@@ -81,15 +82,14 @@ export class FirebaseBackend {
       scheduleMatching(transaction, target, jobRef, job);
 
       if (!fresh) return;
-      return pagerNotification(transaction, pushSessionRef, {
-        previous: sessionDoc?.data() as PushSession | undefined,
-        batch,
-        sourceId: page.sourceId,
-        receptions,
-        reception,
-        body: content,
+      const notification = pagerNotification(
+        target,
+        page.sourceId,
         now,
-      });
+        sessionDoc?.data() as PushSession | undefined,
+      );
+      if (notification) transaction.set(pushSessionRef, notification.session);
+      return notification;
     });
     // Firestore may rerun the callback. Only submit the committed result.
     if (alert) this.users.send(alert);

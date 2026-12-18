@@ -1,11 +1,7 @@
 import { ricUnitSchema } from "@/types/pager/ric-unit";
 import { initConfig, loadConfig } from "@/config";
 import { FirebaseBackend } from "@/firestore/backend";
-import {
-  deleteEvent,
-  refreshEventUnitNames,
-  syncRicUnits,
-} from "@scripts/admin";
+import { deleteEvent, syncRicUnits } from "@scripts/admin";
 import { unlinkSpinEvent } from "@/spin";
 
 async function withFirebase<T>(run: (client: FirebaseBackend) => Promise<T>) {
@@ -60,9 +56,7 @@ switch (command) {
     if (!arg || label)
       throw new Error("Usage: bun run ric:sync FILE | --refresh");
     const units = arg === "--refresh" ? undefined : await readUnits(arg);
-    const updated = await withFirebase(({ db }) =>
-      units ? syncRicUnits(db, units) : refreshEventUnitNames(db),
-    );
+    const updated = await withFirebase(({ db }) => syncRicUnits(db, units));
     console.log(`RIC mappings: refreshed ${updated} events.`);
     break;
   }
