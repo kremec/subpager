@@ -1,4 +1,4 @@
-import { Linking } from "react-native";
+import { Linking, Platform } from "react-native";
 
 import { requireOptionalNativeModule } from "expo";
 import Constants from "expo-constants";
@@ -12,38 +12,52 @@ interface ApkInstaller {
   install(uri: string): Promise<void>;
 }
 
-const apk = requireOptionalNativeModule<ApkInstaller>("ApkInstaller");
-const build = apk?.buildNumber ?? Number(Constants.platform?.ios?.buildNumber);
-const version = z.string().regex(/^\d+\.\d+\.\d+$/);
-const artifact = z.object({
+const isIOS = Platform.OS === "ios";
+const apkInstaller = requireOptionalNativeModule<ApkInstaller>("ApkInstaller");
+
+const artifactSchema = z.object({
   build: z.int().positive(),
   url: z.url({ protocol: /^https$/ }),
 });
-const feed = z.object({ version, android: artifact, ios: artifact });
+const releaseSchema = z.object({
+  version: z.string().regex(/^\d+\.\d+\.\d+$/),
+  android: artifactSchema,
+  ios: artifactSchema,
+});
 
 async function checkForUpdate() {
-  const url = process.env.EXPO_PUBLIC_UPDATE_URL;
-  if (!url || !build) return;
+  const feedUrl = process.env.EXPO_PUBLIC_UPDATE_URL;
+  const installedBuild = isIOS
+    ? Number(Constants.platform?.ios?.buildNumber)
+    : apkInstaller?.buildNumber;
+  if (!feedUrl || !installedBuild) return;
 
-  const signal = AbortSignal.timeout(15000);
-  const res = await fetch(`${url}?t=${Date.now()}`, { signal });
-  if (!res.ok) return;
-  const { version, android, ios } = feed.parse(await res.json());
-  const latest = apk ? android : ios;
-  if (latest.build > build) return { version, url: latest.url };
+  const response = await fetch(`${feedUrl}?t=${Date.now()}`, {
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) return;
+
+  const release = releaseSchema.parse(await response.json());
+  const { build, url } = isIOS ? release.ios : release.android;
+  if (build <= installedBuild) return;
+  return { version: release.version, url };
 }
 
 export const availableUpdate = checkForUpdate().catch(() => undefined);
 
 export async function installUpdate(url: string) {
-  if (!apk) {
+  if (isIOS) {
     const prefix = "itms-services://?action=download-manifest&url=";
     await Linking.openURL(prefix + encodeURIComponent(url));
     return true;
   }
-  if (!(await apk.requestPermission())) return false;
+
+  if (!apkInstaller) throw new Error("APK installer unavailable");
+  const allowed = await apkInstaller.requestPermission();
+  if (!allowed) return false;
+
   const file = new File(Paths.cache, "update.apk");
   await File.downloadFileAsync(url, file, { idempotent: true });
-  await apk.install(file.uri);
+  await apkInstaller.install(file.uri);
   return true;
 }
