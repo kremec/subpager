@@ -13,7 +13,7 @@ import { useConnectionStore } from "@/stores/connection-store";
 import { useTheme } from "@/theme/use-theme";
 
 export const AppRoot: FC = () => {
-  const { ready, release, dismissUpdate } = useAppBootstrap();
+  const { ready } = useAppBootstrap();
   const onboarded = useConnectionStore((state) => state.approved);
   const { colors, themeName } = useTheme();
   useNotificationResponse(onboarded);
@@ -39,7 +39,7 @@ export const AppRoot: FC = () => {
           </Stack.Protected>
         </Stack>
       )}
-      {release && <UpdateDialog release={release} onClose={dismissUpdate} />}
+      <UpdateDialog />
       <Toast />
     </GestureHandlerRootView>
   );

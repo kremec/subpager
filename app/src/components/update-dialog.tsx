@@ -1,4 +1,4 @@
-import { type FC, useState } from "react";
+import { type FC, useEffect, useState } from "react";
 import { View } from "react-native";
 
 import { Button } from "@/components/ui/button";
@@ -6,43 +6,47 @@ import { Dialog } from "@/components/ui/dialog";
 import { Typography } from "@/components/ui/typography";
 import { useTheme } from "@/theme/use-theme";
 import { t } from "@/translation/use-translation";
-import type { Release } from "@/updates";
+import { checkForUpdate, type Release } from "@/updates";
 
-interface UpdateDialogProps {
-  release: Release;
-  onClose: () => void;
-}
-
-export const UpdateDialog: FC<UpdateDialogProps> = (props) => {
-  const { release, onClose } = props;
+export const UpdateDialog: FC = () => {
   const theme = useTheme();
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
+  const [release, setRelease] = useState<Release>();
+  const [status, setStatus] = useState<
+    "installing" | "updatePermission" | "updateInstallFailed"
+  >();
 
-  async function install() {
+  useEffect(() => {
+    void checkForUpdate()
+      .then(setRelease)
+      .catch(() => {});
+  }, []);
+
+  if (!release) return null;
+
+  const busy = status === "installing";
+  const close = () => setRelease(undefined);
+  const install = async () => {
     if (busy) return;
-    setBusy(true);
-    setMessage("");
+    setStatus("installing");
     try {
-      if (await release.install()) onClose();
-      else setMessage(t("updatePermission"));
+      if (await release.install()) close();
+      else setStatus("updatePermission");
     } catch {
-      setMessage(t("updateInstallFailed"));
+      setStatus("updateInstallFailed");
     }
-    setBusy(false);
-  }
+  };
 
   return (
-    <Dialog visible onClose={() => !busy && onClose()}>
+    <Dialog visible onClose={() => !busy && close()}>
       <View style={{ gap: theme.spacing.md }}>
         <Typography variant="title">
           {t("updateAvailable", { version: release.version })}
         </Typography>
-        {!!message && <Typography>{message}</Typography>}
+        {status && !busy && <Typography>{t(status)}</Typography>}
         <Button disabled={busy} onPress={install}>
           {t(busy ? "updateDownloading" : "updateInstall")}
         </Button>
-        <Button variant="ghost" disabled={busy} onPress={onClose}>
+        <Button variant="ghost" disabled={busy} onPress={close}>
           {t("updateClose")}
         </Button>
       </View>
