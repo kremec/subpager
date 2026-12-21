@@ -6,12 +6,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { Typography } from "@/components/ui/typography";
 import { useTheme } from "@/theme/use-theme";
 import { t } from "@/translation/use-translation";
-import {
-  checkForUpdate,
-  installUpdate,
-  type Release,
-  updatesEnabled,
-} from "@/updates";
+import { checkForUpdate, type Release, updateUrl } from "@/updates";
 
 interface AppUpdatesProps {
   automatic?: boolean;
@@ -20,44 +15,35 @@ interface AppUpdatesProps {
 export const AppUpdates: FC<AppUpdatesProps> = (props) => {
   const { automatic } = props;
   const theme = useTheme();
-  const [visible, setVisible] = useState(false);
   const [release, setRelease] = useState<Release>();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
 
   useEffect(() => {
-    if (!automatic || !updatesEnabled) return;
-    void checkForUpdate()
-      .then((result) => {
-        if (!result) return;
-        setRelease(result);
-        setVisible(true);
-      })
-      .catch(() => {
-        // Only show network errors for manual checks.
-      });
+    if (automatic)
+      void checkForUpdate()
+        .then(setRelease)
+        .catch(() => {});
   }, [automatic]);
 
   function close() {
-    setVisible(false);
-    setMessage("");
+    if (busy) return;
     setRelease(undefined);
+    setMessage("");
   }
 
-  async function check() {
+  async function run() {
     if (busy) return;
-    setVisible(true);
     setBusy(true);
     setMessage("");
     try {
-      if (!release) {
+      if (release) {
+        if (await release.install()) setRelease(undefined);
+        else setMessage(t("updatePermission"));
+      } else {
         const latest = await checkForUpdate();
         if (latest) setRelease(latest);
         else setMessage(t("updateCurrent"));
-      } else if (await installUpdate(release.url)) {
-        close();
-      } else {
-        setMessage(t("updatePermission"));
       }
     } catch {
       setMessage(t(release ? "updateInstallFailed" : "updateCheckFailed"));
@@ -66,22 +52,17 @@ export const AppUpdates: FC<AppUpdatesProps> = (props) => {
     setBusy(false);
   }
 
-  if (!updatesEnabled) return null;
+  if (!updateUrl) return null;
   const action = release ? t("updateInstall") : t("updateCheck");
   const progress = release ? t("updateDownloading") : t("updateChecking");
   return (
     <Fragment>
       {!automatic && (
-        <Button variant="outline" disabled={busy} onPress={check}>
+        <Button variant="outline" disabled={busy} onPress={run}>
           {t("updateCheck")}
         </Button>
       )}
-      <Dialog
-        visible={visible}
-        onClose={() => {
-          if (!busy) close();
-        }}
-      >
+      <Dialog visible={!!release || !!message || busy} onClose={close}>
         <View style={{ gap: theme.spacing.md }}>
           <Typography variant="title">
             {release
@@ -89,7 +70,7 @@ export const AppUpdates: FC<AppUpdatesProps> = (props) => {
               : t("updateTitle")}
           </Typography>
           {!!message && <Typography>{message}</Typography>}
-          <Button disabled={busy} onPress={check}>
+          <Button disabled={busy} onPress={run}>
             {busy ? progress : action}
           </Button>
           <Button variant="ghost" disabled={busy} onPress={close}>

@@ -1,95 +1,82 @@
-const { EXPO_TOKEN, GIST_TOKEN, EXPO_PUBLIC_UPDATE_URL, ANDROID_ID, IOS_ID } =
-  process.env;
-const match = EXPO_PUBLIC_UPDATE_URL?.match(
+import assert from "node:assert/strict";
+
+const { EXPO_TOKEN, GIST_TOKEN, ANDROID_ID, IOS_ID } = process.env;
+const match = process.env.EXPO_PUBLIC_UPDATE_URL?.match(
   /^https:\/\/gist\.githubusercontent\.com\/([\w-]+)\/([a-f0-9]{32})\/raw\/([\w-]+)\.json$/,
 );
-if (!match || !EXPO_TOKEN || !GIST_TOKEN)
-  throw new Error("Missing release configuration");
+assert(match && EXPO_TOKEN && GIST_TOKEN, "Missing release configuration");
 const [, owner, id, app] = match;
-const filename = app + ".json";
+const gist = `https://api.github.com/gists/${id}`;
+const filename = `${app}.json`;
 
-async function gist(files) {
-  const response = await fetch("https://api.github.com/gists/" + id, {
-    method: files ? "PATCH" : "GET",
+async function request(url, token, method = "GET", data) {
+  const res = await fetch(url, {
+    method,
     headers: {
-      Authorization: "Bearer " + GIST_TOKEN,
+      Authorization: `Bearer ${token}`,
       "Content-Type": "application/json",
     },
-    body: files && JSON.stringify({ files }),
+    body: JSON.stringify(data),
   });
-  if (!response.ok) throw new Error("Gist HTTP " + response.status);
-  return response.json();
+  assert(res.ok, `Release API: HTTP ${res.status}`);
+  return res.json();
 }
 
-const current = await gist();
-if (
-  current.public !== false ||
-  current.owner.login !== owner ||
-  !current.files[filename]
-)
-  throw new Error("Expected an unlisted app gist");
+const current = await request(gist, GIST_TOKEN);
+assert(current.public === false, "Expected an unlisted gist");
+assert(current.owner.login === owner && current.files[filename], "Wrong gist");
 const previous = JSON.parse(current.files[filename].content);
 
-const response = await fetch("https://api.expo.dev/graphql", {
-  method: "POST",
-  headers: {
-    Authorization: "Bearer " + EXPO_TOKEN,
-    "Content-Type": "application/json",
-  },
-  body: JSON.stringify({
-    query: `query Release($android: ID!, $ios: ID!) {
-      builds {
-        android: byId(buildId: $android) { appIdentifier appVersion appBuildVersion artifacts { buildUrl } }
-        ios: byId(buildId: $ios) { appIdentifier appVersion appBuildVersion app { id } }
-      }
-    }`,
-    variables: { android: ANDROID_ID, ios: IOS_ID },
-  }),
+const query = `query Release($android: ID!, $ios: ID!) {
+  builds {
+    android: byId(buildId: $android) { appIdentifier appVersion appBuildVersion artifacts { buildUrl } }
+    ios: byId(buildId: $ios) { appIdentifier appVersion appBuildVersion app { id } }
+  }
+}`;
+const variables = { android: ANDROID_ID, ios: IOS_ID };
+const expo = "https://api.expo.dev";
+const result = await request(`${expo}/graphql`, EXPO_TOKEN, "POST", {
+  query,
+  variables,
 });
-if (!response.ok) throw new Error("Expo HTTP " + response.status);
-const { data, errors } = await response.json();
-if (errors) throw new Error("Could not read Expo builds");
-const { android, ios } = data.builds;
+assert(!result.errors, "Could not read Expo builds");
+const { android, ios } = result.data.builds;
 const version = android.appVersion;
-if (
-  !/^\d+\.\d+\.\d+$/.test(version) ||
-  version !== ios.appVersion ||
-  android.appIdentifier !== "com.subbyte." + app ||
-  android.appIdentifier !== ios.appIdentifier ||
-  !android.artifacts.buildUrl?.startsWith("https://expo.dev/")
-)
-  throw new Error("Invalid or mismatched builds");
+assert(/^\d+\.\d+\.\d+$/.test(version), "Invalid version");
+assert(version === ios.appVersion, "Mismatched versions");
 
-function buildNumber(value) {
-  if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)))
-    throw new Error("Use integer build numbers in EAS");
-  return Number(value);
+function artifact(os, url) {
+  const info = result.data.builds[os];
+  const value = info.appBuildVersion;
+  const build = Number(value);
+  assert(info.appIdentifier === `com.subbyte.${app}`, "Mismatched app");
+  assert(
+    /^\d+$/.test(value) && Number.isSafeInteger(build),
+    "Expected integer build",
+  );
+  assert(build > (previous[os]?.build ?? 0), "Build numbers must increase");
+  return { build, url };
 }
 
+const apk = android.artifacts.buildUrl;
+const plist = `${expo}/v2/projects/${ios.app.id}/builds/${IOS_ID}/manifest.plist`;
 const release = {
   version,
-  android: {
-    build: buildNumber(android.appBuildVersion),
-    url: android.artifacts.buildUrl,
-  },
-  ios: {
-    build: buildNumber(ios.appBuildVersion),
-    url: `https://api.expo.dev/v2/projects/${ios.app.id}/builds/${IOS_ID}/manifest.plist`,
-  },
+  android: artifact("android", apk),
+  ios: artifact("ios", plist),
 };
-for (const os of ["android", "ios"]) {
-  if (!(release[os].build > (previous[os]?.build ?? 0)))
-    throw new Error("Both build numbers must increase");
-}
-// Verify the same unauthenticated requests the installers will make.
-const apk = await fetch(release.android.url, {
-  headers: { Range: "bytes=0-3" },
-});
-await apk.body?.cancel();
-if (!apk.ok || apk.headers.get("content-type")?.includes("text/html"))
-  throw new Error("APK unavailable without login");
-const manifest = await fetch(release.ios.url);
-if (!manifest.ok || !(await manifest.text()).includes("<plist"))
-  throw new Error("iOS manifest unavailable without login");
 
-await gist({ [filename]: { content: JSON.stringify(release) } });
+// Check both links without credentials before replacing the feed.
+assert(apk.startsWith("https://expo.dev/"), "Invalid APK URL");
+const res = await fetch(apk, { headers: { Range: "bytes=0-3" } });
+await res.body?.cancel();
+const type = res.headers.get("content-type")?.toLowerCase();
+assert(res.ok && !type?.includes("text/html"), "APK unavailable without login");
+const manifest = await fetch(plist);
+assert(
+  manifest.ok && (await manifest.text()).includes("<plist"),
+  "iOS manifest unavailable without login",
+);
+
+const files = { [filename]: { content: JSON.stringify(release) } };
+await request(gist, GIST_TOKEN, "PATCH", { files });

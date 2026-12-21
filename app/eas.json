@@ -18,13 +18,8 @@
       "environment": "production"
     },
     "production": {
-      "bun": "1.5.0",
-      "autoIncrement": true,
-      "environment": "production",
-      "distribution": "internal",
-      "android": {
-        "buildType": "apk"
-      }
+      "extends": "preview",
+      "autoIncrement": true
     }
   }
 }

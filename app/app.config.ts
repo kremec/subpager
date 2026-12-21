@@ -38,6 +38,13 @@ const firebase =
       }
     : null;
 
+if (process.env.EAS_BUILD_PROFILE === "production") {
+  const feed =
+    /^https:\/\/gist\.githubusercontent\.com\/[\w-]+\/[a-f0-9]{32}\/raw\/subpager\.json$/;
+  if (!feed.test(process.env.EXPO_PUBLIC_UPDATE_URL ?? ""))
+    throw new Error("Invalid EXPO_PUBLIC_UPDATE_URL");
+}
+
 export default {
   name: IS_DEV ? "subpager (DEV)" : "subpager",
   slug: "subpager",

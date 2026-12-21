@@ -5,57 +5,49 @@ import Constants from "expo-constants";
 
 import { z } from "zod";
 
-const endpoint = process.env.EXPO_PUBLIC_UPDATE_URL;
-export const updatesEnabled = Boolean(endpoint);
+export const updateUrl = process.env.EXPO_PUBLIC_UPDATE_URL;
 
-const buildSchema = z.object({
+const build = z.object({
   build: z.int().positive(),
   url: z.url({ protocol: /^https$/ }),
 });
-const releaseSchema = z.object({
+const feed = z.object({
   version: z.string().regex(/^\d+\.\d+\.\d+$/),
-  android: buildSchema,
-  ios: buildSchema,
+  android: build,
+  ios: build,
 });
-export interface Release {
-  version: string;
-  url: string;
-}
 
 interface ApkInstaller {
   buildNumber: number;
   install(url: string): Promise<boolean>;
 }
 
-function installer() {
-  return requireNativeModule<ApkInstaller>("ApkInstaller");
+export interface Release {
+  version: string;
+  install: () => Promise<boolean>;
 }
 
-// A manual check can supersede an automatic one still running at startup.
+// A manual check takes precedence over a pending startup check.
 let latestCheck = 0;
 
 export async function checkForUpdate(): Promise<Release | undefined> {
-  if (!endpoint) return;
+  if (!updateUrl) return;
   const check = ++latestCheck;
-  const response = await fetch(endpoint, {
-    signal: AbortSignal.timeout(15000),
-  });
-  if (!response.ok) throw new Error();
-  const { version, android, ios } = releaseSchema.parse(await response.json());
+  const res = await fetch(updateUrl, { signal: AbortSignal.timeout(15000) });
+  if (!res.ok) throw new Error();
+  const { version, android, ios } = feed.parse(await res.json());
   if (check !== latestCheck) throw new Error("Superseded update check");
-  const latest = Platform.OS === "android" ? android : ios;
-  const installed =
-    Platform.OS === "android"
-      ? installer().buildNumber
-      : Number(Constants.platform?.ios?.buildNumber);
-  if (!installed) throw new Error();
-  if (latest.build > installed) return { version, url: latest.url };
-}
 
-export async function installUpdate(url: string) {
-  if (Platform.OS === "android") return installer().install(url);
-  await Linking.openURL(
-    `itms-services://?action=download-manifest&url=${encodeURIComponent(url)}`,
-  );
-  return true;
+  if (Platform.OS === "android") {
+    const apk = requireNativeModule<ApkInstaller>("ApkInstaller");
+    if (android.build > apk.buildNumber)
+      return { version, install: () => apk.install(android.url) };
+    return;
+  }
+
+  const installed = Number(Constants.platform?.ios?.buildNumber);
+  if (!installed) throw new Error();
+  if (ios.build <= installed) return;
+  const url = `itms-services://?action=download-manifest&url=${encodeURIComponent(ios.url)}`;
+  return { version, install: () => Linking.openURL(url).then(() => true) };
 }
