@@ -1,7 +1,6 @@
 import { type FC } from "react";
 import { ActivityIndicator, View } from "react-native";
 
-import { AppUpdates } from "@/components/app-updates";
 import { Button } from "@/components/ui/button";
 import { Typography } from "@/components/ui/typography";
 import { useConnectionStore } from "@/stores/connection-store";
@@ -29,7 +28,6 @@ export const AppLoadingScreen: FC = () => {
         {retry ? t("connectionFailed") : t("loading")}
       </Typography>
       {retry && <Button onPress={retry}>{t("retryConnection")}</Button>}
-      {retry && <AppUpdates />}
     </View>
   );
 };

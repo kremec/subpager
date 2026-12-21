@@ -1,15 +1,23 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { AppState } from "react-native";
 
 import { migrateDatabase } from "@/db/database-migration";
 import { startConnection } from "@/pager/connection-sync";
 import { useConnectionStore } from "@/stores/connection-store";
+import { checkForUpdate, type Release } from "@/updates";
 
 export function useAppBootstrap() {
+  const [release, setRelease] = useState<Release>();
   const ready = useConnectionStore(
     (state) => state.approved || (!!state.uid && !state.failed),
   );
   const attempt = useConnectionStore((state) => state.attempt);
+
+  useEffect(() => {
+    void checkForUpdate()
+      .then(setRelease)
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -34,5 +42,5 @@ export function useAppBootstrap() {
     };
   }, [attempt]);
 
-  return { ready };
+  return { ready, release, dismissUpdate: () => setRelease(undefined) };
 }

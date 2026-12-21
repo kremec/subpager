@@ -1,7 +1,6 @@
 import { type FC, useEffect } from "react";
 import { ScrollView, View } from "react-native";
 
-import { AppUpdates } from "@/components/app-updates";
 import { DeviceIdentity } from "@/components/device-identity";
 import { Screen } from "@/components/ui/screen";
 import { Typography } from "@/components/ui/typography";
@@ -54,7 +53,6 @@ export const OnboardingScreen: FC<OnboardingScreenProps> = (props) => {
             </Typography>
           </View>
           <DeviceIdentity />
-          <AppUpdates />
         </ScrollView>
       </View>
     </Screen>
