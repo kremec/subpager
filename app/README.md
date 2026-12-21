@@ -71,7 +71,7 @@ The receiver sends through Expo, stores tickets, checks delayed receipts and con
 
 Firebase Cloud Messaging remains the Android push transport. Keep `google-services.json` and the EAS FCM v1 credential. Android packages remain `com.subbyte.subpager` and `com.subbyte.subpager.dev`. iOS needs Apple signing and APNs credentials. Notification taps open the feed.
 
-iOS requests standard notification permission. Real pager calls use Time Sensitive notifications with the default sound. They can break through Focus if allowed, but do not override silent mode. TEST, VAJA and receiver status notifications use ordinary alerts.
+iOS requests standard notification permission. All alerts use Time Sensitive notifications with the default sound. They can break through Focus if allowed, but do not override silent mode.
 
 Deploy the receiver before releasing the app. Each device refreshes its Expo token and Android row support when the app returns to the foreground. The iOS content extension displays one heading per unit when a grouped notification is expanded; it requires its own provisioning profile.
 

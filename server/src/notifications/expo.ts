@@ -1,5 +1,4 @@
 import type { PushSession } from "@/types/notifications/push-session";
-import { showsContent } from "@shared/event-filters";
 import type { Device } from "@/types/notifications/device";
 import {
   PushKind,
@@ -19,15 +18,16 @@ function message(
     priority: "high",
     ttl: Math.max(1, Math.ceil((expiresAt - Date.now()) / 1000)),
   };
+  const notification = {
+    ...base,
+    body,
+    sound: "default",
+    channelId: "pager-alerts",
+    interruptionLevel: "time-sensitive",
+    relevanceScore: 1,
+  };
   if (alert.kind === PushKind.DOWNTIME)
-    return {
-      ...base,
-      title: alert.title,
-      body,
-      sound: "default",
-      channelId: "pager-alerts",
-      data: { kind: alert.kind },
-    };
+    return { ...notification, title: alert.title, data: { kind: alert.kind } };
 
   const { disabledRegions, androidPagerRows } = device;
   const { eventId } = alert;
@@ -45,24 +45,13 @@ function message(
   if (androidPagerRows && visibleUnits > 1)
     return { ...base, data: { ...data, pagerTitle: title, pagerBody: body } };
 
-  const timeSensitive = showsContent(body, {
-    showTestEvents: false,
-    showVajaEvents: false,
-  });
   return {
-    ...base,
+    ...notification,
     title,
-    body,
     data,
-    channelId: "pager-alerts",
     tag: pagerSessionId,
     collapseId: pagerSessionId,
     ...(title.includes("\n") && { categoryId: "pager-units" }),
-    sound: "default",
-    ...(timeSensitive && {
-      interruptionLevel: "time-sensitive",
-      relevanceScore: 1,
-    }),
   };
 }
 
