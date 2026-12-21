@@ -38,22 +38,48 @@ export const UpdateDialog: FC = () => {
   return (
     <Dialog visible onClose={() => !busy && close()}>
       <View style={{ gap: theme.spacing.md }}>
-        <Typography variant="title">
-          {t("updateAvailable", { version: update.version })}
-        </Typography>
-        {!!update.notes && <Typography>{update.notes}</Typography>}
+        <View style={{ gap: theme.spacing.xs }}>
+          <Typography variant="titleSmall">
+            {t("updateAvailable", { version: update.version })}
+          </Typography>
+          {!!update.notes && (
+            <Typography variant="bodySmall" color={theme.colors.textSecondary}>
+              {update.notes}
+            </Typography>
+          )}
+        </View>
         {status === UpdateStatus.PERMISSION && (
-          <Typography>{t("updatePermission")}</Typography>
+          <Typography variant="bodySmall">{t("updatePermission")}</Typography>
         )}
         {status === UpdateStatus.FAILED && (
-          <Typography>{t("updateInstallFailed")}</Typography>
+          <Typography variant="bodySmall" color={theme.colors.danger}>
+            {t("updateInstallFailed")}
+          </Typography>
         )}
-        <Button disabled={busy} onPress={install}>
-          {busy ? t("updateDownloading") : t("updateInstall")}
-        </Button>
-        <Button variant="ghost" disabled={busy} onPress={close}>
-          {t("updateClose")}
-        </Button>
+        <View
+          style={{
+            flexDirection: "row",
+            flexWrap: "wrap",
+            gap: theme.spacing.sm,
+          }}
+        >
+          <Button
+            variant="ghost"
+            style={{ flexGrow: 1 }}
+            disabled={busy}
+            onPress={close}
+          >
+            {t("updateClose")}
+          </Button>
+          <Button
+            variant="outline"
+            style={{ flexGrow: 1 }}
+            disabled={busy}
+            onPress={install}
+          >
+            {busy ? t("updateDownloading") : t("updateInstall")}
+          </Button>
+        </View>
       </View>
     </Dialog>
   );
