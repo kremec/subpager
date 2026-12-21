@@ -85,22 +85,25 @@ A subsequent atomic migration restored the original event IDs `1–22` and remap
 
 ## Internal releases
 
-Push app changes to `main` to build Android and iOS and refresh the unlisted update feed. Before the first release:
+Push app changes to `main` to build Android and iOS and refresh both unlisted update files. Before the first release:
 
-1. Initialize [Expo Hosting](https://docs.expo.dev/eas/hosting/deployments-and-aliases/) **once** in this app directory. This project serves only the release file. Keep its URL unchanged for installed apps.
+1. Initialize [Expo Hosting](https://docs.expo.dev/eas/hosting/deployments-and-aliases/) **once** in this app directory. Each platform gets its own random URL. Keep both URLs unchanged for installed apps.
 
    ```sh
    domain="subpager-$(openssl rand -hex 5)"
-   file="$(openssl rand -hex 16).json"
+   android="android-$(openssl rand -hex 16).json"
+   ios="ios-$(openssl rand -hex 16).json"
    mkdir -p ".expo/$domain"
-   echo '{}' > ".expo/$domain/$file"
+   echo '{}' > ".expo/$domain/$android"
+   echo '{}' > ".expo/$domain/$ios"
    eas deploy --prod --dev-domain "$domain" --export-dir ".expo/$domain" &&
-     eas env:set production --name EXPO_PUBLIC_UPDATE_URL --visibility sensitive --value "https://$domain.expo.app/$file"
+     eas env:set production --name ANDROID_UPDATE_URL --visibility sensitive --value "https://$domain.expo.app/$android" &&
+     eas env:set production --name IOS_UPDATE_URL --visibility sensitive --value "https://$domain.expo.app/$ios"
    ```
 
 2. Connect GitHub in EAS (root: `app/`) and allow unauthenticated internal builds. Keep the existing Android keystore.
 3. Join the Apple Developer Program, run `eas device:create` for each iPhone, then `eas credentials:configure-build -p ios -e production` for `com.subbyte.subpager` and `eas credentials:configure-build -p android -e production`. Keep Firebase/FCM, configure the Apple push key and include the same devices in the separate `com.subbyte.subpager.pager-notification-content` profile.
-4. Share only the [EAS install link](https://docs.expo.dev/build/internal-distribution/) with friends. Anyone with the feed can download the APK and IPA (including device IDs), but only registered iPhones can install. Replacing a Play install clears local data and requires [new device approval](#firebase-setup).
+4. Share only the [EAS install link](https://docs.expo.dev/build/internal-distribution/) with friends. The APK contains only the Android update URL. Anyone with an iOS update or install link can download the IPA (including registered device IDs), but only registered iPhones can install it. Replacing a Play install clears local data and requires [new device approval](#firebase-setup).
 
 Use `X.Y.Z` and integer EAS build counters. For a new iPhone, run `eas device:create`, then `eas build:resign -p ios -e production` with all devices selected. Send the new install link to that friend. For annual renewal, refresh Ad Hoc profiles with `eas credentials -p ios`, rebuild and update before expiry. For lockfile-only changes or if [downloads expire](https://expo.dev/security), run `eas workflow:run .eas/workflows/release.yml` from a clean `main` checkout.
 

@@ -1,14 +1,14 @@
 import { $ } from "bun";
 import assert from "node:assert/strict";
 
-const { EXPO_TOKEN, ANDROID_ID, IOS_ID, EXPO_PUBLIC_UPDATE_URL } = process.env;
-const feed = new URL(EXPO_PUBLIC_UPDATE_URL);
-const domain = feed.hostname.split(".")[0];
+const { EXPO_TOKEN, ANDROID_ID, IOS_ID } = process.env;
+const feeds = {
+  android: new URL(process.env.ANDROID_UPDATE_URL),
+  ios: new URL(process.env.IOS_UPDATE_URL),
+};
+const domain = feeds.android.hostname.split(".")[0];
 const app = domain.split("-")[0];
-
-const current = await fetch(feed, { headers: { "Cache-Control": "no-cache" } });
-assert(current.ok, "Cannot read the current release");
-const previous = await current.json();
+assert(feeds.android.origin === feeds.ios.origin, "Mismatched feed hosts");
 
 const query = `query Release($android: ID!, $ios: ID!) {
   builds {
@@ -34,7 +34,16 @@ const version = android.appVersion;
 assert(/^\d+\.\d+\.\d+$/.test(version), "Invalid version");
 assert(version === ios.appVersion, "Mismatched versions");
 
-function artifact(os, url) {
+const dir = `.expo/${crypto.randomUUID()}`;
+
+async function stage(os, url) {
+  const feed = feeds[os];
+  assert(feed.pathname.startsWith(`/${os}-`), "Wrong platform update URL");
+  const current = await fetch(feed, {
+    headers: { "Cache-Control": "no-cache" },
+  });
+  assert(current.ok, "Cannot read the current release");
+  const previous = await current.json();
   const info = result.data.builds[os];
   const value = info.appBuildVersion;
   const build = Number(value);
@@ -43,19 +52,17 @@ function artifact(os, url) {
     /^\d+$/.test(value) && Number.isSafeInteger(build),
     "Expected integer build",
   );
-  assert(build > (previous[os]?.build ?? 0), "Build numbers must increase");
-  return { build, url };
+  assert(build > (previous.build ?? 0), "Build numbers must increase");
+  await Bun.write(
+    `${dir}${feed.pathname}`,
+    JSON.stringify({ version, build, url }),
+  );
 }
 
 const apk = android.artifacts?.buildUrl;
 const plist = `${expo}/v2/projects/${ios.app.id}/builds/${IOS_ID}/manifest.plist`;
-const release = {
-  version,
-  android: artifact("android", apk),
-  ios: artifact("ios", plist),
-};
 
-// Check both links without credentials before replacing the feed.
+// Check both links without credentials before publishing either file.
 assert(apk?.startsWith("https://expo.dev/"), "Invalid APK URL");
 const res = await fetch(apk, { headers: { Range: "bytes=0-3" } });
 await res.body?.cancel();
@@ -67,6 +74,5 @@ assert(
   "iOS manifest unavailable without login",
 );
 
-const dir = `.expo/${crypto.randomUUID()}`;
-await Bun.write(`${dir}${feed.pathname}`, JSON.stringify(release));
+await Promise.all([stage("android", apk), stage("ios", plist)]);
 await $`bunx eas-cli@28.5.0 deploy --prod --non-interactive --dev-domain ${domain} --export-dir ${dir}`;
