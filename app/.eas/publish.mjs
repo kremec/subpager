@@ -58,7 +58,7 @@ function artifact(os, url) {
   return { build, url };
 }
 
-const apk = android.artifacts.buildUrl;
+const apk = android.artifacts?.buildUrl;
 const plist = `${expo}/v2/projects/${ios.app.id}/builds/${IOS_ID}/manifest.plist`;
 const release = {
   version,
@@ -67,7 +67,7 @@ const release = {
 };
 
 // Check both links without credentials before replacing the feed.
-assert(apk.startsWith("https://expo.dev/"), "Invalid APK URL");
+assert(apk?.startsWith("https://expo.dev/"), "Invalid APK URL");
 const res = await fetch(apk, { headers: { Range: "bytes=0-3" } });
 await res.body?.cancel();
 const type = res.headers.get("content-type")?.toLowerCase();

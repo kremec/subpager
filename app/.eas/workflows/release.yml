@@ -16,17 +16,12 @@ on:
       - .easignore
       - "!**/*.md"
 
-concurrency:
-  group: release
-  queue: max
+concurrency: { group: release, queue: max }
 
 jobs:
   build_android:
-    name: Build Production Android
     type: build
-    params:
-      platform: android
-      profile: production
+    params: { platform: android, profile: production }
 
   build_ios:
     type: build

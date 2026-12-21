@@ -94,7 +94,7 @@ Push app changes to `main` to build Android and iOS and refresh the unlisted upd
 3. Join the Apple Developer Program, run `eas device:create` for each iPhone, then `eas credentials:configure-build -p ios -e production` for `com.subbyte.subpager` and `eas credentials:configure-build -p android -e production`. Keep Firebase/FCM, configure the Apple push key and include the same devices in the separate `com.subbyte.subpager.pager-notification-content` profile.
 4. Share only the [EAS install link](https://docs.expo.dev/build/internal-distribution/) with friends. Anyone with the feed can download the APK and IPA (including device IDs), but only registered iPhones can install. Replacing a Play install clears local data and requires [new device approval](#push-delivery).
 
-Use `X.Y.Z` and integer EAS build counters. For new phones or annual renewal, refresh Ad Hoc profiles with `eas credentials -p ios`, rebuild and update before expiry. If [downloads expire](https://expo.dev/security), run `eas workflow:run .eas/workflows/release.yml` from a clean `main` checkout.
+Use `X.Y.Z` and integer EAS build counters. For new phones or annual renewal, refresh Ad Hoc profiles with `eas credentials -p ios`, rebuild and update before expiry. For lockfile-only changes or if [downloads expire](https://expo.dev/security), run `eas workflow:run .eas/workflows/release.yml` from a clean `main` checkout.
 
 ## End-to-end acceptance checks
 
