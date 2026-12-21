@@ -41,7 +41,7 @@ jobs:
       IOS_VERSION: ${{ needs.ios.outputs.app_version }}
       ANDROID_BUILD: ${{ needs.android.outputs.app_build_version }}
       IOS_BUILD: ${{ needs.ios.outputs.app_build_version }}
-      RELEASE_NOTES: ${{ github.commit_message }}
+      RELEASE_NOTES: ${{ github.commit_message || '' }}
     steps:
       - uses: eas/checkout
       - uses: eas/download_build

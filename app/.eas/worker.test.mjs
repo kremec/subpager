@@ -36,7 +36,10 @@ test("private release checks and installer links are scoped to one asset", async
     expect((await send("/latest/android")).status).toBe(401);
     const android = await (await send("/latest/android", auth)).json();
     expect(android.build).toBe(15);
-    expect((await send(android.url)).headers.get("location")).toBe(
+    const redirect = await send(android.url);
+    expect(redirect.headers.get("cache-control")).toContain("no-store");
+    expect(redirect.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(redirect.headers.get("location")).toBe(
       "https://cdn.example.org/download",
     );
     expect((await send(android.url.replace("/12/", "/13/"))).status).toBe(403);
@@ -53,9 +56,17 @@ test("private release checks and installer links are scoped to one asset", async
       method: "POST",
       body: new URLSearchParams({ os: "ios", code: env.INVITES }),
     });
-    expect(await install.text()).toContain(
-      "itms-services://?action=download-manifest&url=",
+    const page = await install.text();
+    expect(page).toContain("itms-services://?action=download-manifest&url=");
+    expect(page).toContain(">Install 1.2.3</a>");
+    expect(
+      (await send("http://updates.example.org/latest/android", auth)).status,
+    ).toBe(400);
+    expect((await send("/", { method: "POST", body: "invalid" })).status).toBe(
+      400,
     );
+    globalThis.fetch = async () => new Response(null, { status: 302 });
+    expect((await send(android.url)).status).toBe(502);
     env.INVITES = "";
     expect((await send("/latest/android", auth)).ok).toBe(false);
   } finally {

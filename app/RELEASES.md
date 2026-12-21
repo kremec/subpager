@@ -44,6 +44,8 @@ Use a **separate private repository and Worker per app**; both source repos are 
    To test the full release from the intended commit, run
    `eas workflow:run .eas/workflows/release.yml` or release via `main`.
 
+Run `bun test ./.eas/worker.test.mjs` from the app directory to verify private links locally.
+
 ## Installation and maintenance
 
 - Share the Worker root URL and an individual invite code. Open it in Safari

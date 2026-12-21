@@ -51,6 +51,7 @@ export const AppUpdates: FC<AppUpdatesProps> = (props) => {
     setRelease(undefined);
   }
 
+  // Refresh the temporary link on Update. If the build changed, show its notes first.
   async function check() {
     const invite = savedInvite() || code.trim();
     setVisible(true);
@@ -62,23 +63,19 @@ export const AppUpdates: FC<AppUpdatesProps> = (props) => {
       const result = await checkForUpdate(invite);
       setCode("");
       setNeedsCode(result === "updateInvalidCode");
-      if (typeof result === "string") setMessage(t(result));
-      else setRelease(result);
+      if (typeof result === "string") {
+        setRelease(undefined);
+        setMessage(t(result));
+      } else if (release?.build !== result.build) {
+        setRelease(result);
+      } else if (await installUpdate(result.url)) {
+        close();
+      } else {
+        setMessage(t("updatePermission"));
+      }
     } catch {
       setNeedsCode(!savedInvite());
-      setMessage(t("updateCheckFailed"));
-    }
-    setBusy(false);
-  }
-
-  async function install(url: string) {
-    setMessage("");
-    setBusy(true);
-    try {
-      if (await installUpdate(url)) close();
-      else setMessage(t("updatePermission"));
-    } catch {
-      setMessage(t("updateInstallFailed"));
+      setMessage(t(release ? "updateInstallFailed" : "updateCheckFailed"));
       setRelease(undefined);
     }
     setBusy(false);
@@ -101,10 +98,7 @@ export const AppUpdates: FC<AppUpdatesProps> = (props) => {
         <View style={{ gap: theme.spacing.md }}>
           <Typography variant="title">
             {release
-              ? t("updateAvailable", {
-                  version: release.version,
-                  build: release.build,
-                })
+              ? t("updateAvailable", { version: release.version })
               : t("updateTitle")}
           </Typography>
           {needsCode && (
@@ -121,7 +115,7 @@ export const AppUpdates: FC<AppUpdatesProps> = (props) => {
           {!!release?.notes && <Typography>{release.notes}</Typography>}
           {!!message && <Typography>{message}</Typography>}
           {release && (
-            <Button disabled={busy} onPress={() => void install(release.url)}>
+            <Button disabled={busy} onPress={check}>
               {busy ? t("updateDownloading") : t("updateInstall")}
             </Button>
           )}

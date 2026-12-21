@@ -8,7 +8,7 @@
   "updateChecking": "Checking…",
   "updateCurrent": "You’re up to date.",
   "updateCheckFailed": "Couldn’t check for updates. Please try again.",
-  "updateAvailable": "Version %{version} (%{build}) is available",
+  "updateAvailable": "Version %{version} is available",
   "updateInstall": "Update",
   "updateDownloading": "Downloading…",
   "updateInstallFailed": "Couldn’t start the update. Check for updates again.",

@@ -49,20 +49,24 @@ if (latest) {
   }
 }
 
+const files = [
+  ["app.apk", Bun.file(process.argv[2])],
+  ["app.ipa", Bun.file(process.argv[3])],
+];
+for (const [name, file] of files) {
+  if (!file.size) throw new Error(`Missing or empty ${name}`);
+}
+
 // Keep both binaries hidden until both uploads succeed.
 const draft = await github(`${repo}/releases`, "POST", {
   tag_name: tag,
   draft: true,
-  body: RELEASE_NOTES?.trim() || tag,
+  body: RELEASE_NOTES?.trim() || "",
 });
-for (const [name, path] of [
-  ["app.apk", process.argv[2]],
-  ["app.ipa", process.argv[3]],
-]) {
+for (const [name, file] of files) {
   const url = draft.upload_url.split("{")[0];
-  const file = Bun.file(path);
   const asset = await github(`${url}?name=${name}`, "POST", file);
-  if (!file.size || asset.size !== file.size || asset.state !== "uploaded") {
+  if (asset.size !== file.size || asset.state !== "uploaded") {
     throw new Error(`Incomplete upload: ${name}`);
   }
 }

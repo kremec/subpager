@@ -50,7 +50,9 @@ async function ticket(env, path) {
 
 export default {
   async fetch(request, env) {
-    const { origin, pathname } = new URL(request.url);
+    const { origin, pathname, protocol } = new URL(request.url);
+    if (protocol !== "https:")
+      return new Response("HTTPS required", { status: 400 });
     const { APP, INVITES, RELEASE_REPO, RELEASE_TOKEN } = env;
     if (
       !["subpager", "subsocial"].includes(APP) ||
@@ -88,8 +90,12 @@ export default {
           build,
         );
       const file = await github("assets/" + id, "application/octet-stream");
-      if (file.status === 302)
-        return Response.redirect(file.headers.get("location"), 302);
+      const location = file.headers.get("location");
+      if (file.status === 302 && location?.startsWith("https://"))
+        return new Response(null, {
+          status: 302,
+          headers: { ...headers, Location: location },
+        });
       if (file.status !== 200)
         return new Response("Download unavailable", { status: 502 });
       return new Response(file.body, {
@@ -111,8 +117,10 @@ export default {
       );
     const form =
       pathname === "/" && request.method === "POST"
-        ? await request.formData()
+        ? await request.formData().catch(() => null)
         : null;
+    if (pathname === "/" && !form)
+      return new Response("Invalid form", { status: 400 });
     const os =
       form?.get("os") ?? pathname.match(/^\/latest\/(android|ios)$/)?.[1];
     if (os !== "ios" && os !== "android")
@@ -143,7 +151,7 @@ export default {
         : url;
       return page(
         APP,
-        `<a href="${href}">Install ${tag[1]} (${build})</a>
+        `<a href="${href}">Install ${tag[1]}</a>
         After installing, choose Check for updates in the app and enter your invite code once to enable update checks.`,
       );
     }
