@@ -38,21 +38,6 @@ const firebase =
       }
     : null;
 
-const platform = process.env.EAS_BUILD_PLATFORM;
-const updateUrl =
-  platform === "ios"
-    ? process.env.IOS_UPDATE_URL
-    : platform === "android"
-      ? process.env.ANDROID_UPDATE_URL
-      : undefined;
-
-if (process.env.EAS_BUILD_PROFILE === "production") {
-  const feed =
-    /^https:\/\/subpager-[a-z0-9]+\.expo\.app\/(android|ios)-[a-f0-9]{32}\.json$/;
-  if (!updateUrl || feed.exec(updateUrl)?.[1] !== platform)
-    throw new Error("Invalid platform update URL");
-}
-
 export default {
   name: IS_DEV ? "subpager (DEV)" : "subpager",
   slug: "subpager",
@@ -104,5 +89,5 @@ export default {
     typedRoutes: true,
     reactCompiler: true,
   },
-  extra: { eas: { projectId }, firebase, updateUrl },
+  extra: { eas: { projectId }, firebase },
 };

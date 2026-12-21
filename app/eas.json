@@ -1,6 +1,6 @@
 {
   "cli": {
-    "version": ">= 21.0.1",
+    "version": ">= 18.11.0",
     "appVersionSource": "remote"
   },
   "build": {
@@ -19,7 +19,10 @@
     },
     "production": {
       "extends": "preview",
-      "autoIncrement": true
+      "autoIncrement": true,
+      "env": {
+        "EXPO_PUBLIC_UPDATE_URL": "https://github.com/kremec/subpager/releases/latest/download/update.json"
+      }
     }
   }
 }

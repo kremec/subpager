@@ -5,13 +5,17 @@ import Constants from "expo-constants";
 
 import { z } from "zod";
 
-export const updateUrl: string | undefined =
-  Constants.expoConfig?.extra?.updateUrl;
+export const updateUrl = process.env.EXPO_PUBLIC_UPDATE_URL;
+
+const artifact = z.object({
+  build: z.int().positive(),
+  url: z.url({ protocol: /^https$/ }),
+});
 
 const feed = z.object({
   version: z.string().regex(/^\d+\.\d+\.\d+$/),
-  build: z.int().positive(),
-  url: z.url({ protocol: /^https$/ }),
+  android: artifact,
+  ios: artifact,
 });
 
 interface ApkInstaller {
@@ -34,22 +38,19 @@ export async function checkForUpdate(): Promise<Release | undefined> {
     signal: AbortSignal.timeout(15000),
   });
   if (!res.ok) throw new Error();
-  const { version, build, url } = feed.parse(await res.json());
+  const { version, android, ios } = feed.parse(await res.json());
   if (check !== latestCheck) throw new Error("Superseded update check");
 
   if (Platform.OS === "android") {
     const apk = requireNativeModule<ApkInstaller>("ApkInstaller");
-    if (build > apk.buildNumber)
-      return { version, install: () => apk.install(url) };
+    if (android.build > apk.buildNumber)
+      return { version, install: () => apk.install(android.url) };
     return;
   }
 
   const installed = Number(Constants.platform?.ios?.buildNumber);
   if (!installed) throw new Error();
-  if (build <= installed) return;
-  const installUrl = `itms-services://?action=download-manifest&url=${encodeURIComponent(url)}`;
-  return {
-    version,
-    install: () => Linking.openURL(installUrl).then(() => true),
-  };
+  if (ios.build <= installed) return;
+  const url = `itms-services://?action=download-manifest&url=${encodeURIComponent(ios.url)}`;
+  return { version, install: () => Linking.openURL(url).then(() => true) };
 }
