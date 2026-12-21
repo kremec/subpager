@@ -28,8 +28,8 @@ export const UpdateDialog: FC = () => {
     setStatus(UpdateStatus.INSTALLING);
     void installUpdate(update.url).then(
       (started) => {
-        if (started) close();
-        else setStatus(UpdateStatus.PERMISSION);
+        if (started) return close();
+        setStatus(UpdateStatus.PERMISSION);
       },
       () => setStatus(UpdateStatus.FAILED),
     );
