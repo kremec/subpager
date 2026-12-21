@@ -85,6 +85,8 @@ A subsequent atomic migration restored the original event IDs `1–22` and remap
 
 ## Internal releases
 
+Put optional, plain-text release notes in the body of the `feat: vX.Y.Z` version commit. The same text appears on GitHub and in the update dialog. Leave the body empty for a version-only prompt.
+
 Push app changes to `main` to build Android and iOS with EAS. GitHub Releases hosts only `update.json`, with the version, build numbers and EAS links. Anyone can use these links to download the APK and IPA, including the registered device IDs in the IPA. Only registered iPhones can install it.
 
 1. Create a [fine-grained GitHub token](https://github.com/settings/personal-access-tokens/new) scoped to the release repositories with **Contents: Read and write**. Save it as `RELEASE_TOKEN` (Secret) in each EAS project's **preview** environment. Only the publish job uses it. Renew it before expiry.

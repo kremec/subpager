@@ -21,6 +21,7 @@ const artifactSchema = z.object({
 });
 const releaseSchema = z.object({
   version: z.string().regex(/^\d+\.\d+\.\d+$/),
+  notes: z.string().trim().catch(""),
   android: artifactSchema,
   ios: artifactSchema,
 });
@@ -40,7 +41,7 @@ async function checkForUpdate() {
   const release = releaseSchema.parse(await response.json());
   const { build, url } = isIOS ? release.ios : release.android;
   if (build <= installedBuild) return;
-  return { version: release.version, url };
+  return { version: release.version, notes: release.notes, url };
 }
 
 export const availableUpdate = checkForUpdate().catch(() => undefined);
