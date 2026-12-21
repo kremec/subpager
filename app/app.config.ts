@@ -52,9 +52,6 @@ export default {
     bundleIdentifier: appId,
     entitlements: {
       "com.apple.developer.usernotifications.time-sensitive": true,
-      ...(process.env.IOS_CRITICAL_ALERTS === "1" && {
-        "com.apple.developer.usernotifications.critical-alerts": true,
-      }),
     },
     infoPlist: {
       NSUserNotificationUsageDescription:
