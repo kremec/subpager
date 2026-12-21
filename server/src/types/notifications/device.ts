@@ -9,8 +9,6 @@ export const deviceSchema = z.object({
   showVajaEvents: z.boolean().optional(),
   maintainer: z.boolean().catch(false),
   androidPagerRows: z.boolean().catch(false),
-  // Older iOS builds can still register "critical".
-  iosPagerAlerts: z.enum(["time-sensitive", "critical"]).nullable().catch(null),
 });
 
 export type Device = z.infer<typeof deviceSchema>;

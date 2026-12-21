@@ -27,6 +27,5 @@ export async function getPushRegistration(
     expoPushToken: token.data,
     androidPagerRows:
       android && requireOptionalNativeModule("PagerNotifications") !== null,
-    iosPagerAlerts: permission.ios ? "time-sensitive" : null,
   };
 }

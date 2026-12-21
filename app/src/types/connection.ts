@@ -5,7 +5,6 @@ import { preferencesSchema } from "@/types/settings";
 export const registrationSchema = z.object({
   expoPushToken: z.string().nullable().catch(null),
   androidPagerRows: z.boolean().catch(false),
-  iosPagerAlerts: z.literal("time-sensitive").nullable().catch(null),
 });
 
 export type PushRegistration = z.infer<typeof registrationSchema>;

@@ -33,7 +33,7 @@ Deploy rules and indexes from the repository root after signing into the Firebas
 bunx firebase-tools deploy --only firestore --project subpager-subbyte
 ```
 
-`firestore.rules` permits a device to read its own approval. Only approved devices can read events and linked reports or register their own Expo token. Clients can update their own push token, the `androidPagerRows` and `iosPagerAlerts` capabilities, `disabledRegions` and the boolean `showTestEvents` and `showVajaEvents` preferences; they cannot change approval or labels, write events or access the private RIC catalog or jobs. All dispatch regions (ReCO) are enabled by default, including Unassigned for units without a known region. Disabling a region hides its unit rows in the feed, search, shared text and notification titles. Calls with no selected units disappear. The two content switches apply across all selected regions and default to enabled. Disabling one hides events whose text contains `test` or `vaja`, respectively, without regard to case, and excludes the device from matching push notifications, including queued sends. Confirmed preferences are cached for offline history. The receiver uses the official Firebase Admin SDK with a private service account. See the receiver README for configuration.
+`firestore.rules` permits a device to read its own approval. Only approved devices can read events and linked reports or register their own Expo token. Clients can update their own push token, `androidPagerRows`, `disabledRegions` and the boolean `showTestEvents` and `showVajaEvents` preferences; they cannot change approval or labels, write events or access the private RIC catalog or jobs. All dispatch regions (ReCO) are enabled by default, including Unassigned for units without a known region. Disabling a region hides its unit rows in the feed, search, shared text and notification titles. Calls with no selected units disappear. The two content switches apply across all selected regions and default to enabled. Disabling one hides events whose text contains `test` or `vaja`, respectively, without regard to case, and excludes the device from matching push notifications, including queued sends. Confirmed preferences are cached for offline history. The receiver uses the official Firebase Admin SDK with a private service account. See the receiver README for configuration.
 
 The app creates an anonymous account and displays its ID in onboarding and settings. Run these commands from `../server/`:
 
@@ -73,7 +73,7 @@ Firebase Cloud Messaging remains the Android push transport. Keep `google-servic
 
 iOS requests standard notification permission. Real pager calls use Time Sensitive notifications with the default sound. They can break through Focus if allowed, but do not override silent mode. TEST, VAJA and receiver status notifications use ordinary alerts.
 
-Deploy the updated Firestore rules before releasing the app. Each device registers its supported delivery mode with its Expo token and refreshes it when the app returns to the foreground. The iOS content extension displays one heading per unit when a grouped notification is expanded; it requires its own provisioning profile.
+Deploy the receiver before releasing the app. Each device refreshes its Expo token and Android row support when the app returns to the foreground. The iOS content extension displays one heading per unit when a grouped notification is expanded; it requires its own provisioning profile.
 
 ## Migration and rollback
 

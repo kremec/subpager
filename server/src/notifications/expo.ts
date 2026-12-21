@@ -29,7 +29,7 @@ function message(
       data: { kind: alert.kind },
     };
 
-  const { disabledRegions, androidPagerRows, iosPagerAlerts } = device;
+  const { disabledRegions, androidPagerRows } = device;
   const { eventId } = alert;
   const session = latest ?? alert.session;
   const rows = session.title
@@ -45,12 +45,10 @@ function message(
   if (androidPagerRows && visibleUnits > 1)
     return { ...base, data: { ...data, pagerTitle: title, pagerBody: body } };
 
-  const timeSensitive =
-    iosPagerAlerts &&
-    showsContent(body, {
-      showTestEvents: false,
-      showVajaEvents: false,
-    });
+  const timeSensitive = showsContent(body, {
+    showTestEvents: false,
+    showVajaEvents: false,
+  });
   return {
     ...base,
     title,
