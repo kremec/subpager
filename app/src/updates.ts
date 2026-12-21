@@ -33,7 +33,9 @@ let latestCheck = 0;
 export async function checkForUpdate(): Promise<Release | undefined> {
   if (!updateUrl) return;
   const check = ++latestCheck;
-  const res = await fetch(updateUrl, { signal: AbortSignal.timeout(15000) });
+  const res = await fetch(`${updateUrl}?t=${Date.now()}`, {
+    signal: AbortSignal.timeout(15000),
+  });
   if (!res.ok) throw new Error();
   const { version, android, ios } = feed.parse(await res.json());
   if (check !== latestCheck) throw new Error("Superseded update check");

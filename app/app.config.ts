@@ -39,8 +39,7 @@ const firebase =
     : null;
 
 if (process.env.EAS_BUILD_PROFILE === "production") {
-  const feed =
-    /^https:\/\/gist\.githubusercontent\.com\/[\w-]+\/[a-f0-9]{32}\/raw\/subpager\.json$/;
+  const feed = /^https:\/\/subpager-[a-z0-9]+\.expo\.app\/[a-f0-9]{32}\.json$/;
   if (!feed.test(process.env.EXPO_PUBLIC_UPDATE_URL ?? ""))
     throw new Error("Invalid EXPO_PUBLIC_UPDATE_URL");
 }

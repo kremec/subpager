@@ -29,10 +29,11 @@ jobs:
 
   publish:
     needs: [build_android, build_ios]
-    environment: preview
+    environment: production
     env:
       ANDROID_ID: ${{ needs.build_android.outputs.build_id }}
       IOS_ID: ${{ needs.build_ios.outputs.build_id }}
     steps:
       - uses: eas/checkout
+      - uses: eas/install_node_modules
       - run: bun .eas/publish.mjs

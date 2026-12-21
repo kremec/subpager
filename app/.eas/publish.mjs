@@ -1,31 +1,14 @@
+import { $ } from "bun";
 import assert from "node:assert/strict";
 
-const { EXPO_TOKEN, GIST_TOKEN, ANDROID_ID, IOS_ID } = process.env;
-const match = process.env.EXPO_PUBLIC_UPDATE_URL?.match(
-  /^https:\/\/gist\.githubusercontent\.com\/([\w-]+)\/([a-f0-9]{32})\/raw\/([\w-]+)\.json$/,
-);
-assert(match && EXPO_TOKEN && GIST_TOKEN, "Missing release configuration");
-const [, owner, id, app] = match;
-const gist = `https://api.github.com/gists/${id}`;
-const filename = `${app}.json`;
+const { EXPO_TOKEN, ANDROID_ID, IOS_ID, EXPO_PUBLIC_UPDATE_URL } = process.env;
+const feed = new URL(EXPO_PUBLIC_UPDATE_URL);
+const domain = feed.hostname.split(".")[0];
+const app = domain.split("-")[0];
 
-async function request(url, token, method = "GET", data) {
-  const res = await fetch(url, {
-    method,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(data),
-  });
-  assert(res.ok, `Release API: HTTP ${res.status}`);
-  return res.json();
-}
-
-const current = await request(gist, GIST_TOKEN);
-assert(current.public === false, "Expected an unlisted gist");
-assert(current.owner.login === owner && current.files[filename], "Wrong gist");
-const previous = JSON.parse(current.files[filename].content);
+const current = await fetch(feed, { headers: { "Cache-Control": "no-cache" } });
+assert(current.ok, "Cannot read the current release");
+const previous = await current.json();
 
 const query = `query Release($android: ID!, $ios: ID!) {
   builds {
@@ -35,10 +18,16 @@ const query = `query Release($android: ID!, $ios: ID!) {
 }`;
 const variables = { android: ANDROID_ID, ios: IOS_ID };
 const expo = "https://api.expo.dev";
-const result = await request(`${expo}/graphql`, EXPO_TOKEN, "POST", {
-  query,
-  variables,
+const response = await fetch(`${expo}/graphql`, {
+  method: "POST",
+  headers: {
+    Authorization: `Bearer ${EXPO_TOKEN}`,
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify({ query, variables }),
 });
+assert(response.ok, "Expo API unavailable");
+const result = await response.json();
 assert(!result.errors, "Could not read Expo builds");
 const { android, ios } = result.data.builds;
 const version = android.appVersion;
@@ -78,5 +67,6 @@ assert(
   "iOS manifest unavailable without login",
 );
 
-const files = { [filename]: { content: JSON.stringify(release) } };
-await request(gist, GIST_TOKEN, "PATCH", { files });
+const dir = `.expo/${crypto.randomUUID()}`;
+await Bun.write(`${dir}${feed.pathname}`, JSON.stringify(release));
+await $`bunx eas-cli@28.5.0 deploy --prod --non-interactive --dev-domain ${domain} --export-dir ${dir}`;
