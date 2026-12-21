@@ -71,7 +71,7 @@ The receiver sends through Expo, stores tickets, checks delayed receipts and con
 
 Firebase Cloud Messaging remains the Android push transport. Keep `google-services.json` and the EAS FCM v1 credential. Android packages remain `com.subbyte.subpager` and `com.subbyte.subpager.dev`. iOS needs Apple signing and APNs credentials. Notification taps open the feed.
 
-iOS pager calls use Time Sensitive notifications. To enable Critical Alerts, first obtain [Apple’s entitlement](https://developer.apple.com/documentation/usernotifications/unauthorizationoptions/criticalalert) for the app ID, then set `IOS_CRITICAL_ALERTS=1` in the build environment and rebuild with the updated signing profile. The app asks for standard notification permission first. Declining Critical Alerts keeps Time Sensitive delivery. TEST, VAJA and receiver status notifications use ordinary alerts.
+iOS requests standard notification permission. Real pager calls use Time Sensitive notifications with the default sound. They can break through Focus if allowed, but do not override silent mode. TEST, VAJA and receiver status notifications use ordinary alerts.
 
 Deploy the updated Firestore rules before releasing the app. Each device registers its supported delivery mode with its Expo token and refreshes it when the app returns to the foreground. The iOS content extension displays one heading per unit when a grouped notification is expanded; it requires its own provisioning profile.
 

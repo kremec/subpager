@@ -28,7 +28,6 @@ export function clearNotifications() {
 
 export function startNotificationLifecycle(uid: string) {
   let active = true;
-  let requestCritical = true;
   let synchronization = Promise.resolve();
   const { hasAccess } = useConnectionStore.getState();
   const current = () => active && hasAccess(uid);
@@ -42,9 +41,8 @@ export function startNotificationLifecycle(uid: string) {
 
   async function synchronize(devicePushToken?: Notifications.DevicePushToken) {
     if (!current()) return;
-    const next = await getPushRegistration(requestCritical, devicePushToken);
+    const next = await getPushRegistration(devicePushToken);
     if (!current()) return;
-    if (next.expoPushToken) requestCritical = false;
     if (shallow(useConnectionStore.getState().registration, next)) return;
 
     await registerDevice(uid, next);

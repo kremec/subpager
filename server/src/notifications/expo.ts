@@ -1,6 +1,6 @@
 import type { PushSession } from "@/types/notifications/push-session";
 import { showsContent } from "@shared/event-filters";
-import { IosPagerAlerts, type Device } from "@/types/notifications/device";
+import type { Device } from "@/types/notifications/device";
 import {
   PushKind,
   type PushNotification,
@@ -45,12 +45,12 @@ function message(
   if (androidPagerRows && visibleUnits > 1)
     return { ...base, data: { ...data, pagerTitle: title, pagerBody: body } };
 
-  const level = showsContent(body, {
-    showTestEvents: false,
-    showVajaEvents: false,
-  })
-    ? iosPagerAlerts
-    : null;
+  const timeSensitive =
+    iosPagerAlerts &&
+    showsContent(body, {
+      showTestEvents: false,
+      showVajaEvents: false,
+    });
   return {
     ...base,
     title,
@@ -60,9 +60,11 @@ function message(
     tag: pagerSessionId,
     collapseId: pagerSessionId,
     ...(title.includes("\n") && { categoryId: "pager-units" }),
-    // iOS supplies the default critical sound when none is specified.
-    ...(level !== IosPagerAlerts.CRITICAL && { sound: "default" }),
-    ...(level && { interruptionLevel: level, relevanceScore: 1 }),
+    sound: "default",
+    ...(timeSensitive && {
+      interruptionLevel: "time-sensitive",
+      relevanceScore: 1,
+    }),
   };
 }
 

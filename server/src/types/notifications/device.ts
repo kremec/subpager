@@ -1,11 +1,6 @@
 import { regions } from "@shared/event-filters";
 import { z } from "zod";
 
-export enum IosPagerAlerts {
-  CRITICAL = "critical",
-  TIME_SENSITIVE = "time-sensitive",
-}
-
 export const deviceSchema = z.object({
   approved: z.literal(true),
   expoPushToken: z.string().min(1),
@@ -14,7 +9,8 @@ export const deviceSchema = z.object({
   showVajaEvents: z.boolean().optional(),
   maintainer: z.boolean().catch(false),
   androidPagerRows: z.boolean().catch(false),
-  iosPagerAlerts: z.enum(IosPagerAlerts).nullable().catch(null),
+  // Older iOS builds can still register "critical".
+  iosPagerAlerts: z.enum(["time-sensitive", "critical"]).nullable().catch(null),
 });
 
 export type Device = z.infer<typeof deviceSchema>;
