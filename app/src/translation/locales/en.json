@@ -1,6 +1,12 @@
 {
   "appName": "subpager",
   "loading": "Loading…",
+  "updateAvailable": "Version %{version} is available",
+  "updateInstall": "Update",
+  "updateDownloading": "Downloading…",
+  "updateInstallFailed": "Couldn’t start the update. Please try again.",
+  "updatePermission": "Allow installs from this app in Settings, then tap Update again.",
+  "updateClose": "Close",
   "back": "Back",
   "onboardingTitle": "Connect your device",
   "onboardingDescription": "Share your device ID; approval opens the feed automatically.",

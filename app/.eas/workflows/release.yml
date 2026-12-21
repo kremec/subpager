@@ -1,4 +1,4 @@
-name: Production Android Release
+name: Internal release
 
 defaults:
   tools:
@@ -16,18 +16,23 @@ on:
       - .easignore
       - "!**/*.md"
 
+concurrency: { group: release, queue: max }
+
 jobs:
   build_android:
-    name: Build Production Android
     type: build
-    params:
-      platform: android
-      profile: production
+    params: { platform: android, profile: production }
 
-  submit_android:
-    name: Submit Production Android
-    type: submit
-    needs: [build_android]
-    params:
-      build_id: ${{ needs.build_android.outputs.build_id }}
-      profile: production
+  build_ios:
+    type: build
+    params: { platform: ios, profile: production }
+
+  publish:
+    needs: [build_android, build_ios]
+    environment: preview
+    env:
+      ANDROID_ID: ${{ needs.build_android.outputs.build_id }}
+      IOS_ID: ${{ needs.build_ios.outputs.build_id }}
+    steps:
+      - uses: eas/checkout
+      - run: bun .eas/publish.mjs

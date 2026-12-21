@@ -11,8 +11,7 @@
     "run:staging:ios": "APP_VARIANT=development expo run:ios",
     "run:prod:ios": "expo run:ios",
     "eas:build:local": "eas build --platform android --profile preview --local",
-    "eas:build": "eas build --platform android",
-    "eas:submit": "eas submit --platform android",
+    "eas:build": "eas build --platform all --profile production",
     "analyze": "EXPO_ATLAS=true bun expo export --platform android && bunx expo-atlas .expo/atlas.jsonl"
   },
   "dependencies": {
@@ -27,6 +26,7 @@
     "expo-clipboard": "~58.0.4",
     "expo-constants": "~58.0.16",
     "expo-dev-client": "~58.0.23",
+    "expo-file-system": "~58.0.18",
     "expo-linking": "~58.0.17",
     "expo-localization": "~58.0.5",
     "expo-notifications": "~58.1.12",
@@ -34,7 +34,6 @@
     "expo-splash-screen": "~58.0.15",
     "expo-sqlite": "~58.0.19",
     "expo-system-ui": "~58.0.7",
-    "expo-updates": "~58.0.24",
     "firebase": "^13.5.0",
     "i18n-js": "^4.5.4",
     "make-plural": "^8.2.0",

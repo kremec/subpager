@@ -37,19 +37,9 @@ bunx firebase-tools deploy --only firestore --project subpager-subbyte
 
 This command affects live access and indexes. Changing repository files alone does not deploy them.
 
-## Android releases
+## Internal releases
 
-The existing EAS project remains `@subbyte/subpager`. Its GitHub connection uses `kremec/subpager` with `app` as the base directory. `app/eas.json` and `app/.eas/workflows/release.yml` stay beside the Expo app.
-
-Pushes to `main` that change `app/`, `shared/`, or root build configuration trigger a production Android AAB build, followed by submission of that exact build to Google Play internal testing. Server-only and documentation-only changes do not trigger releases. The shared `bun.lock` is used during builds but does not trigger them; release app dependency updates that only change the lockfile manually. The receiver deploys only when you run `bun run server:deploy`. Use `develop` for ongoing work.
-
-Run manual EAS commands from `app/`:
-
-```sh
-cd app
-bun run eas:build
-bun run eas:submit
-```
+[Internal Android and iOS releases](app/README.md#internal-releases) run on app changes to `main`. Keep the EAS GitHub connection rooted at `app/`. The receiver deploys separately.
 
 The root `.easignore` excludes the receiver directory from build uploads except for its workspace manifest. The public Firebase client configuration comes from the existing EAS file variable or ignored `app/google-services.json` for local uploads.
 

@@ -42,8 +42,6 @@ export default {
   name: IS_DEV ? "subpager (DEV)" : "subpager",
   slug: "subpager",
   version: "0.1.1",
-  runtimeVersion: { policy: "fingerprint" },
-  updates: { url: `https://u.expo.dev/${projectId}` },
   orientation: "portrait",
   icon: "./assets/icon.png",
   scheme: "subpager",
@@ -60,6 +58,7 @@ export default {
   },
   android: {
     package: appId,
+    permissions: ["android.permission.REQUEST_INSTALL_PACKAGES"],
     googleServicesFile,
     predictiveBackGestureEnabled: false,
     blockedPermissions: [
@@ -85,6 +84,10 @@ export default {
     ],
     ["expo-dev-client", { addGeneratedScheme: IS_DEV }],
   ],
-  experiments: { typedRoutes: true, reactCompiler: true },
+  experiments: {
+    inlineModules: { watchedDirectories: ["src/modules"] },
+    typedRoutes: true,
+    reactCompiler: true,
+  },
   extra: { eas: { projectId }, firebase },
 };
