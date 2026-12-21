@@ -45,6 +45,7 @@ export const AppUpdates: FC<AppUpdatesProps> = (props) => {
   }
 
   async function check() {
+    if (busy) return;
     setVisible(true);
     setBusy(true);
     setMessage("");
@@ -71,7 +72,7 @@ export const AppUpdates: FC<AppUpdatesProps> = (props) => {
   return (
     <Fragment>
       {!automatic && (
-        <Button variant="outline" onPress={check}>
+        <Button variant="outline" disabled={busy} onPress={check}>
           {t("updateCheck")}
         </Button>
       )}
@@ -87,7 +88,6 @@ export const AppUpdates: FC<AppUpdatesProps> = (props) => {
               ? t("updateAvailable", { version: release.version })
               : t("updateTitle")}
           </Typography>
-          {!!release?.notes && <Typography>{release.notes}</Typography>}
           {!!message && <Typography>{message}</Typography>}
           <Button disabled={busy} onPress={check}>
             {busy ? progress : action}

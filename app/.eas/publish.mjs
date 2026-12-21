@@ -1,11 +1,5 @@
-const {
-  EXPO_TOKEN,
-  GIST_TOKEN,
-  EXPO_PUBLIC_UPDATE_URL,
-  ANDROID_ID,
-  IOS_ID,
-  RELEASE_NOTES,
-} = process.env;
+const { EXPO_TOKEN, GIST_TOKEN, EXPO_PUBLIC_UPDATE_URL, ANDROID_ID, IOS_ID } =
+  process.env;
 const match = EXPO_PUBLIC_UPDATE_URL?.match(
   /^https:\/\/gist\.githubusercontent\.com\/([\w-]+)\/([a-f0-9]{32})\/raw\/([\w-]+)\.json$/,
 );
@@ -52,8 +46,9 @@ const response = await fetch("https://api.expo.dev/graphql", {
     variables: { android: ANDROID_ID, ios: IOS_ID },
   }),
 });
+if (!response.ok) throw new Error("Expo HTTP " + response.status);
 const { data, errors } = await response.json();
-if (!response.ok || errors) throw new Error("Could not read Expo builds");
+if (errors) throw new Error("Could not read Expo builds");
 const { android, ios } = data.builds;
 const version = android.appVersion;
 if (
@@ -65,15 +60,20 @@ if (
 )
   throw new Error("Invalid or mismatched builds");
 
+function buildNumber(value) {
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)))
+    throw new Error("Use integer build numbers in EAS");
+  return Number(value);
+}
+
 const release = {
   version,
-  notes: RELEASE_NOTES?.trim() || "",
   android: {
-    build: Number(android.appBuildVersion),
+    build: buildNumber(android.appBuildVersion),
     url: android.artifacts.buildUrl,
   },
   ios: {
-    build: Number(ios.appBuildVersion),
+    build: buildNumber(ios.appBuildVersion),
     url: `https://api.expo.dev/v2/projects/${ios.app.id}/builds/${IOS_ID}/manifest.plist`,
   },
 };
@@ -81,4 +81,15 @@ for (const os of ["android", "ios"]) {
   if (!(release[os].build > (previous[os]?.build ?? 0)))
     throw new Error("Both build numbers must increase");
 }
+// Verify the same unauthenticated requests the installers will make.
+const apk = await fetch(release.android.url, {
+  headers: { Range: "bytes=0-3" },
+});
+await apk.body?.cancel();
+if (!apk.ok || apk.headers.get("content-type")?.includes("text/html"))
+  throw new Error("APK unavailable without login");
+const manifest = await fetch(release.ios.url);
+if (!manifest.ok || !(await manifest.text()).includes("<plist"))
+  throw new Error("iOS manifest unavailable without login");
+
 await gist({ [filename]: { content: JSON.stringify(release) } });

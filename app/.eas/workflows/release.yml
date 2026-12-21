@@ -39,7 +39,6 @@ jobs:
     env:
       ANDROID_ID: ${{ needs.android.outputs.build_id }}
       IOS_ID: ${{ needs.ios.outputs.build_id }}
-      RELEASE_NOTES: ${{ github.commit_message || '' }}
     steps:
       - uses: eas/checkout
       - run: bun .eas/publish.mjs

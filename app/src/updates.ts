@@ -14,13 +14,11 @@ const buildSchema = z.object({
 });
 const releaseSchema = z.object({
   version: z.string().regex(/^\d+\.\d+\.\d+$/),
-  notes: z.string(),
   android: buildSchema,
   ios: buildSchema,
 });
 export interface Release {
   version: string;
-  notes: string;
   url: string;
 }
 
@@ -43,17 +41,15 @@ export async function checkForUpdate(): Promise<Release | undefined> {
     signal: AbortSignal.timeout(15000),
   });
   if (!response.ok) throw new Error();
-  const { version, notes, android, ios } = releaseSchema.parse(
-    await response.json(),
-  );
-  if (check !== latestCheck) return;
+  const { version, android, ios } = releaseSchema.parse(await response.json());
+  if (check !== latestCheck) throw new Error("Superseded update check");
   const latest = Platform.OS === "android" ? android : ios;
   const installed =
     Platform.OS === "android"
       ? installer().buildNumber
       : Number(Constants.platform?.ios?.buildNumber);
   if (!installed) throw new Error();
-  if (latest.build > installed) return { version, notes, url: latest.url };
+  if (latest.build > installed) return { version, url: latest.url };
 }
 
 export async function installUpdate(url: string) {

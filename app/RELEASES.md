@@ -8,7 +8,7 @@ or when you tap **Check for updates**. The OS confirms installation.
 
 1. Create a [secret gist](https://gist.github.com/) named `subpager.json`
    containing `{}`. Keep it unlisted. Set these [EAS project variables](https://docs.expo.dev/eas/environment-variables/):
-   - **production and preview**: one `EXPO_PUBLIC_UPDATE_URL` set to
+   - **production and preview**: one `EXPO_PUBLIC_UPDATE_URL` (sensitive) set to
      `https://gist.githubusercontent.com/OWNER/GIST_ID/raw/subpager.json`
      (no revision hash). Keep it stable across releases.
    - **preview only**: `GIST_TOKEN` (secret), a GitHub token with Gists read/write.
@@ -24,7 +24,8 @@ or when you tap **Check for updates**. The OS confirms installation.
    eas credentials:configure-build -p android -e production
    ```
 
-3. Run `bun run eas:build` for an install test before releasing. Send friends
+3. Use `bun run eas:build` to test installation. Update checks need the first
+   successful workflow run. After that, send friends
    the platform's **EAS build link**. Share the registration link only with
    new iPhone testers. [Unlisted links](https://docs.expo.dev/build/internal-distribution/)
    can be forwarded. Anyone with the feed can download both files, including
@@ -33,9 +34,10 @@ or when you tap **Check for updates**. The OS confirms installation.
 
 ## Maintenance
 
-- Use `X.Y.Z` in `app.config.ts` and a user-facing release commit message.
-  EAS increments build numbers, so same-version rebuilds work. Rerun the
-  full workflow for a fresh build if an [Expo download expires](https://expo.dev/security).
+- Use `X.Y.Z` in `app.config.ts` and whole numbers for both EAS build counters.
+  EAS increments them even for same-version rebuilds. [Expo keeps artifacts](https://expo.dev/security)
+  for up to 90 days. If a download expires, run
+  `eas workflow:run .eas/workflows/release.yml` from a clean checkout of `main`.
   On Android, allow installs from this app if prompted and tap Update again.
 - Add an iPhone with `eas device:create`, then refresh the profile in
   `eas credentials -p ios` before rebuilding. CI reuses the approved list.

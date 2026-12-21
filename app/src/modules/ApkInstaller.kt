@@ -42,10 +42,13 @@ class ApkInstaller : Module() {
           connection.readTimeout = 60_000
           check(connection.responseCode == 200)
           connection.inputStream.use { input -> apk.outputStream().use { input.copyTo(it) } }
+          check(manager.getPackageArchiveInfo(apk.path, 0)?.packageName == id)
+        } catch (error: Exception) {
+          apk.delete()
+          throw error
         } finally {
           connection.disconnect()
         }
-        check(manager.getPackageArchiveInfo(apk.path, 0)?.packageName == id)
       }
 
       val uri = FileProvider.getUriForFile(context, "$id.FileSystemFileProvider", apk)
