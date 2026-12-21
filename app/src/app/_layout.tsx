@@ -1,4 +1,4 @@
-import { type FC, Fragment } from "react";
+import { type FC, Fragment, Suspense } from "react";
 
 import { AppRoot } from "@/components/app-root";
 import { AppStatusBar } from "@/components/app-status-bar";
@@ -9,7 +9,9 @@ const RootLayout: FC = () => {
     <Fragment>
       <AppStatusBar />
       <AppRoot />
-      <UpdateDialog />
+      <Suspense fallback={null}>
+        <UpdateDialog />
+      </Suspense>
     </Fragment>
   );
 };

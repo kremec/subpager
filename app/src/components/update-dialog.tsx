@@ -1,4 +1,4 @@
-import { type FC, useEffect, useState } from "react";
+import { type FC, use, useState } from "react";
 import { View } from "react-native";
 
 import { Button } from "@/components/ui/button";
@@ -6,45 +6,49 @@ import { Dialog } from "@/components/ui/dialog";
 import { Typography } from "@/components/ui/typography";
 import { useTheme } from "@/theme/use-theme";
 import { t } from "@/translation/use-translation";
-import { checkForUpdate, type Release } from "@/updates";
+import { availableUpdate, installUpdate } from "@/updates";
+
+enum UpdateStatus {
+  INSTALLING = "installing",
+  PERMISSION = "permission",
+  FAILED = "failed",
+  DISMISSED = "dismissed",
+}
 
 export const UpdateDialog: FC = () => {
   const theme = useTheme();
-  const [release, setRelease] = useState<Release>();
-  const [status, setStatus] = useState<
-    "installing" | "updatePermission" | "updateInstallFailed"
-  >();
+  const update = use(availableUpdate);
+  const [status, setStatus] = useState<UpdateStatus>();
 
-  useEffect(() => {
-    void checkForUpdate()
-      .then(setRelease)
-      .catch(() => {});
-  }, []);
+  if (!update || status === UpdateStatus.DISMISSED) return null;
 
-  if (!release) return null;
-
-  const busy = status === "installing";
-  const close = () => setRelease(undefined);
-  const install = async () => {
-    if (busy) return;
-    setStatus("installing");
-    try {
-      if (await release.install()) close();
-      else setStatus("updatePermission");
-    } catch {
-      setStatus("updateInstallFailed");
-    }
+  const busy = status === UpdateStatus.INSTALLING;
+  const close = () => setStatus(UpdateStatus.DISMISSED);
+  const install = () => {
+    setStatus(UpdateStatus.INSTALLING);
+    void installUpdate(update.url).then(
+      (started) => {
+        if (started) close();
+        else setStatus(UpdateStatus.PERMISSION);
+      },
+      () => setStatus(UpdateStatus.FAILED),
+    );
   };
 
   return (
     <Dialog visible onClose={() => !busy && close()}>
       <View style={{ gap: theme.spacing.md }}>
         <Typography variant="title">
-          {t("updateAvailable", { version: release.version })}
+          {t("updateAvailable", { version: update.version })}
         </Typography>
-        {status && !busy && <Typography>{t(status)}</Typography>}
+        {status === UpdateStatus.PERMISSION && (
+          <Typography>{t("updatePermission")}</Typography>
+        )}
+        {status === UpdateStatus.FAILED && (
+          <Typography>{t("updateInstallFailed")}</Typography>
+        )}
         <Button disabled={busy} onPress={install}>
-          {t(busy ? "updateDownloading" : "updateInstall")}
+          {busy ? t("updateDownloading") : t("updateInstall")}
         </Button>
         <Button variant="ghost" disabled={busy} onPress={close}>
           {t("updateClose")}
