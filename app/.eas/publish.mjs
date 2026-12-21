@@ -32,7 +32,11 @@ function newBuildNumber(info, previousBuild = 0) {
 const { data, errors } = await send(`${expoApi}/graphql`, EXPO_TOKEN, {
   query: `query Release($android: ID!, $ios: ID!) {
     builds {
-      android: byId(buildId: $android) { ...ReleaseBuild artifacts { buildUrl } }
+      android: byId(buildId: $android) {
+        ...ReleaseBuild
+        gitCommitMessage
+        artifacts { buildUrl }
+      }
       ios: byId(buildId: $ios) { ...ReleaseBuild app { id } }
     }
   }
@@ -68,16 +72,21 @@ assert(manifest.ok, "Cannot download iOS manifest");
 assert.match(await manifest.text(), /<plist/, "Invalid iOS manifest");
 
 // Keep the release in draft until update.json is attached.
+const [subject, ...body] = (android.gitCommitMessage ?? "").split("\n");
+const notes =
+  subject.trim() === `feat: v${version}` ? body.join("\n").trim() : "";
 const releasesUrl = `https://api.github.com/repos/${owner}/${app}/releases`;
 const draft = await send(releasesUrl, RELEASE_TOKEN, {
   tag_name: `v${version}-${androidBuild}-${iosBuild}`,
   target_commitish: commit,
   name: `v${version}`,
+  body: notes,
   draft: true,
 });
 const uploadUrl = `${draft.upload_url.split("{")[0]}?name=update.json`;
 const asset = await send(uploadUrl, RELEASE_TOKEN, {
   version,
+  notes,
   android: { build: androidBuild, url: apkUrl },
   ios: { build: iosBuild, url: manifestUrl },
 });

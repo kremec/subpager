@@ -41,6 +41,7 @@ export const UpdateDialog: FC = () => {
         <Typography variant="title">
           {t("updateAvailable", { version: update.version })}
         </Typography>
+        {!!update.notes && <Typography>{update.notes}</Typography>}
         {status === UpdateStatus.PERMISSION && (
           <Typography>{t("updatePermission")}</Typography>
         )}
