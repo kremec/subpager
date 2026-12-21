@@ -1,4 +1,4 @@
-name: Production Android Release
+name: Private release
 
 defaults:
   tools:
@@ -16,18 +16,42 @@ on:
       - .easignore
       - "!**/*.md"
 
+concurrency:
+  group: release
+  queue: max
+
 jobs:
-  build_android:
-    name: Build Production Android
+  android:
     type: build
     params:
       platform: android
       profile: production
 
-  submit_android:
-    name: Submit Production Android
-    type: submit
-    needs: [build_android]
+  ios:
+    type: build
     params:
-      build_id: ${{ needs.build_android.outputs.build_id }}
+      platform: ios
       profile: production
+
+  publish:
+    needs: [android, ios]
+    environment: preview
+    env:
+      VERSION: ${{ needs.android.outputs.app_version }}
+      IOS_VERSION: ${{ needs.ios.outputs.app_version }}
+      ANDROID_BUILD: ${{ needs.android.outputs.app_build_version }}
+      IOS_BUILD: ${{ needs.ios.outputs.app_build_version }}
+      RELEASE_NOTES: ${{ github.commit_message }}
+    steps:
+      - uses: eas/checkout
+      - uses: eas/download_build
+        id: apk
+        with:
+          build_id: ${{ needs.android.outputs.build_id }}
+          extensions: [apk]
+      - uses: eas/download_build
+        id: ipa
+        with:
+          build_id: ${{ needs.ios.outputs.build_id }}
+          extensions: [ipa]
+      - run: bun .eas/publish.mjs "${{ steps.apk.outputs.artifact_path }}" "${{ steps.ipa.outputs.artifact_path }}"

@@ -6,6 +6,7 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 
 import { useAppBootstrap } from "@/bootstrap/use-app-bootstrap";
 import { AppLoadingScreen } from "@/components/app-loading-screen";
+import { AppUpdates } from "@/components/app-updates";
 import { Toast } from "@/components/ui/toast";
 import { useNotificationResponse } from "@/notifications/use-notification-response";
 import { useConnectionStore } from "@/stores/connection-store";
@@ -38,6 +39,7 @@ export const AppRoot: FC = () => {
           </Stack.Protected>
         </Stack>
       )}
+      <AppUpdates automatic />
       <Toast />
     </GestureHandlerRootView>
   );

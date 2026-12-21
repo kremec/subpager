@@ -15,18 +15,17 @@
     "preview": {
       "bun": "1.5.0",
       "distribution": "internal",
-      "channel": "preview"
+      "channel": "preview",
+      "environment": "production"
     },
     "production": {
       "bun": "1.5.0",
       "autoIncrement": true,
-      "channel": "production"
-    }
-  },
-  "submit": {
-    "production": {
+      "channel": "production",
+      "environment": "production",
+      "distribution": "internal",
       "android": {
-        "track": "internal"
+        "buildType": "apk"
       }
     }
   }

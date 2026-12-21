@@ -1,6 +1,7 @@
 import { type FC } from "react";
 import { View } from "react-native";
 
+import { AppUpdates } from "@/components/app-updates";
 import { DeviceIdentity } from "@/components/device-identity";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
 import { Typography } from "@/components/ui/typography";
@@ -34,6 +35,7 @@ export const SettingsSheet: FC<SettingsSheetProps> = (props) => {
         <EventSettingsSection />
         <RegionSettingsSection />
         <DeviceIdentity />
+        <AppUpdates />
       </View>
     </BottomSheet>
   );

@@ -10,9 +10,9 @@
     "run:prod:android": "expo run:android",
     "run:staging:ios": "APP_VARIANT=development expo run:ios",
     "run:prod:ios": "expo run:ios",
+    "eas-build-pre-install": "node .eas/check-update-url.mjs",
     "eas:build:local": "eas build --platform android --profile preview --local",
-    "eas:build": "eas build --platform android",
-    "eas:submit": "eas submit --platform android",
+    "eas:build": "eas build --platform all --profile production",
     "analyze": "EXPO_ATLAS=true bun expo export --platform android && bunx expo-atlas .expo/atlas.jsonl"
   },
   "dependencies": {

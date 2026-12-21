@@ -83,35 +83,9 @@ On 2026-10-09, all 22 events, 14 completed locations, original Firebase approval
 
 A subsequent atomic migration restored the original event IDs `1–22` and remapped duplicate references while preserving all event fields and locations. New events and push jobs now use Firestore automatic document IDs without counters; location jobs reuse event IDs. The Convex project and temporary migration archives have been deleted. The two original device labels were recovered from thread history and restored. Approval and token records were then merged into `users/{uid}`, and the deployed rules now use that collection. Older app bundles that read `members` and `devices` require an update.
 
-## Google Play internal releases
+## Private releases
 
-The release flow is `main` push with app, shared code, or root build configuration changes → production Android AAB build → submission to Google Play's `internal` track. Server-only and documentation-only changes do not trigger releases. The root `bun.lock` is shared, so a change to it alone does not trigger a build. Use the manual release command below for app dependency updates that only change the lockfile.
-
-The build profile's name and EAS Update channel are `production`; the Play destination is still internal testing. The `preview` profile creates an APK for direct installation and must not be used for Play submission. Remote versioning and `autoIncrement` give each production build a new Android version code. [Expo Android submission](https://docs.expo.dev/submit/android/).
-
-Configured and checked on 2026-10-08:
-
-- EAS has the default `Subpager Android` upload keystore for `com.subbyte.subpager`.
-- The Google Play Android Developer API is enabled in GCP project `subpager`.
-- `play-console-service-account@subpager.iam.gserviceaccount.com` is active in Play Console with access to Subpager and the submission permissions. Its key is assigned to EAS's Play Store Submissions slot. The local file is `./subpager-873873498300.json`, excluded by both `.gitignore` and `.easignore`. It is separate from the Firebase client config and FCM key. [Expo's service-account guide](https://github.com/expo/fyi/blob/main/creating-google-service-account.md).
-- [Subpager's EAS GitHub settings](https://expo.dev/accounts/subbyte/projects/subpager/github) uses `kremec/subpager`, with `app` as its base directory. The Expo GitHub App installation must also include this repository so push events reach EAS. The release workflow passes EAS validation.
-
-Before the first release:
-
-1. Commit changes on `develop`, then merge the reviewed release to `main` and push. This runs the release workflow. [GitHub workflow setup](https://docs.expo.dev/eas/workflows/get-started/).
-2. If version codes already exist in Play, initialize the remote version with `eas build:version:set --platform android --profile production` before building. If Play already has an uploaded binary, confirm that its upload certificate matches the EAS keystore.
-3. In Play Console → Testing → Internal testing, add your testers and share the opt-in link. Complete any Play setup tasks required for the release. EAS submits the bundle; check the Play release status and installation separately. Current Expo documentation supports the first internal submission through EAS; a manual first upload is optional.
-
-To build manually and inspect the result before submitting:
-
-```sh
-bun run eas:build
-bun run eas:submit
-```
-
-The submit command lets you select the intended build. For a single command, use `eas build --platform android --profile production --auto-submit`. The GitHub workflow passes its `build_id` to the submit job.
-
-The existing Android signing, Play submission, FCM credentials and Firebase client file variable remain attached to the same EAS project. The sync optimizations were published as Android version code 5 to Play internal testing before the monorepo migration. Repository checks are separate from phone acceptance checks.
+See [private Android and iOS releases](RELEASES.md) for signing, GitHub Releases and invite setup.
 
 ## End-to-end acceptance checks
 

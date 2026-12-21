@@ -60,6 +60,7 @@ export default {
   },
   android: {
     package: appId,
+    permissions: ["android.permission.REQUEST_INSTALL_PACKAGES"],
     googleServicesFile,
     predictiveBackGestureEnabled: false,
     blockedPermissions: [
@@ -85,6 +86,10 @@ export default {
     ],
     ["expo-dev-client", { addGeneratedScheme: IS_DEV }],
   ],
-  experiments: { typedRoutes: true, reactCompiler: true },
+  experiments: {
+    inlineModules: { watchedDirectories: ["src/modules"] },
+    typedRoutes: true,
+    reactCompiler: true,
+  },
   extra: { eas: { projectId }, firebase },
 };
