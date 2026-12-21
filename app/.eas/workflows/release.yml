@@ -1,4 +1,4 @@
-name: Private release
+name: Internal release
 
 defaults:
   tools:
@@ -37,21 +37,9 @@ jobs:
     needs: [android, ios]
     environment: preview
     env:
-      VERSION: ${{ needs.android.outputs.app_version }}
-      IOS_VERSION: ${{ needs.ios.outputs.app_version }}
-      ANDROID_BUILD: ${{ needs.android.outputs.app_build_version }}
-      IOS_BUILD: ${{ needs.ios.outputs.app_build_version }}
+      ANDROID_ID: ${{ needs.android.outputs.build_id }}
+      IOS_ID: ${{ needs.ios.outputs.build_id }}
       RELEASE_NOTES: ${{ github.commit_message || '' }}
     steps:
       - uses: eas/checkout
-      - uses: eas/download_build
-        id: apk
-        with:
-          build_id: ${{ needs.android.outputs.build_id }}
-          extensions: [apk]
-      - uses: eas/download_build
-        id: ipa
-        with:
-          build_id: ${{ needs.ios.outputs.build_id }}
-          extensions: [ipa]
-      - run: bun .eas/publish.mjs "${{ steps.apk.outputs.artifact_path }}" "${{ steps.ipa.outputs.artifact_path }}"
+      - run: bun .eas/publish.mjs

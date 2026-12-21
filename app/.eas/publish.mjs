@@ -1,73 +1,84 @@
 const {
-  RELEASE_REPO,
-  RELEASE_TOKEN,
+  EXPO_TOKEN,
+  GIST_TOKEN,
+  EXPO_PUBLIC_UPDATE_URL,
+  ANDROID_ID,
+  IOS_ID,
   RELEASE_NOTES,
-  VERSION,
-  IOS_VERSION,
-  ANDROID_BUILD,
-  IOS_BUILD,
 } = process.env;
+const match = EXPO_PUBLIC_UPDATE_URL?.match(
+  /^https:\/\/gist\.githubusercontent\.com\/([\w-]+)\/([a-f0-9]{32})\/raw\/([\w-]+)\.json$/,
+);
+if (!match || !EXPO_TOKEN || !GIST_TOKEN)
+  throw new Error("Missing release configuration");
+const [, owner, id, app] = match;
+const filename = app + ".json";
 
-if (!RELEASE_TOKEN || !/^[\w.-]+\/[\w.-]+$/.test(RELEASE_REPO)) {
-  throw new Error(
-    "Set RELEASE_REPO and RELEASE_TOKEN in Expo's preview environment",
-  );
-}
-const tag = `v${VERSION}-${ANDROID_BUILD}-${IOS_BUILD}`;
-if (VERSION !== IOS_VERSION || !/^v\d+\.\d+\.\d+-\d+-\d+$/.test(tag)) {
-  throw new Error("Invalid or mismatched build versions");
-}
-
-async function github(url, method = "GET", data) {
-  const file = data instanceof Blob;
-  const response = await fetch(url, {
-    method,
+async function gist(files) {
+  const response = await fetch("https://api.github.com/gists/" + id, {
+    method: files ? "PATCH" : "GET",
     headers: {
-      Authorization: `Bearer ${RELEASE_TOKEN}`,
-      "Content-Type": file ? "application/octet-stream" : "application/json",
+      Authorization: "Bearer " + GIST_TOKEN,
+      "Content-Type": "application/json",
     },
-    body: file ? data : JSON.stringify(data),
+    body: files && JSON.stringify({ files }),
   });
-  if (response.status === 404 && url.endsWith("/releases/latest")) return null;
-  if (!response.ok)
-    throw new Error(`${method} ${url}: HTTP ${response.status}`);
+  if (!response.ok) throw new Error("Gist HTTP " + response.status);
   return response.json();
 }
 
-const repo = `https://api.github.com/repos/${RELEASE_REPO}`;
-if (!(await github(repo)).private)
-  throw new Error("Release repo must be private");
+const current = await gist();
+if (
+  current.public !== false ||
+  current.owner.login !== owner ||
+  !current.files[filename]
+)
+  throw new Error("Expected an unlisted app gist");
+const previous = JSON.parse(current.files[filename].content);
 
-// A retry of an older publish job must never replace a newer release.
-const latest = await github(`${repo}/releases/latest`);
-if (latest) {
-  const [, android, ios] = latest.tag_name.split("-");
-  if (!(
-    Number(ANDROID_BUILD) > Number(android) && Number(IOS_BUILD) > Number(ios)
-  )) {
-    throw new Error(`Build numbers must both exceed ${latest.tag_name}`);
-  }
-}
-
-const files = [
-  ["app.apk", Bun.file(process.argv[2])],
-  ["app.ipa", Bun.file(process.argv[3])],
-];
-for (const [name, file] of files) {
-  if (!file.size) throw new Error(`Missing or empty ${name}`);
-}
-
-// Keep both binaries hidden until both uploads succeed.
-const draft = await github(`${repo}/releases`, "POST", {
-  tag_name: tag,
-  draft: true,
-  body: RELEASE_NOTES?.trim() || "",
+const response = await fetch("https://api.expo.dev/graphql", {
+  method: "POST",
+  headers: {
+    Authorization: "Bearer " + EXPO_TOKEN,
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify({
+    query: `query Release($android: ID!, $ios: ID!) {
+      builds {
+        android: byId(buildId: $android) { appIdentifier appVersion appBuildVersion artifacts { buildUrl } }
+        ios: byId(buildId: $ios) { appIdentifier appVersion appBuildVersion app { id } }
+      }
+    }`,
+    variables: { android: ANDROID_ID, ios: IOS_ID },
+  }),
 });
-for (const [name, file] of files) {
-  const url = draft.upload_url.split("{")[0];
-  const asset = await github(`${url}?name=${name}`, "POST", file);
-  if (asset.size !== file.size || asset.state !== "uploaded") {
-    throw new Error(`Incomplete upload: ${name}`);
-  }
+const { data, errors } = await response.json();
+if (!response.ok || errors) throw new Error("Could not read Expo builds");
+const { android, ios } = data.builds;
+const version = android.appVersion;
+if (
+  !/^\d+\.\d+\.\d+$/.test(version) ||
+  version !== ios.appVersion ||
+  android.appIdentifier !== "com.subbyte." + app ||
+  android.appIdentifier !== ios.appIdentifier ||
+  !android.artifacts.buildUrl?.startsWith("https://expo.dev/")
+)
+  throw new Error("Invalid or mismatched builds");
+
+const release = {
+  version,
+  notes: RELEASE_NOTES?.trim() || "",
+  android: {
+    build: Number(android.appBuildVersion),
+    url: android.artifacts.buildUrl,
+  },
+  ios: {
+    build: Number(ios.appBuildVersion),
+    url: `https://api.expo.dev/v2/projects/${ios.app.id}/builds/${IOS_ID}/manifest.plist`,
+  },
+};
+for (const os of ["android", "ios"]) {
+  if (!(release[os].build > (previous[os]?.build ?? 0)))
+    throw new Error("Both build numbers must increase");
 }
-await github(draft.url, "PATCH", { draft: false, make_latest: "true" });
+await gist({ [filename]: { content: JSON.stringify(release) } });

@@ -15,13 +15,11 @@
     "preview": {
       "bun": "1.5.0",
       "distribution": "internal",
-      "channel": "preview",
       "environment": "production"
     },
     "production": {
       "bun": "1.5.0",
       "autoIncrement": true,
-      "channel": "production",
       "environment": "production",
       "distribution": "internal",
       "android": {

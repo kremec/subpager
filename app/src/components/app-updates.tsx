@@ -3,7 +3,6 @@ import { View } from "react-native";
 
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-import { Field } from "@/components/ui/field";
 import { Typography } from "@/components/ui/typography";
 import { useTheme } from "@/theme/use-theme";
 import { t } from "@/translation/use-translation";
@@ -11,7 +10,6 @@ import {
   checkForUpdate,
   installUpdate,
   type Release,
-  savedInvite,
   updatesEnabled,
 } from "@/updates";
 
@@ -23,19 +21,15 @@ export const AppUpdates: FC<AppUpdatesProps> = (props) => {
   const { automatic } = props;
   const theme = useTheme();
   const [visible, setVisible] = useState(false);
-  const [code, setCode] = useState("");
-  const [needsCode, setNeedsCode] = useState(false);
   const [release, setRelease] = useState<Release>();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
 
   useEffect(() => {
     if (!automatic || !updatesEnabled) return;
-    const invite = savedInvite();
-    if (!invite) return;
-    void checkForUpdate(invite)
+    void checkForUpdate()
       .then((result) => {
-        if (typeof result === "string") return;
+        if (!result) return;
         setRelease(result);
         setVisible(true);
       })
@@ -46,35 +40,25 @@ export const AppUpdates: FC<AppUpdatesProps> = (props) => {
 
   function close() {
     setVisible(false);
-    setCode("");
     setMessage("");
     setRelease(undefined);
   }
 
-  // Refresh the temporary link on Update. If the build changed, show its notes first.
   async function check() {
-    const invite = savedInvite() || code.trim();
     setVisible(true);
-    setNeedsCode(!invite);
-    if (!invite) return;
     setBusy(true);
     setMessage("");
     try {
-      const result = await checkForUpdate(invite);
-      setCode("");
-      setNeedsCode(result === "updateInvalidCode");
-      if (typeof result === "string") {
-        setRelease(undefined);
-        setMessage(t(result));
-      } else if (release?.build !== result.build) {
-        setRelease(result);
-      } else if (await installUpdate(result.url)) {
+      if (!release) {
+        const latest = await checkForUpdate();
+        if (latest) setRelease(latest);
+        else setMessage(t("updateCurrent"));
+      } else if (await installUpdate(release.url)) {
         close();
       } else {
         setMessage(t("updatePermission"));
       }
     } catch {
-      setNeedsCode(!savedInvite());
       setMessage(t(release ? "updateInstallFailed" : "updateCheckFailed"));
       setRelease(undefined);
     }
@@ -82,6 +66,8 @@ export const AppUpdates: FC<AppUpdatesProps> = (props) => {
   }
 
   if (!updatesEnabled) return null;
+  const action = release ? t("updateInstall") : t("updateCheck");
+  const progress = release ? t("updateDownloading") : t("updateChecking");
   return (
     <Fragment>
       {!automatic && (
@@ -101,32 +87,11 @@ export const AppUpdates: FC<AppUpdatesProps> = (props) => {
               ? t("updateAvailable", { version: release.version })
               : t("updateTitle")}
           </Typography>
-          {needsCode && (
-            <Field
-              label={t("updateCode")}
-              secureTextEntry
-              autoCapitalize="none"
-              autoCorrect={false}
-              value={code}
-              onChangeText={setCode}
-              editable={!busy}
-            />
-          )}
           {!!release?.notes && <Typography>{release.notes}</Typography>}
           {!!message && <Typography>{message}</Typography>}
-          {release && (
-            <Button disabled={busy} onPress={check}>
-              {busy ? t("updateDownloading") : t("updateInstall")}
-            </Button>
-          )}
-          {!release && (
-            <Button
-              disabled={busy || (needsCode && !code.trim())}
-              onPress={check}
-            >
-              {busy ? t("updateChecking") : t("updateCheck")}
-            </Button>
-          )}
+          <Button disabled={busy} onPress={check}>
+            {busy ? progress : action}
+          </Button>
           <Button variant="ghost" disabled={busy} onPress={close}>
             {t("updateClose")}
           </Button>

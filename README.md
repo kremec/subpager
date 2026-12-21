@@ -39,7 +39,7 @@ This command affects live access and indexes. Changing repository files alone do
 
 ## Private releases
 
-[Private Android and iOS releases](app/RELEASES.md) run on app changes to `main`. Keep the EAS GitHub connection rooted at `app/`. The receiver deploys separately.
+[Internal Android and iOS releases](app/RELEASES.md) run on app changes to `main`. Keep the EAS GitHub connection rooted at `app/`. The receiver deploys separately.
 
 The root `.easignore` excludes the receiver directory from build uploads except for its workspace manifest. The public Firebase client configuration comes from the existing EAS file variable or ignored `app/google-services.json` for local uploads.
 

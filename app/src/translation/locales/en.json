@@ -3,8 +3,6 @@
   "loading": "Loading…",
   "updateCheck": "Check for updates",
   "updateTitle": "App updates",
-  "updateCode": "Enter your invite code to enable automatic update checks.",
-  "updateInvalidCode": "This invite code is invalid or expired. Enter a new code.",
   "updateChecking": "Checking…",
   "updateCurrent": "You’re up to date.",
   "updateCheckFailed": "Couldn’t check for updates. Please try again.",
