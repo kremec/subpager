@@ -42,8 +42,17 @@ function message(
   const visibleUnits = alert.session.rowRegions.filter(
     (region) => !disabledRegions.includes(region),
   ).length;
-  if (androidPagerRows && visibleUnits > 1)
-    return { ...base, data: { ...data, pagerTitle: title, pagerBody: body } };
+  // Older Android renderers can only replace a card already posted by FCM.
+  if (androidPagerRows === "all" || (androidPagerRows && visibleUnits > 1))
+    return {
+      ...base,
+      data: {
+        ...data,
+        pagerTitle: title,
+        pagerBody: body,
+        pagerAlert: visibleUnits === 1,
+      },
+    };
 
   return {
     ...notification,
