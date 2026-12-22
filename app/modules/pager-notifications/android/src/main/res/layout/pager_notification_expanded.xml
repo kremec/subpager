@@ -4,11 +4,11 @@
     android:layout_height="wrap_content"
     android:orientation="vertical">
 
-    <LinearLayout
+    <TextView
         android:id="@+id/pager_notification_titles"
+        style="@style/TextAppearance.Compat.Notification.Title"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical" />
+        android:layout_height="wrap_content" />
 
     <TextView
         android:id="@+id/pager_notification_body"

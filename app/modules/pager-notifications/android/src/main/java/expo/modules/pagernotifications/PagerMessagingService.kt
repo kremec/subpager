@@ -54,26 +54,21 @@ class PagerMessagingService : ExpoFirebaseMessagingService() {
     val manager = getSystemService(NotificationManager::class.java) ?: return
     val current = manager.activeNotifications.firstOrNull { it.tag == tag }
     // Only the standard first alert can create a card. Updates never reopen one.
-    val update = data.has("pagerTitle")
-    if (current == null && update) return
+    if (current == null && data.has("pagerTitle")) return
     val revision = data.optInt(REVISION)
     if (current != null && revision <= current.notification.extras.getInt(REVISION, 1)) return
-    val title = if (update) data.optString("pagerTitle") else content.title.orEmpty()
-    val body = if (update) data.optString("pagerBody") else content.text.orEmpty()
-    val titles = title.lineSequence().filter { it.isNotBlank() }.toList()
-    if (titles.isEmpty()) return
+
+    val title = data.optString("pagerTitle", content.title.orEmpty()).trim()
+    if (title.isEmpty()) return
+    val body = data.optString("pagerBody", content.text.orEmpty())
     val expanded = RemoteViews(packageName, R.layout.pager_notification_expanded).apply {
-      for (title in titles) {
-        val row = RemoteViews(packageName, R.layout.pager_notification_title)
-        row.setTextViewText(R.id.pager_notification_title, title)
-        addView(R.id.pager_notification_titles, row)
-      }
+      setTextViewText(R.id.pager_notification_titles, title)
       setTextViewText(R.id.pager_notification_body, body)
     }
     // Let the message use any space left after the title in Android's compact view.
-    val first = titles.first()
+    val first = title.substringBefore('\n')
     val compact = RemoteViews(packageName, R.layout.pager_notification_compact).apply {
-      val preview = SpannableString("$first  $body")
+      val preview = SpannableString(if (body.isEmpty()) first else "$first  $body")
       preview.setSpan(StyleSpan(Typeface.BOLD), 0, first.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
       setTextViewText(R.id.pager_notification_preview, preview)
     }
