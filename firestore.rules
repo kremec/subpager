@@ -21,7 +21,7 @@ service cloud.firestore {
             'Brežice', 'Celje', 'Koper', 'Kranj', 'Ljubljana', 'Maribor', 'Murska Sobota',
             'Nova Gorica', 'Novo mesto', 'Postojna', 'Ptuj', 'Slovenj Gradec', 'Trbovlje', 'unknown'
           ])))
-        && (!('androidPagerRows' in request.resource.data) || request.resource.data.androidPagerRows in [false, true, 'all'])
+        && (!('androidPagerRows' in request.resource.data) || request.resource.data.androidPagerRows is bool)
         && (!('iosPagerAlerts' in request.resource.data) || request.resource.data.iosPagerAlerts in [null, 'time-sensitive', 'critical'])
         && (!('showTestEvents' in request.resource.data) || request.resource.data.showTestEvents is bool)
         && (!('showVajaEvents' in request.resource.data) || request.resource.data.showVajaEvents is bool)

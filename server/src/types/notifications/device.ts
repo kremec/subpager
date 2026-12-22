@@ -8,7 +8,7 @@ export const deviceSchema = z.object({
   showTestEvents: z.boolean().optional(),
   showVajaEvents: z.boolean().optional(),
   maintainer: z.boolean().catch(false),
-  androidPagerRows: z.union([z.boolean(), z.literal("all")]).catch(false),
+  androidPagerRows: z.boolean().catch(false),
 });
 
 export type Device = z.infer<typeof deviceSchema>;

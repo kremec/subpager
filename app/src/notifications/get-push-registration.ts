@@ -23,13 +23,9 @@ export async function getPushRegistration(
   if (!permission.granted) return registrationSchema.parse({});
 
   const token = await Notifications.getExpoPushTokenAsync({ devicePushToken });
-  const renderer = android
-    ? requireOptionalNativeModule<{ supportsFirstAlert?: boolean }>(
-        "PagerNotifications",
-      )
-    : null;
   return {
     expoPushToken: token.data,
-    androidPagerRows: renderer?.supportsFirstAlert ? "all" : renderer !== null,
+    androidPagerRows:
+      android && requireOptionalNativeModule("PagerNotifications") !== null,
   };
 }

@@ -73,7 +73,7 @@ Firebase Cloud Messaging remains the Android push transport. Keep `google-servic
 
 iOS requests standard notification permission. All alerts use Time Sensitive notifications with the default sound. They can break through Focus if allowed, but do not override silent mode.
 
-Deploy Firestore rules and all receivers before releasing the app. Each device refreshes its Expo token and Android row support when the app returns to the foreground. With `androidPagerRows: "all"`, the native service renders high-priority data messages from the first visible unit. Only `pagerAlert: true` can start a card. Older builds with `androidPagerRows: true` still need a standard first alert and only render updates. The iOS content extension displays one heading per unit when a grouped notification is expanded; it requires its own provisioning profile.
+Deploy the receiver before releasing the app. Each device refreshes its Expo token and Android row support when the app returns to the foreground. The iOS content extension displays one heading per unit when a grouped notification is expanded; it requires its own provisioning profile.
 
 ## Migration and rollback
 
