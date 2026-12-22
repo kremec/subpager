@@ -51,7 +51,7 @@ function message(
     data,
     tag: pagerSessionId,
     collapseId: pagerSessionId,
-    ...(title.includes("\n") && { categoryId: "pager-units" }),
+    categoryId: "pager-units",
   };
 }
 

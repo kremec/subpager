@@ -29,17 +29,22 @@ final class NotificationViewController: UIViewController, UNNotificationContentE
     rows.arrangedSubviews.forEach { $0.removeFromSuperview() }
 
     let content = notification.request.content
-    for line in content.title.split(separator: "\n") {
+    // iOS can truncate the display fields even when the APNs alert is complete.
+    let aps = content.userInfo["aps"] as? [String: Any]
+    let alert = aps?["alert"] as? [String: Any]
+    let title = alert?["title"] as? String ?? content.title
+    let body = alert?["body"] as? String ?? content.body
+    for line in title.split(separator: "\n") {
       let heading = label(String(line), style: .headline)
       heading.accessibilityTraits.insert(.header)
       rows.addArrangedSubview(heading)
     }
 
-    if !content.body.isEmpty {
+    if !body.isEmpty {
       if let lastHeading = rows.arrangedSubviews.last {
         rows.setCustomSpacing(12, after: lastHeading)
       }
-      rows.addArrangedSubview(label(content.body, style: .body))
+      rows.addArrangedSubview(label(body, style: .body))
     }
     view.setNeedsLayout()
   }
@@ -53,7 +58,7 @@ final class NotificationViewController: UIViewController, UNNotificationContentE
       withHorizontalFittingPriority: .required,
       verticalFittingPriority: .fittingSizeLevel
     )
-    let preferredSize = CGSize(width: width, height: min(320, ceil(size.height + 2 * inset)))
+    let preferredSize = CGSize(width: width, height: ceil(size.height + 2 * inset))
     if preferredContentSize != preferredSize {
       preferredContentSize = preferredSize
     }
