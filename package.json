@@ -19,7 +19,7 @@
     "expo-server": "~58.1.2"
   },
   "patchedDependencies": {
-    "@expo/ui@58.2.0": "app/patches/@expo%2Fui@58.2.0.patch",
+    "@expo/ui@58.2.1": "app/patches/@expo%2Fui@58.2.1.patch",
     "drizzle-orm@0.45.4": "app/patches/drizzle-orm@0.45.4.patch"
   }
 }
