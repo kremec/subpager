@@ -14,9 +14,10 @@ final class NotificationViewController: UIViewController, UNNotificationContentE
 
     rows.axis = .vertical
     rows.spacing = 8
+    heading.font = .preferredFont(forTextStyle: .headline)
     heading.accessibilityTraits.insert(.header)
+    message.font = .preferredFont(forTextStyle: .body)
     for label in [heading, message] {
-      label.font = .preferredFont(forTextStyle: .body)
       label.adjustsFontForContentSizeCategory = true
       label.numberOfLines = 0
       rows.addArrangedSubview(label)
