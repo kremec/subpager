@@ -3,6 +3,8 @@ import UserNotifications
 import UserNotificationsUI
 
 final class NotificationViewController: UIViewController, UNNotificationContentExtension {
+  private let heading = UILabel()
+  private let message = UILabel()
   private let rows = UIStackView()
   private let inset: CGFloat = 16
 
@@ -11,7 +13,14 @@ final class NotificationViewController: UIViewController, UNNotificationContentE
     view = scroll
 
     rows.axis = .vertical
-    rows.spacing = 4
+    rows.spacing = 8
+    heading.accessibilityTraits.insert(.header)
+    for label in [heading, message] {
+      label.font = .preferredFont(forTextStyle: .body)
+      label.adjustsFontForContentSizeCategory = true
+      label.numberOfLines = 0
+      rows.addArrangedSubview(label)
+    }
     rows.translatesAutoresizingMaskIntoConstraints = false
     scroll.addSubview(rows)
 
@@ -26,26 +35,13 @@ final class NotificationViewController: UIViewController, UNNotificationContentE
 
   func didReceive(_ notification: UNNotification) {
     loadViewIfNeeded()
-    rows.arrangedSubviews.forEach { $0.removeFromSuperview() }
-
     let content = notification.request.content
     // iOS can truncate the display fields even when the APNs alert is complete.
     let aps = content.userInfo["aps"] as? [String: Any]
     let alert = aps?["alert"] as? [String: Any]
-    let title = alert?["title"] as? String ?? content.title
-    let body = alert?["body"] as? String ?? content.body
-    for line in title.split(separator: "\n") {
-      let heading = label(String(line), style: .headline)
-      heading.accessibilityTraits.insert(.header)
-      rows.addArrangedSubview(heading)
-    }
-
-    if !body.isEmpty {
-      if let lastHeading = rows.arrangedSubviews.last {
-        rows.setCustomSpacing(12, after: lastHeading)
-      }
-      rows.addArrangedSubview(label(body, style: .body))
-    }
+    heading.text = alert?["title"] as? String ?? content.title
+    message.text = alert?["body"] as? String ?? content.body
+    message.isHidden = message.text?.isEmpty == true
     view.setNeedsLayout()
   }
 
@@ -62,15 +58,5 @@ final class NotificationViewController: UIViewController, UNNotificationContentE
     if preferredContentSize != preferredSize {
       preferredContentSize = preferredSize
     }
-  }
-
-  private func label(_ text: String, style: UIFont.TextStyle) -> UILabel {
-    let label = UILabel()
-    label.text = text
-    label.font = .preferredFont(forTextStyle: style)
-    label.adjustsFontForContentSizeCategory = true
-    label.textColor = .label
-    label.numberOfLines = 0
-    return label
   }
 }

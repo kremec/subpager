@@ -3,10 +3,6 @@ package expo.modules.pagernotifications
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Intent
-import android.graphics.Typeface
-import android.text.SpannableString
-import android.text.Spanned
-import android.text.style.StyleSpan
 import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import com.google.firebase.messaging.Constants.MessageNotificationKeys
@@ -61,23 +57,18 @@ class PagerMessagingService : ExpoFirebaseMessagingService() {
     val title = data.optString("pagerTitle", content.title.orEmpty()).trim()
     if (title.isEmpty()) return
     val body = data.optString("pagerBody", content.text.orEmpty())
-    val expanded = RemoteViews(packageName, R.layout.pager_notification_expanded).apply {
-      setTextViewText(R.id.pager_notification_titles, title)
+    fun layout(heading: String) = RemoteViews(packageName, R.layout.pager_notification).apply {
+      setTextViewText(R.id.pager_notification_titles, heading)
       setTextViewText(R.id.pager_notification_body, body)
     }
-    // Let the message use any space left after the title in Android's compact view.
     val first = title.substringBefore('\n')
-    val compact = RemoteViews(packageName, R.layout.pager_notification_compact).apply {
-      val preview = SpannableString(if (body.isEmpty()) first else "$first  $body")
-      preview.setSpan(StyleSpan(Typeface.BOLD), 0, first.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-      setTextViewText(R.id.pager_notification_preview, preview)
-    }
+    val expanded = layout(title)
     val original = current?.notification ?: firstAlert(tag, content, remoteMessage)
     val replacement = Notification.Builder.recoverBuilder(this, original)
       .setContentTitle(first)
       .setContentText(body)
       .setStyle(Notification.DecoratedCustomViewStyle())
-      .setCustomContentView(compact)
+      .setCustomContentView(layout(first))
       .setCustomHeadsUpContentView(expanded)
       .setCustomBigContentView(expanded)
       .setOnlyAlertOnce(true)
