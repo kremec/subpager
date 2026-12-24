@@ -1,9 +1,7 @@
 package expo.modules.pagernotifications
 
-import android.app.Notification
 import android.app.NotificationManager
 import android.content.Intent
-import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import com.google.firebase.messaging.Constants.MessageNotificationKeys
 import com.google.firebase.messaging.RemoteMessage
@@ -57,30 +55,19 @@ class PagerMessagingService : ExpoFirebaseMessagingService() {
     val title = data.optString("pagerTitle", content.title.orEmpty()).trim()
     if (title.isEmpty()) return
     val body = data.optString("pagerBody", content.text.orEmpty())
-    fun layout(heading: String) = RemoteViews(packageName, R.layout.pager_notification).apply {
-      setTextViewText(R.id.pager_notification_titles, heading)
-      setTextViewText(R.id.pager_notification_body, body)
-    }
-    val first = title.substringBefore('\n')
-    val expanded = layout(title)
-    val original = current?.notification ?: firstAlert(tag, content, remoteMessage)
-    val replacement = Notification.Builder.recoverBuilder(this, original)
-      .setContentTitle(first)
-      .setContentText(body)
-      .setStyle(Notification.DecoratedCustomViewStyle())
-      .setCustomContentView(layout(first))
-      .setCustomHeadsUpContentView(expanded)
-      .setCustomBigContentView(expanded)
+    val builder = current?.let { NotificationCompat.Builder(this, it.notification) }
+      ?: firstAlert(tag, content, remoteMessage)
+    builder.setWrappingContent(this, title, body)
       .setOnlyAlertOnce(true)
-    replacement.extras.putInt(REVISION, revision)
-    manager.notify(tag, current?.id ?: 0, replacement.build())
+    builder.extras.putInt(REVISION, revision)
+    manager.notify(tag, current?.id ?: 0, builder.build())
   }
 
   private fun firstAlert(
     tag: String,
     content: RemoteNotificationContent,
     message: RemoteMessage
-  ): Notification {
+  ): NotificationCompat.Builder {
     val request = NotificationRequest(tag, content, FirebaseNotificationTrigger(message))
     val action = NotificationAction(NotificationResponse.DEFAULT_ACTION_IDENTIFIER, null, true)
     val tap = NotificationsService.createNotificationResponseIntent(
@@ -92,6 +79,5 @@ class PagerMessagingService : ExpoFirebaseMessagingService() {
       .setContentIntent(tap)
       .setPriority(NotificationCompat.PRIORITY_HIGH)
       .setDefaults(NotificationCompat.DEFAULT_ALL)
-      .build()
   }
 }

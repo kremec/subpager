@@ -69,7 +69,15 @@ export default {
   plugins: [
     "expo-router",
     "expo-notifications",
-    "./plugins/pager-notifications-ios",
+    [
+      "./plugins/notification-content-ios",
+      {
+        targetName: "PagerNotificationContent",
+        bundleIdentifier: `${appId}.pager-notification-content`,
+        displayName: "Subpager",
+        category: "pager-units",
+      },
+    ],
     "expo-sqlite",
     ["expo-localization", { supportedLocales }],
     ["expo-build-properties", { android: { usePrecompiledHeaders: true } }],

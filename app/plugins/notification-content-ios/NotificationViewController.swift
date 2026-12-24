@@ -37,11 +37,11 @@ final class NotificationViewController: UIViewController, UNNotificationContentE
   func didReceive(_ notification: UNNotification) {
     loadViewIfNeeded()
     let content = notification.request.content
-    // iOS can truncate the display fields even when the APNs alert is complete.
+    // iOS may shorten the display fields. Prefer the original push or local reminder text.
     let aps = content.userInfo["aps"] as? [String: Any]
     let alert = aps?["alert"] as? [String: Any]
     heading.text = alert?["title"] as? String ?? content.title
-    message.text = alert?["body"] as? String ?? content.body
+    message.text = alert?["body"] as? String ?? content.userInfo["message"] as? String ?? content.body
     message.isHidden = message.text?.isEmpty == true
     view.setNeedsLayout()
   }
