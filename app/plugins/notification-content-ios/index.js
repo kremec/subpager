@@ -2,13 +2,12 @@ const { copyFile, mkdir } = require("node:fs/promises");
 const { join } = require("node:path");
 const { IOSConfig, withXcodeProject } = require("expo/config-plugins");
 
-const targetName = "PagerNotificationContent";
 const source = "NotificationViewController.swift";
 const plist = "Info.plist";
 const { getBuildConfigurationsForListId } = IOSConfig.XcodeUtils;
 
-module.exports = function withIosPagerNotifications(config) {
-  const bundleIdentifier = `${config.ios.bundleIdentifier}.pager-notification-content`;
+module.exports = function withNotificationContent(config, options) {
+  const { targetName, bundleIdentifier, displayName, category } = options;
   const extra = (config.extra ??= {});
   const eas = (extra.eas ??= {});
   const build = (eas.build ??= {});
@@ -75,6 +74,8 @@ module.exports = function withIosPagerNotifications(config) {
         // iOS loads the extension context dynamically, so Swift can strip the framework.
         OTHER_LDFLAGS:
           '"$(inherited) -Wl,-needed_framework,UserNotificationsUI"',
+        NOTIFICATION_CATEGORY: category,
+        NOTIFICATION_DISPLAY_NAME: displayName,
         PRODUCT_BUNDLE_IDENTIFIER: bundleIdentifier,
         SWIFT_VERSION: "5.0",
         TARGETED_DEVICE_FAMILY: host.TARGETED_DEVICE_FAMILY,

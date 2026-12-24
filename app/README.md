@@ -73,7 +73,7 @@ Firebase Cloud Messaging remains the Android push transport. Keep `google-servic
 
 iOS requests standard notification permission. All alerts use Time Sensitive notifications with the default sound. They can break through Focus if allowed, but do not override silent mode.
 
-Deploy the receiver before releasing the app. Each device refreshes its Expo token and Android row support when the app returns to the foreground. The iOS content extension displays one heading per unit when a grouped notification is expanded; it requires its own provisioning profile.
+Deploy the receiver before releasing the app. Each device refreshes its Expo token and Android row support when the app returns to the foreground. Android uses the same wrapping layout for the first alert and updates. The iOS content extension displays the unit lines above the message when any pager alert is expanded; it requires its own provisioning profile.
 
 ## Migration and rollback
 

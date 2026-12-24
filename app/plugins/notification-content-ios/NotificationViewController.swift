@@ -3,6 +3,8 @@ import UserNotifications
 import UserNotificationsUI
 
 final class NotificationViewController: UIViewController, UNNotificationContentExtension {
+  private let heading = UILabel()
+  private let message = UILabel()
   private let rows = UIStackView()
   private let inset: CGFloat = 16
 
@@ -11,7 +13,15 @@ final class NotificationViewController: UIViewController, UNNotificationContentE
     view = scroll
 
     rows.axis = .vertical
-    rows.spacing = 4
+    rows.spacing = 8
+    heading.font = .preferredFont(forTextStyle: .headline)
+    heading.accessibilityTraits.insert(.header)
+    message.font = .preferredFont(forTextStyle: .body)
+    for label in [heading, message] {
+      label.adjustsFontForContentSizeCategory = true
+      label.numberOfLines = 0
+      rows.addArrangedSubview(label)
+    }
     rows.translatesAutoresizingMaskIntoConstraints = false
     scroll.addSubview(rows)
 
@@ -26,21 +36,13 @@ final class NotificationViewController: UIViewController, UNNotificationContentE
 
   func didReceive(_ notification: UNNotification) {
     loadViewIfNeeded()
-    rows.arrangedSubviews.forEach { $0.removeFromSuperview() }
-
     let content = notification.request.content
-    for line in content.title.split(separator: "\n") {
-      let heading = label(String(line), style: .headline)
-      heading.accessibilityTraits.insert(.header)
-      rows.addArrangedSubview(heading)
-    }
-
-    if !content.body.isEmpty {
-      if let lastHeading = rows.arrangedSubviews.last {
-        rows.setCustomSpacing(12, after: lastHeading)
-      }
-      rows.addArrangedSubview(label(content.body, style: .body))
-    }
+    // iOS may shorten the display fields. Prefer the original push or local reminder text.
+    let aps = content.userInfo["aps"] as? [String: Any]
+    let alert = aps?["alert"] as? [String: Any]
+    heading.text = alert?["title"] as? String ?? content.title
+    message.text = alert?["body"] as? String ?? content.userInfo["message"] as? String ?? content.body
+    message.isHidden = message.text?.isEmpty == true
     view.setNeedsLayout()
   }
 
@@ -53,19 +55,9 @@ final class NotificationViewController: UIViewController, UNNotificationContentE
       withHorizontalFittingPriority: .required,
       verticalFittingPriority: .fittingSizeLevel
     )
-    let preferredSize = CGSize(width: width, height: min(320, ceil(size.height + 2 * inset)))
+    let preferredSize = CGSize(width: width, height: ceil(size.height + 2 * inset))
     if preferredContentSize != preferredSize {
       preferredContentSize = preferredSize
     }
-  }
-
-  private func label(_ text: String, style: UIFont.TextStyle) -> UILabel {
-    let label = UILabel()
-    label.text = text
-    label.font = .preferredFont(forTextStyle: style)
-    label.adjustsFontForContentSizeCategory = true
-    label.textColor = .label
-    label.numberOfLines = 0
-    return label
   }
 }
