@@ -2,6 +2,7 @@ import { type RefObject, useEffect, useRef, useState } from "react";
 
 import { type LegendListRef } from "@legendapp/list/react-native";
 
+import { useFeedSearch } from "@/screens/feed/use-feed-search";
 import type { Event } from "@/types/events";
 
 export interface FeedListProps {
@@ -11,33 +12,11 @@ export interface FeedListProps {
   synced?: boolean;
 }
 
-const normalize = (text: string) =>
-  text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
-const eventText = (event: Event) => {
-  const { receptions, content, spinEvent } = event;
-  return [
-    ...receptions.flatMap(({ ric, unitName }) => [ric, unitName]),
-    content,
-    spinEvent?.title,
-    spinEvent?.description,
-    spinEvent?.municipality,
-    spinEvent?.category,
-  ].join(" ");
-};
-
 export function useFeedList(options: FeedListProps) {
   const { items = [], query, listRef, synced } = options;
   const localList = useRef<LegendListRef>(null);
   const list = listRef ?? localList;
-  const terms = normalize(query ?? "")
-    .split(/\s+/)
-    .filter(Boolean);
-  const rows = terms.length
-    ? items.filter((item) => {
-        const text = normalize(eventText(item));
-        return terms.every((term) => text.includes(term));
-      })
-    : items;
+  const rows = useFeedSearch(items, query);
   const [scrollScope, setScrollScope] = useState({ query });
   // Revisiting a query starts a new scroll history.
   if (scrollScope.query !== query) setScrollScope({ query });
