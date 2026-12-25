@@ -89,7 +89,9 @@ export class FirestoreUsers {
   }
 
   private async deliver(alert: PushNotification) {
-    const recipients = [...(await this.ready())].filter(([, device]) =>
+    const roster = await this.ready();
+    if (Date.now() >= alert.expiresAt) return;
+    const recipients = [...roster].filter(([, device]) =>
       subscribed(device, alert),
     );
     if (!recipients.length) return;
@@ -98,6 +100,7 @@ export class FirestoreUsers {
     if (alert.kind === PushKind.PAGER && alert.session.revision > 1) {
       // Give Android time to display the first card. A peer may have added more rows.
       await Bun.sleep(2000);
+      if (Date.now() >= alert.expiresAt) return;
       latest = (
         await this.db.collection("pushSessions").doc(alert.eventId).get()
       ).data() as PushSession | undefined;
@@ -108,6 +111,7 @@ export class FirestoreUsers {
     for (let i = 0; i < recipients.length; i += 100) {
       const now = Date.now();
       const start = Math.max(now, this.nextBatchAt);
+      if (start >= alert.expiresAt) return;
       this.nextBatchAt = start + 167;
       if (start > now) await Bun.sleep(start - now);
       const devices: Device[] = [];
