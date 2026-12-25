@@ -3,7 +3,12 @@ import type {
   DocumentSnapshot,
 } from "firebase-admin/firestore";
 import type { PagerReception } from "@shared/events";
-import type { NotificationBatch } from "@/types/notifications/pager-alert";
+
+export enum NotificationBatch {
+  NEW = "new",
+  EARLIER = "earlier",
+  EXISTING = "existing",
+}
 
 export interface EventTarget {
   event: DocumentSnapshot;

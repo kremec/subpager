@@ -1,5 +1,3 @@
-import type { DocumentReference, Transaction } from "firebase-admin/firestore";
-
 import {
   PushKind,
   type PushNotification,
@@ -7,8 +5,8 @@ import {
 import type { PushSession } from "@/types/notifications/push-session";
 import {
   NotificationBatch,
-  type PagerAlert,
-} from "@/types/notifications/pager-alert";
+  type EventTarget,
+} from "@/types/pager/event-target";
 import type { PagerReception } from "@shared/events";
 import { regionOf } from "@shared/event-filters";
 
@@ -59,9 +57,12 @@ function buildSession(
   };
 }
 
-function nextPushSession(alert: PagerAlert) {
-  const { previous, batch, sourceId, receptions, reception } = alert;
-  const time = Date.parse(reception.time);
+function nextPushSession(
+  target: EventTarget,
+  sourceId: string,
+  previous?: PushSession,
+) {
+  const { batch, receptions, reception, receivedTime: time } = target;
   if (!previous && batch !== NotificationBatch.NEW) return;
   if (!previous || time > previous.start + notificationBatchMs)
     return buildSession(sourceId, time, [reception]);
@@ -88,21 +89,21 @@ function nextPushSession(alert: PagerAlert) {
 }
 
 export function pagerNotification(
-  tx: Transaction,
-  ref: DocumentReference,
-  alert: PagerAlert,
-): PushNotification | undefined {
-  const session = nextPushSession(alert);
+  target: EventTarget,
+  sourceId: string,
+  now: number,
+  previous?: PushSession,
+) {
+  const session = nextPushSession(target, sourceId, previous);
   if (!session) return;
   const expiresAt = session.start + notificationTtlMs;
-  if (expiresAt <= alert.now) return;
-  tx.set(ref, session);
+  if (expiresAt <= now) return;
   return {
     kind: PushKind.PAGER,
-    eventId: ref.id,
-    region: regionOf(alert.reception),
-    body: alert.body,
+    eventId: target.event.id,
+    region: regionOf(target.reception),
+    body: target.content,
     session,
     expiresAt,
-  };
+  } satisfies PushNotification;
 }
