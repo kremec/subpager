@@ -1,4 +1,4 @@
-import { type RefObject, useEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 
 import { type LegendListRef } from "@legendapp/list/react-native";
 
@@ -11,32 +11,39 @@ export interface FeedListProps {
   synced?: boolean;
 }
 
+const emptyItems: Event[] = [];
 const normalize = (text: string) =>
   text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
-const eventText = (event: Event) => {
+const searchText = (event: Event) => {
   const { receptions, content, spinEvent } = event;
-  return [
-    ...receptions.flatMap(({ ric, unitName }) => [ric, unitName]),
-    content,
-    spinEvent?.title,
-    spinEvent?.description,
-    spinEvent?.municipality,
-    spinEvent?.category,
-  ].join(" ");
+  return normalize(
+    [
+      ...receptions.flatMap(({ ric, unitName }) => [ric, unitName]),
+      content,
+      spinEvent?.title,
+      spinEvent?.description,
+      spinEvent?.municipality,
+      spinEvent?.category,
+    ].join(" "),
+  );
 };
 
 export function useFeedList(options: FeedListProps) {
-  const { items = [], query, listRef, synced } = options;
+  const { items = emptyItems, query, listRef, synced } = options;
   const localList = useRef<LegendListRef>(null);
   const list = listRef ?? localList;
   const terms = normalize(query ?? "")
     .split(/\s+/)
     .filter(Boolean);
-  const rows = terms.length
-    ? items.filter((item) => {
-        const text = normalize(eventText(item));
-        return terms.every((term) => text.includes(term));
-      })
+  const searching = terms.length > 0;
+  const texts = useMemo(
+    () => (searching ? items.map(searchText) : undefined),
+    [items, searching],
+  );
+  const rows = texts
+    ? items.filter((_, index) =>
+        terms.every((term) => texts[index].includes(term)),
+      )
     : items;
   const [scrollScope, setScrollScope] = useState({ query });
   // Revisiting a query starts a new scroll history.
