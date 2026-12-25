@@ -1,4 +1,4 @@
-import { getTableColumns, inArray, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 
 import { db } from "@/db/client";
 import { eventsTable, syncStateTable } from "@/db/schema";
@@ -15,29 +15,23 @@ export function syncCursor() {
   return db.select().from(syncStateTable).get();
 }
 
-const { id: _, ...eventColumns } = getTableColumns(eventsTable);
-const eventUpdate = Object.fromEntries(
-  Object.entries(eventColumns).map(([key, column]) => [
-    key,
-    sql`excluded.${sql.identifier(column.name)}`,
-  ]),
-);
-
-function* batches<T>(rows: T[], size = 32) {
-  for (let i = 0; i < rows.length; i += size) yield rows.slice(i, i + size);
-}
-
 export function cacheEvents(changes: EventChanges) {
+  const { events, removedIds } = changes;
   db.transaction((transaction) => {
-    for (const ids of batches(changes.removedIds, 999))
-      transaction.delete(eventsTable).where(inArray(eventsTable.id, ids)).run();
-    for (const batch of batches(changes.events)) {
-      transaction
-        .insert(eventsTable)
-        .values(batch)
-        .onConflictDoUpdate({ target: eventsTable.id, set: eventUpdate })
-        .run();
-    }
+    // Bind each list once so full history syncs cannot exceed SQLite's parameter limit.
+    if (removedIds.length)
+      transaction.run(sql`
+        DELETE FROM ${eventsTable}
+        WHERE id IN (SELECT value FROM json_each(${JSON.stringify(removedIds)}))
+      `);
+    if (events.length)
+      transaction.run(sql`
+        INSERT OR REPLACE INTO ${eventsTable} (id, receptions, content, location, spinEvent)
+        SELECT value ->> 'id', value ->> 'receptions', value ->> 'content',
+               value ->> 'location', value ->> 'spinEvent'
+        FROM json_each(${JSON.stringify(events)})
+      `);
+
     const { seconds, nanoseconds } = changes.cursor;
     const cursor = { seconds, nanoseconds };
     transaction
