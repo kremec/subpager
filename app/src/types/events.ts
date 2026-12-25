@@ -75,9 +75,3 @@ export type StoredEvent = z.input<typeof eventSchema>;
 export type Event = z.infer<typeof eventSchema>;
 export type PagerEvent = Omit<Event, "id" | "spinEvent">;
 export type SpinEvent = z.infer<typeof spinEventSchema>;
-
-export type EventChanges = {
-  events: StoredEvent[];
-  removedIds: string[];
-  cursor: { seconds: number; nanoseconds: number };
-};

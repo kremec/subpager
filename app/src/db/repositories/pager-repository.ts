@@ -1,9 +1,9 @@
-import { inArray } from "drizzle-orm";
-import { alias } from "drizzle-orm/sqlite-core";
+import { eq } from "drizzle-orm";
+import type { QueryDocumentSnapshot, Timestamp } from "firebase/firestore";
 
 import { db } from "@/db/client";
 import { eventsTable, syncStateTable } from "@/db/schema";
-import type { EventChanges } from "@/types/events";
+import type { StoredEvent } from "@/types/events";
 
 export function clearHistory() {
   db.transaction((transaction) => {
@@ -16,33 +16,46 @@ export function syncCursor() {
   return db.select().from(syncStateTable).get();
 }
 
-export function cacheEvents(changes: EventChanges) {
-  const { events, removedIds } = changes;
-  db.transaction((transaction) => {
-    // Keep full syncs below SQLite's parameter limit (five values per event).
-    const batchSize = 100;
-    for (let i = 0; i < removedIds.length; i += batchSize)
-      transaction
-        .delete(eventsTable)
-        .where(inArray(eventsTable.id, removedIds.slice(i, i + batchSize)))
-        .run();
+export function cacheEvents(
+  documents: readonly QueryDocumentSnapshot[],
+  cursor: Timestamp,
+) {
+  return db.transaction((transaction) => {
+    for (const item of documents) {
+      const data = item.data();
+      if (data.updatedAt > cursor) cursor = data.updatedAt;
+      // The server retains deletion markers so offline devices can catch up.
+      if (data.deleted) {
+        transaction
+          .delete(eventsTable)
+          .where(eq(eventsTable.id, item.id))
+          .run();
+        continue;
+      }
 
-    for (let i = 0; i < events.length; i += batchSize)
+      const event: StoredEvent = {
+        id: item.id,
+        receptions: data.receptions,
+        content: data.content,
+        location: data.location ?? null,
+        spinEvent: data.spinEvent ?? null,
+      };
       transaction
         .insert(eventsTable)
-        .values(events.slice(i, i + batchSize))
-        .onConflictDoUpdate({
-          target: eventsTable.id,
-          set: alias(eventsTable, "excluded"),
-        })
+        .values(event)
+        .onConflictDoUpdate({ target: eventsTable.id, set: event })
         .run();
+    }
 
-    const { seconds, nanoseconds } = changes.cursor;
-    const cursor = { seconds, nanoseconds };
+    const { seconds, nanoseconds } = cursor;
     transaction
       .insert(syncStateTable)
-      .values({ slot: 1, ...cursor })
-      .onConflictDoUpdate({ target: syncStateTable.slot, set: cursor })
+      .values({ slot: 1, seconds, nanoseconds })
+      .onConflictDoUpdate({
+        target: syncStateTable.slot,
+        set: { seconds, nanoseconds },
+      })
       .run();
+    return cursor;
   });
 }
