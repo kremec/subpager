@@ -9,7 +9,7 @@ export const useSettingsStore = create(
   persist(
     combine(settingsSchema.parse({}), (set, get) => ({
       saveApproval: (approval: Settings["approval"]) => {
-        if (get().approval?.uid !== approval?.uid) {
+        if (!approval || get().approval?.uid !== approval.uid) {
           // Revoke offline access before clearing the previous owner's history.
           set({ approval: null });
           clearHistory();
