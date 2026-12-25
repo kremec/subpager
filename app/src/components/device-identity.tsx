@@ -3,7 +3,8 @@ import { Pressable } from "react-native";
 
 import { setStringAsync } from "expo-clipboard";
 
-import { IconCheck, IconCopy } from "@tabler/icons-react-native";
+import IconCheck from "@tabler/icons-react-native/IconCheck";
+import IconCopy from "@tabler/icons-react-native/IconCopy";
 
 import { showErrorToast } from "@/components/ui/toast";
 import { Typography } from "@/components/ui/typography";

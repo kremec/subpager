@@ -1,11 +1,9 @@
 import { type FC, useState } from "react";
 import { Pressable, View } from "react-native";
 
-import {
-  IconChevronDown,
-  IconChevronUp,
-  IconMapPin,
-} from "@tabler/icons-react-native";
+import IconChevronDown from "@tabler/icons-react-native/IconChevronDown";
+import IconChevronUp from "@tabler/icons-react-native/IconChevronUp";
+import IconMapPin from "@tabler/icons-react-native/IconMapPin";
 
 import { IconButton } from "@/components/ui/icon-button";
 import { Typography } from "@/components/ui/typography";

@@ -1,72 +1,70 @@
 import { type ComponentType, type FC } from "react";
 
-import {
-  IconAlarm,
-  IconArrowBadgeDown,
-  IconArrowBadgeUp,
-  IconArrowUp,
-  IconArrowsMaximize,
-  IconBalloon,
-  IconBarbell,
-  IconBedOff,
-  IconBike,
-  IconBolt,
-  IconBrandFacebook,
-  IconBrandInstagram,
-  IconBrandReddit,
-  IconBrandX,
-  IconBrandYoutube,
-  IconBuildingBroadcastTower,
-  IconCactus,
-  IconCategory,
-  IconChartBubble,
-  IconChartRadar,
-  IconCheck,
-  IconChevronRight,
-  IconCircleX,
-  IconDots,
-  IconDownload,
-  IconDroplet,
-  IconDropletHalfFilled,
-  IconDropletOff,
-  IconEdit,
-  IconExternalLink,
-  IconEye,
-  IconEyeOff,
-  IconFileExport,
-  IconFileImport,
-  IconFolder,
-  IconFlower,
-  IconIceCream2,
-  IconLogout,
-  IconMoodAngry,
-  IconMoodAnnoyed,
-  IconMoodCry,
-  IconMoodHappy,
-  IconMoodNeutral,
-  IconMoodSad,
-  IconMoodSadSquint,
-  IconMoodSick,
-  IconPillFilled,
-  IconPlayerPause,
-  IconPlayerPlay,
-  IconPlus,
-  IconPoo,
-  IconRepeat,
-  IconRipple,
-  IconRun,
-  IconSearch,
-  IconSnowflake,
-  IconToolsKitchen2,
-  IconTrash,
-  IconTrekking,
-  IconUserHeart,
-  IconVolume,
-  IconVolumeOff,
-  IconWorld,
-  IconX,
-} from "@tabler/icons-react-native";
 import type { IconProps } from "@tabler/icons-react-native";
+import IconAlarm from "@tabler/icons-react-native/IconAlarm";
+import IconArrowBadgeDown from "@tabler/icons-react-native/IconArrowBadgeDown";
+import IconArrowBadgeUp from "@tabler/icons-react-native/IconArrowBadgeUp";
+import IconArrowsMaximize from "@tabler/icons-react-native/IconArrowsMaximize";
+import IconArrowUp from "@tabler/icons-react-native/IconArrowUp";
+import IconBalloon from "@tabler/icons-react-native/IconBalloon";
+import IconBarbell from "@tabler/icons-react-native/IconBarbell";
+import IconBedOff from "@tabler/icons-react-native/IconBedOff";
+import IconBike from "@tabler/icons-react-native/IconBike";
+import IconBolt from "@tabler/icons-react-native/IconBolt";
+import IconBrandFacebook from "@tabler/icons-react-native/IconBrandFacebook";
+import IconBrandInstagram from "@tabler/icons-react-native/IconBrandInstagram";
+import IconBrandReddit from "@tabler/icons-react-native/IconBrandReddit";
+import IconBrandX from "@tabler/icons-react-native/IconBrandX";
+import IconBrandYoutube from "@tabler/icons-react-native/IconBrandYoutube";
+import IconBuildingBroadcastTower from "@tabler/icons-react-native/IconBuildingBroadcastTower";
+import IconCactus from "@tabler/icons-react-native/IconCactus";
+import IconCategory from "@tabler/icons-react-native/IconCategory";
+import IconChartBubble from "@tabler/icons-react-native/IconChartBubble";
+import IconChartRadar from "@tabler/icons-react-native/IconChartRadar";
+import IconCheck from "@tabler/icons-react-native/IconCheck";
+import IconChevronRight from "@tabler/icons-react-native/IconChevronRight";
+import IconCircleX from "@tabler/icons-react-native/IconCircleX";
+import IconDots from "@tabler/icons-react-native/IconDots";
+import IconDownload from "@tabler/icons-react-native/IconDownload";
+import IconDroplet from "@tabler/icons-react-native/IconDroplet";
+import IconDropletHalfFilled from "@tabler/icons-react-native/IconDropletHalfFilled";
+import IconDropletOff from "@tabler/icons-react-native/IconDropletOff";
+import IconEdit from "@tabler/icons-react-native/IconEdit";
+import IconExternalLink from "@tabler/icons-react-native/IconExternalLink";
+import IconEye from "@tabler/icons-react-native/IconEye";
+import IconEyeOff from "@tabler/icons-react-native/IconEyeOff";
+import IconFileExport from "@tabler/icons-react-native/IconFileExport";
+import IconFileImport from "@tabler/icons-react-native/IconFileImport";
+import IconFlower from "@tabler/icons-react-native/IconFlower";
+import IconFolder from "@tabler/icons-react-native/IconFolder";
+import IconIceCream2 from "@tabler/icons-react-native/IconIceCream2";
+import IconLogout from "@tabler/icons-react-native/IconLogout";
+import IconMoodAngry from "@tabler/icons-react-native/IconMoodAngry";
+import IconMoodAnnoyed from "@tabler/icons-react-native/IconMoodAnnoyed";
+import IconMoodCry from "@tabler/icons-react-native/IconMoodCry";
+import IconMoodHappy from "@tabler/icons-react-native/IconMoodHappy";
+import IconMoodNeutral from "@tabler/icons-react-native/IconMoodNeutral";
+import IconMoodSad from "@tabler/icons-react-native/IconMoodSad";
+import IconMoodSadSquint from "@tabler/icons-react-native/IconMoodSadSquint";
+import IconMoodSick from "@tabler/icons-react-native/IconMoodSick";
+import IconPillFilled from "@tabler/icons-react-native/IconPillFilled";
+import IconPlayerPause from "@tabler/icons-react-native/IconPlayerPause";
+import IconPlayerPlay from "@tabler/icons-react-native/IconPlayerPlay";
+import IconPlus from "@tabler/icons-react-native/IconPlus";
+import IconPoo from "@tabler/icons-react-native/IconPoo";
+import IconRepeat from "@tabler/icons-react-native/IconRepeat";
+import IconRipple from "@tabler/icons-react-native/IconRipple";
+import IconRun from "@tabler/icons-react-native/IconRun";
+import IconSearch from "@tabler/icons-react-native/IconSearch";
+import IconSnowflake from "@tabler/icons-react-native/IconSnowflake";
+import IconToolsKitchen2 from "@tabler/icons-react-native/IconToolsKitchen2";
+import IconTrash from "@tabler/icons-react-native/IconTrash";
+import IconTrekking from "@tabler/icons-react-native/IconTrekking";
+import IconUserHeart from "@tabler/icons-react-native/IconUserHeart";
+import IconVolume from "@tabler/icons-react-native/IconVolume";
+import IconVolumeOff from "@tabler/icons-react-native/IconVolumeOff";
+import IconWorld from "@tabler/icons-react-native/IconWorld";
+import IconX from "@tabler/icons-react-native/IconX";
 
 export enum IconName {
   ALARM = "alarm",
