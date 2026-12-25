@@ -1,7 +1,7 @@
 import { type FC, type ReactNode } from "react";
 import { View } from "react-native";
 
-import { IconChevronLeft } from "@tabler/icons-react-native";
+import IconChevronLeft from "@tabler/icons-react-native/IconChevronLeft";
 
 import { IconButton } from "@/components/ui/icon-button";
 import { Typography } from "@/components/ui/typography";
