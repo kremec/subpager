@@ -10,6 +10,7 @@
       "@scripts/*": ["./scripts/*"]
     },
     "strict": true,
+    "incremental": true,
     "skipLibCheck": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
