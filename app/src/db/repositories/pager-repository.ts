@@ -1,4 +1,4 @@
-import { inArray } from "drizzle-orm";
+import { inArray, sql } from "drizzle-orm";
 
 import { db } from "@/db/client";
 import { eventsTable, syncStateTable } from "@/db/schema";
@@ -15,6 +15,11 @@ export function syncCursor() {
   return db.select().from(syncStateTable).get();
 }
 
+function* batches<T>(rows: T[]) {
+  const size = 32;
+  for (let i = 0; i < rows.length; i += size) yield rows.slice(i, i + size);
+}
+
 export function cacheEvents(changes: EventChanges) {
   db.transaction((transaction) => {
     if (changes.removedIds.length)
@@ -22,11 +27,19 @@ export function cacheEvents(changes: EventChanges) {
         .delete(eventsTable)
         .where(inArray(eventsTable.id, changes.removedIds))
         .run();
-    for (const event of changes.events) {
+    for (const batch of batches(changes.events)) {
       transaction
         .insert(eventsTable)
-        .values(event)
-        .onConflictDoUpdate({ target: eventsTable.id, set: event })
+        .values(batch)
+        .onConflictDoUpdate({
+          target: eventsTable.id,
+          set: {
+            receptions: sql`excluded.receptions`,
+            content: sql`excluded.content`,
+            location: sql`excluded.location`,
+            spinEvent: sql`excluded.spinEvent`,
+          },
+        })
         .run();
     }
     const { seconds, nanoseconds } = changes.cursor;
