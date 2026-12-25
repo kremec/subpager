@@ -31,9 +31,11 @@ interface ContentPreferences {
 }
 
 export function showsContent(content: string, preferences: ContentPreferences) {
+  const { showTestEvents = true, showVajaEvents = true } = preferences;
+  if (showTestEvents && showVajaEvents) return true;
   const text = content.toLowerCase();
   return (
-    (preferences.showTestEvents !== false || !text.includes("test")) &&
-    (preferences.showVajaEvents !== false || !text.includes("vaja"))
+    (showTestEvents || !text.includes("test")) &&
+    (showVajaEvents || !text.includes("vaja"))
   );
 }
