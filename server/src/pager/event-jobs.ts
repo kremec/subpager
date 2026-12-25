@@ -173,10 +173,11 @@ export class EventJobs {
       const expiresAt: number = current.get("expiresAt");
       const expired = expiresAt <= Date.now();
       if ("location" in result) {
-        tx.update(pager, {
-          ...result,
-          updatedAt: FieldValue.serverTimestamp(),
-        });
+        if ((job.location ?? null) !== result.location)
+          tx.update(pager, {
+            ...result,
+            updatedAt: FieldValue.serverTimestamp(),
+          });
         if (expired) tx.delete(ref);
         else tx.set(ref, eventJob(expiresAt));
         return;
