@@ -19,10 +19,11 @@ switch (command) {
     if (!arg) throw new Error(`Usage: bun run ${command} DEVICE_UID [LABEL]`);
     const approved = command === "member:approve";
     const name = label?.trim();
-    await db
-      .collection("users")
-      .doc(arg)
-      .set({ approved, ...(name && { label: name }) }, { merge: true });
+    const user = db.collection("users").doc(arg);
+    const member = { approved, ...(name && { label: name }) };
+    // Updating fails for an unknown device, so a typo can't look revoked.
+    if (approved) await user.set(member, { merge: true });
+    else await user.update(member);
     console.log(
       `${approved ? "Approved" : "Revoked"} ${arg} for history and notifications.`,
     );
