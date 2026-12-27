@@ -147,7 +147,7 @@ export function hasSpinReport(
   return (
     description !== "" &&
     description.toLowerCase() !== event.municipality?.trim().toLowerCase() &&
-    !municipalities?.has(description)
+    !municipalities?.has(description.toLowerCase())
   );
 }
 

@@ -1,15 +1,13 @@
 import type { z } from "zod";
-import {
-  storedSpinEvent,
-  storedNotice,
-  type StoredSpinEvent,
-} from "@/types/spin/cache";
 import { mkdir, open, readFile, rename } from "node:fs/promises";
 import { dirname } from "node:path";
 import { logError } from "@/log";
 import { isObject } from "@/validation";
 
-async function readCache<T>(path: string, schema: z.ZodType<T>): Promise<T[]> {
+export async function readCache<T>(
+  path: string,
+  schema: z.ZodType<T>,
+): Promise<T[]> {
   try {
     const data: unknown = JSON.parse(await readFile(path, "utf8"));
     if (Array.isArray(data)) {
@@ -40,19 +38,4 @@ export async function writeCache(path: string, value: unknown): Promise<void> {
     await file.close();
   }
   await rename(temporary, path);
-}
-
-export async function readEvents(path: string, municipalities: Set<string>) {
-  const events = await readCache(path, storedSpinEvent);
-  const archived = new Map<string, StoredSpinEvent>();
-  for (const event of events) {
-    if (!event.municipality && municipalities.has(event.description.trim()))
-      event.municipality = event.description.trim();
-    archived.set(event.id, event);
-  }
-  return archived;
-}
-
-export function readNotices(path: string) {
-  return readCache(path + ".pending", storedNotice);
 }

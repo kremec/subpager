@@ -1,7 +1,12 @@
 import type { SpinRegions, SpinReport } from "@/types/spin/catalog";
-import type { SpinNotice, StoredSpinEvent } from "@/types/spin/cache";
+import {
+  storedNotice,
+  storedSpinEvent,
+  type SpinNotice,
+  type StoredSpinEvent,
+} from "@/types/spin/cache";
 import type { SpinEvent } from "@shared/events";
-import { readEvents, readNotices, writeCache } from "@/spin/cache";
+import { readCache, writeCache } from "@/spin/cache";
 import type { Firestore } from "firebase-admin/firestore";
 import { createErrorReporter } from "@/log";
 import { SPIN_MATCHING_HORIZON, updateSpinReport } from "@/spin";
@@ -16,6 +21,8 @@ import {
 
 const hour = 3_600_000;
 const retry = 300_000;
+
+const cutoff = () => Date.now() - SPIN_MATCHING_HORIZON;
 
 export class SpinSync {
   private archived = new Map<string, StoredSpinEvent>();
@@ -192,24 +199,22 @@ export class SpinSync {
     if (!previous && !available) return false;
     const eventAt =
       previous?.eventAt ?? spinReportedAtUtc(fields.reportedAtLocal!);
-    if (Date.parse(eventAt) < Date.now() - SPIN_MATCHING_HORIZON) return true;
-    const narrative =
-      previous && hasSpinReport(previous, this.municipalities)
-        ? previous.description
-        : undefined;
+    if (Date.parse(eventAt) < cutoff()) return true;
     const event = {
       id,
       title: "SPIN",
       eventAt,
       ...previous,
       ...fields,
-      description: fields.description ?? narrative ?? "",
+      description: fields.description ?? "",
     };
+    const description = this.normalize(event);
+    event.description ||= previous?.description ?? "";
     const now = Date.now();
     this.archived.set(id, {
       ...event,
       ...(Object.keys(fields).length > 0 && { observedAt: now }),
-      ...(fields.description && { descriptionAt: now }),
+      ...(description && { descriptionAt: now }),
       nextDetailAt: this.nextDetail(event),
     });
     if (
@@ -233,7 +238,11 @@ export class SpinSync {
   }
 
   private async load(): Promise<void> {
-    await this.loadPending();
+    const pending = await readCache(`${this.cachePath}.pending`, storedNotice);
+    for (const { id, expiresAt } of pending) {
+      if (expiresAt <= Date.now() || this.notices.has(id)) continue;
+      this.notices.set(id, { expiresAt, due: Date.now(), attempts: 3 });
+    }
     if (this.notices.size) await this.persistPending();
     const response = await this.get(
       "https://spin3.sos112.si/api/javno/odObmocje",
@@ -241,32 +250,37 @@ export class SpinSync {
     const { value }: SpinRegions = await response.json();
     const municipalities = new Set(
       value
-        .flatMap((region) => region.items.map((item) => item.naziv.trim()))
+        .flatMap((region) =>
+          region.items.map((item) => item.naziv.trim().toLowerCase()),
+        )
         .filter(Boolean),
     );
     if (!municipalities.size)
       throw new Error("Empty SPIN municipality catalog");
-    const archived = await readEvents(this.cachePath, municipalities);
-    this.archived = archived;
+    const events = await readCache(this.cachePath, storedSpinEvent);
     this.municipalities = municipalities;
+    for (const event of events) {
+      this.normalize(event);
+      this.archived.set(event.id, event);
+    }
   }
 
-  private async loadPending(): Promise<void> {
-    for (const entry of await readNotices(this.cachePath)) {
-      if (entry.expiresAt <= Date.now() || this.notices.has(entry.id)) continue;
-      this.notices.set(entry.id, {
-        expiresAt: entry.expiresAt,
-        due: Date.now(),
-        attempts: 3,
-      });
-    }
+  // SPIN sometimes puts a town name in the narrative field. Normalize it
+  // before merging so a placeholder never replaces a real report.
+  private normalize(event: SpinEvent) {
+    const name = event.description.trim();
+    if (this.municipalities.has(name.toLowerCase())) {
+      event.municipality ||= name;
+      event.description = "";
+    } else if (!hasSpinReport(event)) event.description = "";
+    return event.description;
   }
 
   private publish(): void {
     const events = [...this.archived.values()]
       .filter(
         (event) =>
-          hasSpinReport(event, this.municipalities) ||
+          event.description ||
           (event.latitude !== undefined &&
             event.longitude !== undefined &&
             !!event.municipality),
@@ -282,9 +296,9 @@ export class SpinSync {
   }
 
   private prune(): void {
-    const cutoff = Date.now() - SPIN_MATCHING_HORIZON;
+    const oldest = cutoff();
     for (const [id, event] of this.archived) {
-      if (Date.parse(event.eventAt) < cutoff) {
+      if (Date.parse(event.eventAt) < oldest) {
         this.archived.delete(id);
         this.changed = true;
       }
@@ -301,11 +315,7 @@ export class SpinSync {
   private async updateConfirmed(): Promise<void> {
     const snapshot = await this.db
       .collection("spinEvents")
-      .where(
-        "eventAt",
-        ">=",
-        new Date(Date.now() - SPIN_MATCHING_HORIZON).toISOString(),
-      )
+      .where("eventAt", ">=", new Date(cutoff()).toISOString())
       .get();
     for (const doc of snapshot.docs) {
       const event = this.archived.get(doc.id);
@@ -317,15 +327,13 @@ export class SpinSync {
       // Coordinates and the narrative can be corrected independently.
       const updatedAt = doc.updateTime.toMillis();
       const newer = updatedAt > (event.observedAt ?? 0);
-      const report = newer
-        ? { ...current }
-        : publicSpinEvent({ ...current, ...event });
-      const published = hasSpinReport(current, this.municipalities);
-      const local = hasSpinReport(event, this.municipalities);
+      const peer = { ...current };
+      const published = this.normalize(peer);
+      const report = publicSpinEvent(newer ? peer : { ...peer, ...event });
       const usePublished =
-        published && (!local || updatedAt > (event.descriptionAt ?? 0));
-      if (usePublished) report.description = current.description;
-      else if (local) report.description = event.description;
+        published &&
+        (!event.description || updatedAt > (event.descriptionAt ?? 0));
+      report.description = usePublished ? published : event.description;
       // Preserve cache scheduling, but don't mix stale coordinates into a newer report.
       this.archived.set(doc.id, {
         ...report,
@@ -357,28 +365,20 @@ export class SpinSync {
     const items = parseSpinFeed(await response.text());
     const now = Date.now();
     for (const item of items) {
-      if (Date.parse(item.eventAt) < now - SPIN_MATCHING_HORIZON) continue;
+      if (Date.parse(item.eventAt) < cutoff()) continue;
       const previous = this.archived.get(item.id);
       const rssRevision = spinRevision(item);
       if (previous?.rssRevision === rssRevision) continue;
-      const event = {
-        ...previous,
-        ...item,
+      const event = { ...previous, ...item };
+      const description = this.normalize(event);
+      this.archived.set(event.id, {
+        ...event,
+        description: description || previous?.description || "",
+        ...(description && { descriptionAt: now }),
         rssRevision,
         nextDetailAt: now,
-      };
-      if (
-        !event.municipality &&
-        this.municipalities.has(item.description.trim())
-      )
-        event.municipality = item.description.trim();
-      event.observedAt = now;
-      if (hasSpinReport(item, this.municipalities)) {
-        event.descriptionAt = now;
-      } else if (previous && hasSpinReport(previous, this.municipalities)) {
-        event.description = previous.description;
-      }
-      this.archived.set(event.id, event);
+        observedAt: now,
+      });
       this.changed = true;
     }
   }
