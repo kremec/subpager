@@ -75,10 +75,9 @@ export function ingest(db: Firestore, page: Reception) {
     }
 
     const position = sessionPosition(previous, receivedTime);
-    const startsSession = position === SessionPosition.NEW;
     const expiresAt = matchingDeadline(receivedTime);
     const locating = job?.get("state") === EventJobState.LOCATION;
-    if (content && startsSession && !locating) {
+    if (content && position === SessionPosition.NEW && !locating) {
       const state = event ? EventJobState.WAITING : EventJobState.LOCATION;
       tx.set(jobRef, newEventJob(expiresAt, event?.spinEvent?.id, state));
     } else if (job?.exists && expiresAt > job.get("expiresAt")) {
