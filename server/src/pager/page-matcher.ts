@@ -1,11 +1,6 @@
 import leven from "leven";
 
-import {
-  PageType,
-  type PageBody,
-  type PagerEvent,
-  type Reception,
-} from "@/types/pager/page";
+import type { PageBody, PagerEvent, Reception } from "@/types/pager/page";
 
 const echoWindowMs = 60_000;
 
@@ -40,14 +35,11 @@ function pageSignature(page: PageBody) {
     .replace(/\s+/g, " ")
     .trim();
 
-  // Allow one decoding error per 50 characters in text pages, at most three.
-  const allowedErrors =
-    page.type === PageType.ALPHA
-      ? Math.min(3, Math.floor(text.length / 50))
-      : 0;
+  // Allow one decoding error per 50 characters, at most three.
+  const allowedErrors = Math.min(3, Math.floor(text.length / 50));
 
   // Numbers (e.g. house numbers) must match even when letters may differ.
-  // Short and numeric pages require the entire normalized text to match.
+  // Short pages require the entire normalized text to match.
   const signature = allowedErrors ? text.match(/\d+/g) : text;
   const key = JSON.stringify([page.type, page.function, signature]);
   return { content, text, key, allowedErrors };

@@ -90,7 +90,7 @@ export function startReceiver(config: Config, onCall: (call: Page) => void) {
         void terminate(decoder);
       });
       createInterface({ input: decoder.stdout }).on("line", (line) => {
-        const call = signal.aborted ? null : parseDecoderLine(line);
+        const call = signal.aborted ? undefined : parseDecoderLine(line);
         if (!call) return;
         clips?.record(call);
         onCall(call);

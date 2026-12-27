@@ -6,12 +6,11 @@ import {
   rmSync,
 } from "node:fs";
 import { join } from "node:path";
-import { ZodError } from "zod";
 
 import { logError } from "@/log";
 import { schedule } from "@/schedule";
 import { syncPath } from "@/storage";
-import { receptionSchema, type Page, type Reception } from "@/types/pager/page";
+import type { Page, Reception } from "@/types/pager/page";
 
 export function startOutbox(
   directory: string,
@@ -31,13 +30,11 @@ export function startOutbox(
     if (!name) return;
     const path = join(directory, name);
     try {
-      const json = readFileSync(path, "utf8");
-      await ingest(receptionSchema.parse(JSON.parse(json)));
+      await ingest(JSON.parse(readFileSync(path, "utf8")));
       rmSync(path);
     } catch (error) {
-      const invalid = error instanceof SyntaxError || error instanceof ZodError;
-      if (!invalid) throw error;
-      // Keep a torn file for inspection.
+      if (!(error instanceof SyntaxError)) throw error;
+      // A crash while saving can tear a file. Keep it for inspection.
       renameSync(path, path + ".rejected");
       logError(`Outbox reception rejected: ${path} (${error.message})`);
     }

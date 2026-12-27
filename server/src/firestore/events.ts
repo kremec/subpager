@@ -15,13 +15,11 @@ import { pageMatcher, type PageMatcher } from "@/pager/page-matcher";
 import type { PushSession } from "@/types/notifications/push-notification";
 import { SessionPosition, type EventChange } from "@/types/pager/event-change";
 import { EventJobState } from "@/types/pager/event-job";
-import { PageType, type PagerEvent, type Reception } from "@/types/pager/page";
+import type { PagerEvent, Reception } from "@/types/pager/page";
 import { unitDetails } from "@/types/pager/ric-unit";
 import type { PagerReception } from "@shared/events";
 
 export async function ingest(db: Firestore, page: Reception) {
-  if (page.type === PageType.TONE) return;
-
   const now = Date.now();
   const matcher = pageMatcher(page);
   const { receivedTime, key } = matcher;

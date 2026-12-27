@@ -1,17 +1,28 @@
-import { decoderLine, PageType, type Page } from "@/types/pager/page";
+import { z } from "zod";
 
-export function parseDecoderLine(line: string): Page | null {
+import { PageType, type Page } from "@/types/pager/page";
+import { ric } from "@/types/pager/ric-unit";
+
+// With "-f alpha" the decoder prints all content as text. Tone pages have none.
+const decoderLine = z.object({
+  demod_name: z.literal("POCSAG1200"),
+  address: ric,
+  function: z.int().min(0).max(3),
+  alpha: z.string().optional(),
+});
+
+export function parseDecoderLine(line: string): Page | undefined {
   let value;
   try {
     value = decoderLine.parse(JSON.parse(line));
   } catch {
-    return null;
+    return;
   }
-  const { address: ric, function: fn, alpha, numeric } = value;
-  const page = { ric, function: fn, receivedAt: new Date().toISOString() };
-  if (alpha !== undefined)
-    return { ...page, type: PageType.ALPHA, content: alpha };
-  if (numeric !== undefined)
-    return { ...page, type: PageType.NUMERIC, content: numeric };
-  return { ...page, type: PageType.TONE, content: "" };
+  return {
+    ric: value.address,
+    function: value.function,
+    receivedAt: new Date().toISOString(),
+    type: value.alpha === undefined ? PageType.TONE : PageType.ALPHA,
+    content: value.alpha ?? "",
+  };
 }
