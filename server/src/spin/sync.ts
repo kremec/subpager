@@ -1,16 +1,9 @@
-import type { SpinRegions, SpinReport } from "@/types/spin/catalog";
-import {
-  storedNotice,
-  storedSpinEvent,
-  type SpinNotice,
-  type StoredSpinEvent,
-} from "@/types/spin/cache";
-import type { SpinEvent } from "@shared/events";
-import { readCache, writeCache } from "@/spin/cache";
 import type { Firestore } from "firebase-admin/firestore";
-import { schedule } from "@/schedule";
+
 import { createErrorReporter } from "@/log";
+import { schedule } from "@/schedule";
 import { SPIN_MATCHING_HORIZON, updateSpinReport } from "@/spin";
+import { readCache, writeCache } from "@/spin/cache";
 import {
   hasSpinReport,
   parseSpinDetail,
@@ -19,6 +12,20 @@ import {
   spinReportedAtUtc,
   spinRevision,
 } from "@/spin/feed";
+import {
+  mergeDetail,
+  mergeFeedItem,
+  mergePeerReport,
+  normalizeReport,
+} from "@/spin/merge-reports";
+import {
+  storedNotice,
+  storedSpinEvent,
+  type SpinNotice,
+  type StoredSpinEvent,
+} from "@/types/spin/cache";
+import type { SpinRegions, SpinReport } from "@/types/spin/catalog";
+import type { SpinEvent } from "@shared/events";
 
 const hour = 3_600_000;
 const retry = 300_000;
@@ -187,27 +194,13 @@ export class SpinSync {
     const eventAt =
       previous?.eventAt ?? spinReportedAtUtc(fields.reportedAtLocal!);
     if (Date.parse(eventAt) < cutoff()) return true;
-    const event = {
-      id,
-      title: "SPIN",
-      eventAt,
-      ...previous,
-      ...fields,
-      description: fields.description ?? "",
-    };
-    const description = this.normalize(event);
-    // A detail can identify a municipality the RSS catalog didn't know.
-    if (!description && previous?.description) {
-      event.description = previous.description;
-      if (!this.normalize(event)) delete event.descriptionAt;
-    }
-    const now = Date.now();
-    this.archived.set(id, {
-      ...event,
-      ...(Object.keys(fields).length > 0 && { observedAt: now }),
-      ...(description && { descriptionAt: now }),
-      nextDetailAt: this.nextDetail(event),
-    });
+    const event = mergeDetail(
+      previous,
+      { id, eventAt, fields },
+      this.municipalities,
+      Date.now(),
+    );
+    this.archived.set(id, { ...event, nextDetailAt: this.nextDetail(event) });
     if (
       !previous ||
       spinRevision(publicSpinEvent(previous)) !==
@@ -250,21 +243,8 @@ export class SpinSync {
       throw new Error("Empty SPIN municipality catalog");
     const events = await readCache(this.cachePath, storedSpinEvent);
     this.municipalities = municipalities;
-    for (const event of events) {
-      this.normalize(event);
-      this.archived.set(event.id, event);
-    }
-  }
-
-  // SPIN sometimes puts a town name in the narrative field. Normalize it
-  // before merging so a placeholder never replaces a real report.
-  private normalize(event: SpinEvent) {
-    const name = event.description.trim();
-    if (this.municipalities.has(name.toLowerCase())) {
-      event.municipality ||= name;
-      event.description = "";
-    } else if (!hasSpinReport(event)) event.description = "";
-    return event.description;
+    for (const event of events)
+      this.archived.set(event.id, normalizeReport(event, municipalities));
   }
 
   private publish(): void {
@@ -315,33 +295,13 @@ export class SpinSync {
         ...doc.data(),
         id: doc.id,
       } as SpinEvent);
-      // Coordinates and the narrative can be corrected independently.
-      const updatedAt = doc.updateTime.toMillis();
-      const newer = updatedAt > (event.observedAt ?? 0);
-      const peer = { ...current };
-      this.normalize(peer);
-      const report = publicSpinEvent({
-        ...peer,
-        ...(!newer && event),
-        description: event.description,
-      });
-      // Validate both texts against the final municipality before comparing ages.
-      const published = this.normalize({
-        ...report,
-        description: peer.description,
-      });
-      const usePublished =
-        published &&
-        (!report.description || updatedAt > (event.descriptionAt ?? 0));
-      if (usePublished) report.description = published;
-      // Preserve cache scheduling, but don't mix stale coordinates into a newer report.
-      this.archived.set(doc.id, {
-        ...report,
-        nextDetailAt: event.nextDetailAt,
-        rssRevision: event.rssRevision,
-        observedAt: newer ? updatedAt : event.observedAt,
-        descriptionAt: usePublished ? updatedAt : event.descriptionAt,
-      });
+      const { report, cached } = mergePeerReport(
+        event,
+        current,
+        doc.updateTime.toMillis(),
+        this.municipalities,
+      );
+      this.archived.set(doc.id, cached);
       if (spinRevision(report) === spinRevision(current)) continue;
       await this.db.runTransaction((tx) =>
         updateSpinReport(tx, doc, report, { previousRevision: this.revision }),
@@ -366,19 +326,14 @@ export class SpinSync {
     const now = Date.now();
     for (const item of items) {
       if (Date.parse(item.eventAt) < cutoff()) continue;
-      const previous = this.archived.get(item.id);
-      const rssRevision = spinRevision(item);
-      if (previous?.rssRevision === rssRevision) continue;
-      const event = { ...previous, ...item };
-      const description = this.normalize(event);
-      this.archived.set(event.id, {
-        ...event,
-        description: description || previous?.description || "",
-        ...(description && { descriptionAt: now }),
-        rssRevision,
-        nextDetailAt: now,
-        observedAt: now,
-      });
+      const event = mergeFeedItem(
+        this.archived.get(item.id),
+        item,
+        this.municipalities,
+        now,
+      );
+      if (!event) continue;
+      this.archived.set(item.id, event);
       this.changed = true;
     }
   }
