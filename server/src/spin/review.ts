@@ -1,3 +1,4 @@
+import { geocodeSpinAddress } from "@/spin/geocode";
 import { dispatchTime } from "@/pager/event-job";
 import {
   isSpinCandidate,
@@ -61,27 +62,37 @@ export async function reviewReports(
     if (!job.reviewEventId && checked.has(hash)) declined.add(event.id);
   }
 
-  const { match, invalid, lookupFailed, blocked } = await matchSpinEvent(
+  const needsLookup = events.some(
+    (event) => !declined.has(event.id) && requiresDistanceCheck(event),
+  );
+  const addresses =
+    job.location && needsLookup ? await geocodeSpinAddress(job.location) : [];
+
+  // Only a failed lookup defers a distance check. An empty result allows matching.
+  const available = (event: SpinEvent) =>
+    addresses !== null || !requiresDistanceCheck(event);
+  const review = await matchSpinEvent(
     job,
-    events,
+    events.filter(available),
+    addresses ?? [],
     key,
     declined,
   );
 
-  // If GURS blocked the current link, the model saw no alternatives either.
+  // A blocked link means the model saw no alternatives either.
+  const blocked = !review && addresses === null;
   if (!blocked) {
     for (const { event, hash } of reports) {
-      if (lookupFailed && requiresDistanceCheck(event)) continue;
-      checked.add(hash);
+      if (available(event)) checked.add(hash);
     }
   }
 
   return {
-    match,
-    invalid,
+    match: review?.match,
+    invalid: review?.invalid ?? false,
     revision,
     checkedReports: [...checked],
     // After one retry, wait for the catalog to change.
-    retryLookup: lookupFailed && job.state !== EventJobState.LOOKUP,
+    retryLookup: addresses === null && job.state !== EventJobState.LOOKUP,
   };
 }

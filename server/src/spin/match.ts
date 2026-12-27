@@ -1,6 +1,6 @@
 import { logInfo } from "@/log";
 import { requestOpenAI } from "@/openai";
-import { geocodeSpinAddress, spinDistanceMetres } from "@/spin/geocode";
+import { spinDistanceMetres } from "@/spin/geocode";
 import instructions from "@/spin/instructions.txt" with { type: "text" };
 import type { SpinAddress } from "@/types/spin/address";
 import { spinDecisionSchema, SpinLinkStatus } from "@/types/spin/decision";
@@ -48,89 +48,45 @@ function conflictsWithAddress(event: SpinEvent, addresses: SpinAddress[]) {
   );
 }
 
-async function findCandidates(
-  pager: SpinPager,
-  events: SpinEvent[],
-  declined: ReadonlySet<string>,
-) {
-  const { location, reviewEventId } = pager;
-  const needsLookup = events.some(
-    (event) => !declined.has(event.id) && requiresDistanceCheck(event),
-  );
-  const points =
-    location && needsLookup ? await geocodeSpinAddress(location) : [];
-  // An empty result allows matching. Only a failed lookup defers reports.
-  const lookupFailed = points === null;
-  const addresses = points ?? [];
-
-  let conflict = false;
-  const candidates: SpinEvent[] = [];
-  for (const event of events) {
-    if (lookupFailed && requiresDistanceCheck(event)) continue;
-    if (conflictsWithAddress(event, addresses)) {
-      if (event.id === reviewEventId) conflict = true;
-      continue;
-    }
-    candidates.push(event);
-  }
-  return { candidates, addresses, conflict, lookupFailed };
-}
-
-function pagerEvidence(
-  pager: SpinPager,
-  receivedAt: string,
-  addresses: SpinAddress[],
-) {
-  const units = pager.receptions.map((row) => row.unitName).filter(Boolean);
-  const unitName = [...new Set(units)].join(", ");
-  return {
-    message: pager.content,
-    receivedAt,
-    location: pager.location ?? null,
-    ...(unitName && { unitName }),
-    ...(addresses.length && { verifiedAddressCandidates: addresses }),
-  };
-}
-
-function incidentEvidence(
-  event: SpinEvent,
-  dispatch: number,
-  addresses: SpinAddress[],
-  declined: ReadonlySet<string>,
-) {
-  const minutes = (dispatch - Date.parse(event.eventAt)) / 60_000;
-  // Only round the distances shown to the model, never the validation inputs.
-  const distancesMetres = addresses.map((address) =>
-    Math.round(spinDistanceMetres(event, address)),
-  );
-  return {
-    ...event,
-    ...(declined.has(event.id) && { previouslyDeclined: true }),
-    hasNarrative: !!event.description,
-    minutesFromDispatch: Number(minutes.toFixed(2)),
-    ...(addresses.length && { distancesMetres }),
-  };
-}
-
 export async function matchSpinEvent(
   pager: SpinPager,
   events: SpinEvent[],
+  addresses: SpinAddress[],
   key: string,
   declined: ReadonlySet<string>,
 ) {
   const receivedAt = pager.receptions.at(-1)!.time;
   const dispatch = Date.parse(receivedAt);
-  const { candidates, addresses, conflict, lookupFailed } =
-    await findCandidates(pager, events, declined);
-
-  // A proven distance conflict permits replacement. A missing report doesn't.
-  const currentLinkId = conflict ? undefined : pager.reviewEventId;
-  if (currentLinkId && !candidates.some((event) => event.id === currentLinkId))
-    return { invalid: false, lookupFailed, blocked: lookupFailed };
+  // A missing report blocks review. A proven distance conflict permits replacement.
+  const { reviewEventId } = pager;
+  if (reviewEventId && !events.some((event) => event.id === reviewEventId))
+    return;
+  const candidates = events.filter(
+    (event) => !conflictsWithAddress(event, addresses),
+  );
+  const conflict =
+    !!reviewEventId && !candidates.some((event) => event.id === reviewEventId);
+  const currentLinkId = conflict ? undefined : reviewEventId;
 
   // Previously declined reports are for comparison only.
   const selectable = candidates.filter((event) => !declined.has(event.id));
-  if (!selectable.length) return { invalid: conflict, lookupFailed };
+  if (!selectable.length) return { invalid: conflict };
+
+  const units = pager.receptions.map((row) => row.unitName).filter(Boolean);
+  const unitName = [...new Set(units)].join(", ");
+  const incidents = candidates.map((event) => {
+    const minutes = (dispatch - Date.parse(event.eventAt)) / 60_000;
+    const distancesMetres = addresses.map((address) =>
+      Math.round(spinDistanceMetres(event, address)),
+    );
+    return {
+      ...event,
+      ...(declined.has(event.id) && { previouslyDeclined: true }),
+      hasNarrative: !!event.description,
+      minutesFromDispatch: Number(minutes.toFixed(2)),
+      ...(addresses.length && { distancesMetres }),
+    };
+  });
 
   const proposal = await requestOpenAI({
     key,
@@ -139,11 +95,15 @@ export async function matchSpinEvent(
     name: "pager_spin_incident",
     schema: spinDecisionSchema(selectable, addresses.length, currentLinkId),
     data: {
-      pager: pagerEvidence(pager, receivedAt, addresses),
+      pager: {
+        message: pager.content,
+        receivedAt,
+        location: pager.location ?? null,
+        ...(unitName && { unitName }),
+        ...(addresses.length && { verifiedAddressCandidates: addresses }),
+      },
       currentLinkId: currentLinkId ?? null,
-      incidents: candidates.map((event) =>
-        incidentEvidence(event, dispatch, addresses, declined),
-      ),
+      incidents,
     },
   });
 
@@ -151,7 +111,6 @@ export async function matchSpinEvent(
     conflict || proposal.currentLinkStatus === SpinLinkStatus.INVALID;
 
   function validateChoice() {
-    const { reviewEventId } = pager;
     const chosen = selectable.find((event) => event.id === proposal.incidentId);
     if (!chosen) return;
     if (invalid && chosen.id === reviewEventId)
@@ -172,5 +131,5 @@ export async function matchSpinEvent(
   logInfo(
     `SPIN evidence for call ${pager.id}: addresses=${addresses.length}; proposed=${JSON.stringify(proposal)}; validated=${JSON.stringify({ incidentId: match?.id ?? null, invalid })}`,
   );
-  return { match, invalid, lookupFailed };
+  return { match, invalid };
 }
