@@ -333,7 +333,7 @@ export class SpinSync {
     const occurred = Date.parse(event.eventAt);
     if (now >= occurred + 48 * hour) return 0;
     if (!hasSpinReport(event, this.municipalities))
-      return Math.min(now + hour, occurred + 48 * hour);
+      return Math.min(this.pollAt || now + hour, occurred + 48 * hour);
     return now < occurred + 24 * hour
       ? occurred + 24 * hour
       : occurred + 48 * hour;
