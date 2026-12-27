@@ -16,6 +16,7 @@ import {
 
 const hour = 3_600_000;
 const retry = 300_000;
+const fastRetry = 5000;
 
 export class SpinSync {
   private archived = new Map<string, StoredSpinEvent>();
@@ -120,7 +121,8 @@ export class SpinSync {
         const notice = this.notices.get(id);
         if (notice) {
           // End long backoff on recovery, but keep the live debounce and fast retries.
-          if (notice.attempts > 2) notice.due = due;
+          if (notice.attempts > 2 || notice.due > due + fastRetry)
+            notice.due = due;
         } else
           this.notices.set(id, {
             due,
@@ -145,7 +147,7 @@ export class SpinSync {
       if (done || notice.expiresAt <= Date.now()) this.notices.delete(id);
       else {
         notice.attempts++;
-        notice.due = Date.now() + (notice.attempts <= 2 ? 5000 : retry);
+        notice.due = Date.now() + (notice.attempts <= 2 ? fastRetry : retry);
       }
     }
     if (this.abort.signal.aborted) return;
