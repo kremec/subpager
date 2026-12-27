@@ -1,6 +1,6 @@
 import { logInfo } from "@/log";
 import { requestOpenAI } from "@/openai";
-import { dispatchTime } from "@/pager/event-job";
+import { SPIN_MATCHING_HORIZON } from "@/pager/event-job";
 import {
   geocodeSpinAddress,
   spinDistanceMetres,
@@ -31,7 +31,8 @@ function candidateReports(job: EventJob, catalog: SpinCatalog) {
   if (reviewEventId && !reports.some(({ event }) => event.id === reviewEventId))
     return [];
 
-  const dispatch = dispatchTime(job);
+  // Recover the reception time that set this job's deadline.
+  const dispatch = job.expiresAt - SPIN_MATCHING_HORIZON;
   // Only written reports can explain a follow-up after the usual window.
   return reports.filter(
     ({ event }) =>

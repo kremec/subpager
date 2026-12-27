@@ -9,7 +9,7 @@ import {
 import { dirname } from "node:path";
 import type { z } from "zod";
 
-import { errorMessage, logError } from "@/log";
+import { logError } from "@/log";
 
 export function syncPath(path: string, content?: string) {
   const descriptor = openSync(path, content === undefined ? "r" : "w", 0o600);
@@ -34,8 +34,9 @@ export function readCache<T>(path: string, schema: z.ZodType<T>): T[] {
     const entries: unknown[] = JSON.parse(readFileSync(path, "utf8"));
     return entries.flatMap((entry) => schema.safeParse(entry).data ?? []);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT")
-      logError(`Ignoring cache ${path}: ${errorMessage(error)}`);
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    if (!(error instanceof SyntaxError)) throw error;
+    logError(`Ignoring cache ${path}: ${error.message}`);
     return [];
   }
 }

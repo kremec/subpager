@@ -53,7 +53,7 @@ async function main() {
     stopping = true;
     logInfo("Stopping Subpager");
     // In-flight uploads and health checks can still send alerts.
-    await Promise.all([
+    await Promise.allSettled([
       outbox.stop(),
       stopProcessor(),
       receiver?.stop(),

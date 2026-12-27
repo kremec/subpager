@@ -52,19 +52,18 @@ export class SpinSync implements SpinCatalog {
     () => this.run(),
   );
 
+  private queuePath: string;
+
   constructor(
     private db: Firestore,
     private url: string,
     private cachePath: string,
   ) {
+    this.queuePath = `${cachePath}.pending`;
     for (const report of readCache(cachePath, cachedReport))
       this.cached.set(report.id, report);
     for (const { id, expiresAt } of readCache(this.queuePath, storedNotice))
-      this.pending.set(id, { due: 0, attempts: briefRetries, expiresAt });
-  }
-
-  private get queuePath() {
-    return `${this.cachePath}.pending`;
+      this.pending.set(id, { due: 0, attempts: 0, expiresAt });
   }
 
   start(onChange: () => void) {
@@ -140,16 +139,18 @@ export class SpinSync implements SpinCatalog {
   }
 
   // The newest read goes first, so live notices don't wait for a full refresh.
-  private nextRead() {
+  private nextRead(failed: ReadonlySet<PendingRead>) {
     const now = Date.now();
     return [...this.pending]
-      .filter(([, { due }]) => due <= now)
+      .filter(([, read]) => read.due <= now && !failed.has(read))
       .sort(([, a], [, b]) => b.due - a.due)[0];
   }
 
   private async readPending() {
+    // Leave failed reads for a later run, so an outage can't hold up matching.
+    const failed = new Set<PendingRead>();
     let failure: unknown;
-    for (let next; (next = this.nextRead());) {
+    for (let next; (next = this.nextRead(failed));) {
       const [id, read] = next;
       let done = read.attempts >= briefRetries;
       try {
@@ -161,6 +162,7 @@ export class SpinSync implements SpinCatalog {
       } catch (error) {
         this.abort.signal.throwIfAborted();
         failure = error;
+        failed.add(read);
         done = false;
       }
       // Keep a newer notice that arrived during the request.

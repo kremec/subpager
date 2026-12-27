@@ -26,12 +26,8 @@ export async function publishSpinMatch(
   if (result.match || result.invalid) {
     const event = await tx.get(job.eventRef);
     const report = await replaceSpinLink(tx, event, result.match);
-    // A peer may have published a different description during inference.
-    if (
-      result.match?.description &&
-      report?.description === result.match.description
-    )
-      return;
+    // Review again if a peer published a different version during inference.
+    if (report?.description && isDeepStrictEqual(report, result.match)) return;
     link = report?.id;
   }
   if (expiresAt <= Date.now()) return;
