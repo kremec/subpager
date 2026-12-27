@@ -7,7 +7,6 @@ import {
 import { logError } from "@/log";
 
 interface ExpoResponse {
-  errors?: object[];
   data: { status: "ok" | "error"; details?: { error?: string } }[];
 }
 
@@ -64,7 +63,7 @@ export async function sendPush(
   devices: Device[],
   latest?: PushSession,
 ) {
-  if (!devices.length || Date.now() >= alert.expiresAt) return;
+  if (Date.now() >= alert.expiresAt) return;
   const accessToken = process.env.EXPO_ACCESS_TOKEN;
   const response = await fetch("https://exp.host/--/api/v2/push/send", {
     method: "POST",
@@ -78,8 +77,7 @@ export async function sendPush(
     signal: AbortSignal.timeout(10_000),
   });
   if (!response.ok) throw new Error(`Expo HTTP ${response.status}`);
-  const { data, errors }: ExpoResponse = await response.json();
-  if (errors) throw new Error("Expo rejected the request");
+  const { data }: ExpoResponse = await response.json();
   for (const { status, details } of data)
     if (status === "error")
       logError(`Expo rejected push: ${details?.error ?? "unknown error"}`);
