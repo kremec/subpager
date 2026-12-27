@@ -1,19 +1,19 @@
-import { sendPush } from "@/notifications/expo";
+import {
+  deviceSchema,
+  sendPush,
+  type Device,
+  type PushNotification,
+} from "@/notifications/expo";
 import { logError } from "@/log";
 import type { PushSession } from "@/types/notifications/push-session";
 import { watchQuery } from "@/firestore/watch-query";
 import { showsContent } from "@shared/event-filters";
-import { deviceSchema, type Device } from "@/types/notifications/device";
 import type { Firestore } from "firebase-admin/firestore";
-import {
-  PushKind,
-  type PushNotification,
-} from "@/types/notifications/push-notification";
 
 type Roster = Map<string, Device>;
 
 function subscribed(device: Device, alert: PushNotification) {
-  if (alert.kind === PushKind.DOWNTIME) return device.maintainer;
+  if (alert.kind === "downtime") return device.maintainer;
   return (
     !device.disabledRegions.includes(alert.region) &&
     showsContent(alert.body, device)
@@ -83,13 +83,14 @@ export class FirestoreUsers {
   private async deliver(alert: PushNotification) {
     const roster = await this.ready();
     if (Date.now() >= alert.expiresAt) return;
-    const recipients = [...roster].filter(([, device]) =>
-      subscribed(device, alert),
-    );
+    const recipients = roster
+      .entries()
+      .filter(([, device]) => subscribed(device, alert))
+      .toArray();
     if (!recipients.length) return;
 
     let latest: PushSession | undefined;
-    if (alert.kind === PushKind.PAGER && alert.session.revision > 1) {
+    if (alert.kind === "pager" && alert.session.revision > 1) {
       // Give Android time to display the first card. A peer may have added more rows.
       await Bun.sleep(2000);
       if (Date.now() >= alert.expiresAt) return;
@@ -106,15 +107,13 @@ export class FirestoreUsers {
       if (start >= alert.expiresAt) return;
       this.nextBatchAt = start + 167;
       if (start > now) await Bun.sleep(start - now);
-      const devices: Device[] = [];
-      for (const [id, previous] of recipients.slice(i, i + 100)) {
+      const devices = recipients.slice(i, i + 100).flatMap(([id, previous]) => {
         const current = this.roster?.get(id);
-        if (
-          current?.expoPushToken === previous.expoPushToken &&
+        return current?.expoPushToken === previous.expoPushToken &&
           subscribed(current, alert)
-        )
-          devices.push(current);
-      }
+          ? current
+          : [];
+      });
       await sendPush(alert, devices, latest).catch((error) =>
         logError("Expo: " + error.message),
       );

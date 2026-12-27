@@ -1,11 +1,23 @@
 import { logError } from "@/log";
-import type { Device } from "@/types/notifications/device";
-import {
-  PushKind,
-  type PushNotification,
-} from "@/types/notifications/push-notification";
+import type { pagerNotification } from "@/notifications/pager-notification";
 import type { PushSession } from "@/types/notifications/push-session";
-import type { Region } from "@shared/event-filters";
+import { regions, type Region } from "@shared/event-filters";
+import { z } from "zod";
+
+export const deviceSchema = z.object({
+  approved: z.literal(true),
+  expoPushToken: z.string().min(1),
+  disabledRegions: z.array(z.enum(regions)).default([]),
+  showTestEvents: z.boolean().optional(),
+  showVajaEvents: z.boolean().optional(),
+  maintainer: z.boolean().catch(false),
+  androidPagerRows: z.boolean().catch(false),
+});
+
+export type Device = z.infer<typeof deviceSchema>;
+export type PushNotification =
+  | NonNullable<ReturnType<typeof pagerNotification>>
+  | { kind: "downtime"; title: string; body: string; expiresAt: number };
 
 interface ExpoTicket {
   status: "ok" | "error";
@@ -31,7 +43,7 @@ function message(
     interruptionLevel: "time-sensitive",
     relevanceScore: 1,
   };
-  if (alert.kind === PushKind.DOWNTIME)
+  if (alert.kind === "downtime")
     return { ...notification, title: alert.title, data: { kind: alert.kind } };
 
   const { disabledRegions, androidPagerRows } = device;
