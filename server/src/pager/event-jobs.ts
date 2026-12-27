@@ -1,4 +1,8 @@
-import { FieldValue, type Firestore } from "firebase-admin/firestore";
+import {
+  FieldValue,
+  GrpcStatus,
+  type Firestore,
+} from "firebase-admin/firestore";
 import {
   EventJobState,
   type EventJob,
@@ -6,6 +10,7 @@ import {
   type EventClaim,
   type EventResult,
 } from "@/types/pager/event-job";
+import { isObject } from "@/validation";
 import { extractLocation } from "@/location";
 import { createErrorReporter } from "@/log";
 import { OpenAIError } from "@/openai";
@@ -16,7 +21,8 @@ import type { SpinSync } from "@/spin/sync";
 export class EventJobs {
   private pausedUntil = 0;
   private pending?: { job: EventClaim; result: EventResult; at: number };
-  private retryAt = new Map<string, number>();
+  private offlineUntil = 0;
+  private contention = new Map<string, number>();
   private storage = createErrorReporter("eventJobs");
   private report = createErrorReporter("Event processing");
 
@@ -30,9 +36,14 @@ export class EventJobs {
     if (this.pending) return { id: this.pending.job.id, at: this.pending.at };
     let next;
     const now = Date.now();
-    for (const [id, at] of this.retryAt) if (at <= now) this.retryAt.delete(id);
+    for (const [id, at] of this.contention)
+      if (at <= now) this.contention.delete(id);
     for (const job of jobs) {
-      const at = Math.max(this.dueAt(job), this.retryAt.get(job.id) ?? 0);
+      const at = Math.max(
+        this.dueAt(job),
+        this.offlineUntil,
+        this.contention.get(job.id) ?? 0,
+      );
       if (job.state === EventJobState.LOCATION && at <= now)
         return { id: job.id, at };
       if (at < (next?.at ?? Infinity)) next = { id: job.id, at };
@@ -185,11 +196,13 @@ export class EventJobs {
       this.pending = undefined;
       this.storage(null);
     } catch (error) {
-      // Retry an uncommitted result before paying again. A failed claim
-      // only delays that page, so other receivers' leases don't block us.
+      // Keep paid results. Contention delays just one page; an outage
+      // must not cause another transaction for every other due page.
       const at = Date.now() + 15_000;
       if (this.pending) this.pending.at = at;
-      else this.retryAt.set(id, at);
+      else if (isObject(error) && error.code === GrpcStatus.ABORTED)
+        this.contention.set(id, at);
+      else this.offlineUntil = at;
       this.storage(error instanceof Error ? error.message : String(error));
     }
   }
