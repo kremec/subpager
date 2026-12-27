@@ -77,13 +77,10 @@ export function startEventJobs(
         !event!.exists ||
         event!.get("deleted") ||
         event!.get("spinEvent.id") !== job.reviewEventId;
-      if (obsolete || (!locating && job.expiresAt <= now)) {
-        tx.delete(ref);
-        return;
-      }
-      if (job.failures >= MAX_ATTEMPTS) {
+      const expired = !locating && job.expiresAt <= now;
+      if (obsolete || expired || job.failures >= MAX_ATTEMPTS) {
         // Failed extraction still allows matching against the original text.
-        if (locating) tx.set(ref, newEventJob(job.expiresAt));
+        if (locating && !obsolete) tx.set(ref, newEventJob(job.expiresAt));
         else tx.delete(ref);
         return;
       }
@@ -149,8 +146,7 @@ export function startEventJobs(
       let next: EventJob | undefined;
       if ("location" in result) {
         const updatedAt = FieldValue.serverTimestamp();
-        if ((job.location ?? null) !== result.location)
-          tx.update(job.eventRef, { ...result, updatedAt });
+        if (result.location) tx.update(job.eventRef, { ...result, updatedAt });
         if (expiresAt > Date.now()) next = newEventJob(expiresAt);
       } else next = await publishSpinMatch(tx, job, result, expiresAt);
 
