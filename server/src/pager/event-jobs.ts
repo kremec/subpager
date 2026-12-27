@@ -131,14 +131,17 @@ export function startEventJobs(
 
   async function commit(job: EventClaim, result: EventResult) {
     const ref = db.collection("eventJobs").doc(job.id);
-    const release = { claimId: FieldValue.delete(), leaseUntil: 0 };
     await db.runTransaction(async (tx) => {
       const current = await tx.get(ref);
       // Another receiver, a manual edit or a deletion can invalidate the claim.
       if (current.get("claimId") !== job.claimId) return;
 
       if ("nextAttempt" in result) {
-        tx.update(ref, { ...release, ...result });
+        tx.update(ref, {
+          claimId: FieldValue.delete(),
+          leaseUntil: 0,
+          ...result,
+        });
         return;
       }
 
