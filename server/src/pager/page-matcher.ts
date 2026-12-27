@@ -20,10 +20,10 @@ function pagerDay(time: string | number) {
   return dayFormatter.format(new Date(time));
 }
 
-function normalizeContent(content: string, lineBreak = "\n") {
+function normalizeContent(content: string) {
   return (
     content
-      .replace(/<CR><LF>|<CR>|<LF>|\r\n?|\n/g, lineBreak)
+      .replace(/<CR><LF>|<CR>|<LF>|\r\n?|\n/g, "\n")
       .trim()
       // oxlint-disable-next-line no-control-regex
       .replace(/(?:<(?:EOT|NUL)>|[\x00\x04])+$/, "")
@@ -75,18 +75,6 @@ export function pageMatcher(page: Reception) {
     );
   }
 
-  // Reusing a source ID requires the original body, not a fuzzy match.
-  function isReplay(event: PagerEvent) {
-    return (
-      pagerDay(event.receptions[0]!.time) === day &&
-      isEcho(event) &&
-      event.function === page.function &&
-      event.type === page.type &&
-      normalizeContent(event.content, " ") ===
-        normalizeContent(page.content, " ")
-    );
-  }
-
   function matches(candidate: PageBody) {
     const other = pageSignature(candidate);
     if (key !== other.key) return false;
@@ -95,5 +83,5 @@ export function pageMatcher(page: Reception) {
     return leven(text, other.text, { maxDistance: limit + 1 }) <= limit;
   }
 
-  return { key, day, days, receivedTime, content, isEcho, isReplay, matches };
+  return { key, day, days, receivedTime, content, isEcho, matches };
 }

@@ -8,7 +8,6 @@ import {
 import { join } from "node:path";
 import { ZodError } from "zod";
 
-import { FirebaseInputError } from "@/firestore/events";
 import { logError } from "@/log";
 import { schedule } from "@/schedule";
 import { syncPath } from "@/storage";
@@ -36,12 +35,9 @@ export function startOutbox(
       await ingest(receptionSchema.parse(JSON.parse(json)));
       rmSync(path);
     } catch (error) {
-      const invalid =
-        error instanceof SyntaxError ||
-        error instanceof ZodError ||
-        error instanceof FirebaseInputError;
+      const invalid = error instanceof SyntaxError || error instanceof ZodError;
       if (!invalid) throw error;
-      // Keep a torn or conflicting file for inspection.
+      // Keep a torn file for inspection.
       renameSync(path, path + ".rejected");
       logError(`Outbox reception rejected: ${path} (${error.message})`);
     }

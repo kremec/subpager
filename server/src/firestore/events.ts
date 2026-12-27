@@ -19,8 +19,6 @@ import { PageType, type PagerEvent, type Reception } from "@/types/pager/page";
 import { unitDetails } from "@/types/pager/ric-unit";
 import type { PagerReception } from "@shared/events";
 
-export class FirebaseInputError extends Error {}
-
 export async function ingest(db: Firestore, page: Reception) {
   if (page.type === PageType.TONE) return;
 
@@ -93,13 +91,7 @@ async function prepareReception(
     days.doc(matcher.day),
   )) as [DocumentSnapshot, DocumentSnapshot, DocumentSnapshot];
 
-  if (source.exists) {
-    if (source.get("deleted") === true) return;
-    if (matcher.isReplay(source.data() as PagerEvent)) return;
-    throw new FirebaseInputError(
-      `Source ID ${page.sourceId} has conflicting content`,
-    );
-  }
+  if (source.exists) return;
 
   const matches = [];
   for (const day of matcher.days) {
