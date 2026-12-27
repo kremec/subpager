@@ -88,14 +88,14 @@ export async function reviewReports(
   const events: SpinReport[] = [];
   for (const { event, hash } of candidateReports(job, catalog)) {
     // Rejected links count as checked, but never go back to the model.
+    if (!job.spinRejectedEventIds?.includes(event.id)) {
+      // When reviewing a link, allow declined alternatives in case it is invalid.
+      if (!reviewEventId && checked.has(hash)) declined.add(event.id);
+      events.push(event);
+    }
     checked.add(hash);
-    if (job.spinRejectedEventIds?.includes(event.id)) continue;
-    // When reviewing a link, allow declined alternatives in case it is invalid.
-    if (!reviewEventId && job.checkedReports?.includes(hash))
-      declined.add(event.id);
-    events.push(event);
   }
-  const checkedReports = [...checked];
+  const review = { revision: catalog.revision, checkedReports: [...checked] };
   const addresses =
     location && events.length > declined.size
       ? await geocodeSpinAddress(location)
@@ -114,7 +114,7 @@ export async function reviewReports(
 
   // Previously declined reports are for comparison only.
   const selectable = candidates.filter((event) => !declined.has(event.id));
-  if (!selectable.length) return { invalid: conflict, checkedReports };
+  if (!selectable.length) return { ...review, invalid: conflict };
 
   const units = receptions.map((row) => row.unitName).filter(Boolean);
   const unitName = [...new Set(units)].join(", ");
@@ -174,5 +174,5 @@ export async function reviewReports(
   logInfo(
     `SPIN evidence for call ${id}: addresses=${addresses.length}; proposed=${JSON.stringify(proposal)}; validated=${JSON.stringify({ incidentId: match?.id ?? null, invalid })}`,
   );
-  return { match, invalid, checkedReports };
+  return { ...review, match, invalid };
 }
