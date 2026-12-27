@@ -125,6 +125,7 @@ export class RadioReceiver {
       watch("multimon-ng", decoder);
       watch("rtl_fm", rtl);
       await Promise.all([once(decoder, "spawn"), once(rtl, "spawn")]);
+      session.signal.throwIfAborted();
       const audio = new PagerLowPass();
       audio.on("data", (pcm: Buffer) => {
         if (session.signal.aborted || !pcm.length) return;
@@ -132,7 +133,11 @@ export class RadioReceiver {
         this.audio(pcm);
       });
       pipeline(rtl.stdout, audio, decoder.stdin, (error) => {
-        if (error) fail("Receiver audio: " + error.message);
+        if (!error || session.signal.aborted) return;
+        // The input pipe can break before the final decoded lines arrive.
+        // Let the decoder's close event end the session after stdout drains.
+        this.diagnostic("Receiver audio: " + error.message);
+        void terminate(decoder);
       });
       createInterface({ input: decoder.stdout }).on("line", (line) => {
         if (session.signal.aborted) return;
