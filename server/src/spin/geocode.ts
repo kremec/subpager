@@ -1,4 +1,4 @@
-import type { GursFeature, GursHouseNumber } from "@/types/spin/gurs";
+import type { GursHouseNumber } from "@/types/spin/gurs";
 import type { SpinEvent } from "@shared/events";
 import type { SpinAddress } from "@/types/spin/address";
 import { createErrorReporter } from "@/log";
@@ -54,67 +54,7 @@ async function features<T>(
     data.numberMatched !== data.features.length
   )
     throw new Error("Incomplete GURS response");
-  return data.features as GursFeature<T>[];
-}
-
-async function registered(layer: string, names: string[], signal: AbortSignal) {
-  const rows = await features<{ NAZIV: string }>(
-    layer,
-    "NAZIV",
-    matches("NAZIV", names),
-    signal,
-  );
-  return rows.some(({ properties }) =>
-    names.includes(normalized(properties.NAZIV)),
-  );
-}
-
-async function houseNumbers(
-  names: string[],
-  number: string,
-  suffix: string,
-  signal: AbortSignal,
-) {
-  const rows = await features<GursHouseNumber>(
-    "NASLOVI_HS",
-    "GEOM,ULICA_NAZIV,NASELJE_NAZIV,OBCINA_NAZIV,HS_STEVILKA,HS_DODATEK",
-    [
-      `HS_STEVILKA=${number}`,
-      suffix ? `HS_DODATEK ILIKE '${suffix}'` : "HS_DODATEK IS NULL",
-      `(${matches("ULICA_NAZIV", names)} OR (ULICA_NAZIV IS NULL AND (${matches("NASELJE_NAZIV", names)})))`,
-    ].join(" AND "),
-    signal,
-  );
-  return rows
-    .filter(
-      ({ properties: p }) =>
-        String(p.HS_STEVILKA) === number &&
-        normalized(p.HS_DODATEK ?? "") === suffix,
-    )
-    .map(({ properties: p, geometry }) => ({
-      street: p.ULICA_NAZIV ?? p.NASELJE_NAZIV,
-      town: p.NASELJE_NAZIV,
-      municipality: p.OBCINA_NAZIV,
-      longitude: geometry.coordinates[0],
-      latitude: geometry.coordinates[1],
-    }));
-}
-
-function parseAddress(text: string) {
-  const match =
-    /(?:^|, *)(([a-z0-9. -]+?) \/?(\d{1,4})([a-z]| [a-z](?=,|$))?)(?=,|$| ([a-z. ()-]+)$)/.exec(
-      text,
-    );
-  if (!match) return;
-  // Don't mistake a house suffix or distance for a note. "v" means "in".
-  const note = match[5];
-  if (note && !note.startsWith("v ") && /^(?:[a-z]|km)\b/.test(note)) return;
-  const before = match[2]!.trim();
-  const number = match[3]!;
-  const suffix = match[4]?.trim() ?? "";
-  const words = before.split(" ").slice(-5);
-  const names = words.map((_, i) => words.slice(i).join(" "));
-  return { source: match[1]!, before, names, number, suffix };
+  return data.features as T[];
 }
 
 // A venue can precede an address just like a town. Reject a conflicting
@@ -136,61 +76,96 @@ async function hasConflictingPlace(
       names.push(words.slice(-i).join(" "));
     return names;
   });
+  async function registered(layer: string, names: string[]) {
+    const rows = await features<{ properties: { NAZIV: string } }>(
+      layer,
+      "NAZIV",
+      matches("NAZIV", names),
+      signal,
+    );
+    return rows.some(({ properties }) =>
+      names.includes(normalized(properties.NAZIV)),
+    );
+  }
+
   const conflict = await Promise.all([
-    registered("NASELJA", prefix ? [...towns, before] : towns, signal),
-    registered("OBCINE", towns, signal),
-    prefix && registered("ULICE", [before], signal),
+    registered("NASELJA", prefix ? [...towns, before] : towns),
+    registered("OBCINE", towns),
+    prefix && registered("ULICE", [before]),
   ]);
   return conflict.some(Boolean);
 }
 
-async function lookup(
-  text: string,
-  signal: AbortSignal,
-): Promise<SpinAddress[]> {
-  const address = parseAddress(text);
-  if (!address) return [];
-  const { source, before, names, number, suffix } = address;
-  const points = await houseNumbers(names, number, suffix, signal);
-  // Prefer "Nova vas" over "Vas", then use a stated town to disambiguate.
-  const name = names.find((name) =>
-    points.some((p) => normalized(p.street) === name),
+async function lookup(text: string): Promise<SpinAddress[]> {
+  const match =
+    /(?:^|, *)(([a-z0-9. -]+?) \/?(\d{1,4})([a-z]| [a-z](?=,|$))?)(?=,|$| ([a-z. ()-]+)$)/.exec(
+      text,
+    );
+  if (!match) return [];
+  // Don't mistake a house suffix or distance for a note. "v" means "in".
+  const note = match[5];
+  if (note && !note.startsWith("v ") && /^(?:[a-z]|km)\b/.test(note)) return [];
+  const before = match[2]!.trim();
+  const number = match[3]!;
+  const suffix = match[4]?.trim() ?? "";
+  const words = before.split(" ").slice(-5);
+  const names = words.map((_, i) => words.slice(i).join(" "));
+  const signal = AbortSignal.timeout(10_000);
+  const rows = await features<GursHouseNumber>(
+    "NASLOVI_HS",
+    "GEOM,ULICA_NAZIV,NASELJE_NAZIV,OBCINA_NAZIV,HS_STEVILKA,HS_DODATEK",
+    [
+      `HS_STEVILKA=${number}`,
+      suffix ? `HS_DODATEK ILIKE '${suffix}'` : "HS_DODATEK IS NULL",
+      `(${matches("ULICA_NAZIV", names)} OR (ULICA_NAZIV IS NULL AND (${matches("NASELJE_NAZIV", names)})))`,
+    ].join(" AND "),
+    signal,
   );
+  // Prefer "Nova vas" over "Vas", then use a stated town to disambiguate.
+  const houses = rows.filter(
+    ({ properties: p }) =>
+      String(p.HS_STEVILKA) === number &&
+      normalized(p.HS_DODATEK ?? "") === suffix,
+  );
+  const streets = Map.groupBy(houses, ({ properties: p, geometry }) => {
+    if (!geometry?.coordinates) throw new Error("Missing GURS coordinates");
+    return normalized(p.ULICA_NAZIV ?? p.NASELJE_NAZIV);
+  });
+  const name = names.find((name) => streets.has(name));
   if (!name) return [];
-  const exact = points.filter((p) => normalized(p.street) === name);
+  const exact = streets.get(name)!;
   const prefix = before.slice(0, -name.length).trim();
   const context = text
-    .replace(source, prefix)
+    .replace(match[1]!, prefix)
     .split(/[,()]/)
     .map((s) => s.trim())
     .filter(Boolean);
   const places = " " + context.join(" ") + " ";
-  const local = exact.filter(({ town, municipality }) =>
-    [town, municipality].some((place) =>
+  const local = exact.filter(({ properties: p }) =>
+    [p.NASELJE_NAZIV, p.OBCINA_NAZIV].some((place) =>
       places.includes(" " + normalized(place) + " "),
     ),
   );
-
   if (
     !local.length &&
     context.length &&
     (await hasConflictingPlace(context, before, prefix, signal))
   )
     return [];
-  return (local.length ? local : exact).map(
-    ({ street, town, municipality, latitude, longitude }) => {
-      if (!Number.isFinite(latitude) || !Number.isFinite(longitude))
-        throw new Error("Missing GURS coordinates");
-      const places = [...new Set([town, municipality])].filter(
-        (place) => place !== street,
-      );
-      return {
-        address: [street + " " + number + suffix, ...places].join(", "),
-        latitude,
-        longitude,
-      };
-    },
-  );
+
+  return (local.length ? local : exact).map(({ properties: p, geometry }) => {
+    const [longitude, latitude] = geometry.coordinates;
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude))
+      throw new Error("Missing GURS coordinates");
+    const street = p.ULICA_NAZIV ?? p.NASELJE_NAZIV;
+    const places = new Set([p.NASELJE_NAZIV, p.OBCINA_NAZIV]);
+    places.delete(street);
+    return {
+      address: [street + " " + number + suffix, ...places].join(", "),
+      latitude,
+      longitude,
+    };
+  });
 }
 
 export async function geocodeSpinAddress(
@@ -200,7 +175,7 @@ export async function geocodeSpinAddress(
   const cached = cache.get(text);
   if (cached) return cached;
   try {
-    const result = await lookup(text, AbortSignal.timeout(10_000));
+    const result = await lookup(text);
     if (cache.size >= 200) cache.delete(cache.keys().next().value!);
     cache.set(text, result);
     report(null);
