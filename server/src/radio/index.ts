@@ -1,21 +1,11 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { createErrorReporter, logInfo } from "@/log";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import {
-  BYTES_PER_SECOND,
-  SAMPLE_RATE,
-  PagerLowPass,
-  POCSAG_LOW_PASS_HZ,
-} from "@/radio/audio";
-import { CaptureWindow, PcmRing, secondsToBytes } from "@/radio/clip";
+import { PagerLowPass } from "@/radio/audio";
+import { ClipRecorder } from "@/radio/clip";
 import { multimonArgs, parseDecoderLine, rtlFmArgs } from "@/radio/decoder";
-import type { Page } from "@/types/pager/page";
-import type { PendingClip } from "@/types/radio/pending-clip";
 import type { ReceiverOptions } from "@/types/radio/receiver-options";
 import { RadioStatus, type RadioState } from "@/types/radio/radio-state";
 
@@ -44,10 +34,7 @@ export class RadioReceiver {
   private running?: Promise<void>;
   private report = createErrorReporter("Receiver");
   private diagnostic = createErrorReporter("Radio diagnostic");
-  private ring = new PcmRing(0);
-  private pending: PendingClip | undefined;
-  private fileQueue: Promise<void> = Promise.resolve();
-  private queuedClips = 0;
+  private clips?: ClipRecorder;
   private state: RadioState = {
     state: RadioStatus.STOPPED,
     error: null,
@@ -55,7 +42,10 @@ export class RadioReceiver {
     restartCount: 0,
   };
 
-  constructor(private readonly options: ReceiverOptions) {}
+  constructor(private readonly options: ReceiverOptions) {
+    if (options.clips.enabled)
+      this.clips = new ClipRecorder(options, this.diagnostic);
+  }
 
   status(): RadioState {
     return { ...this.state };
@@ -96,13 +86,9 @@ export class RadioReceiver {
 
   private async listen(started: () => void) {
     const { signal } = this.shutdown;
-    const { clips } = this.options;
     this.state.state = RadioStatus.STARTING;
     this.state.error = null;
     this.state.lastAudioAt = null;
-    this.ring = new PcmRing(
-      clips.enabled ? secondsToBytes(clips.preSeconds) : 0,
-    );
     const decoder = spawn(this.options.multimonPath, multimonArgs());
     let rtl: ChildProcessWithoutNullStreams | undefined;
     const done = Promise.withResolvers<string>();
@@ -132,7 +118,7 @@ export class RadioReceiver {
         if (!active) return;
         const call = parseDecoderLine(line);
         if (!call) return;
-        this.captureCall(call);
+        this.clips?.record(call);
         this.options.onCall(call);
       });
       for (const [name, child] of [
@@ -161,8 +147,7 @@ export class RadioReceiver {
       active = false;
       clearTimeout(watchdog);
       signal.removeEventListener("abort", stop);
-      if (this.pending) this.saveClip(this.pending);
-      this.pending = undefined;
+      this.clips?.reset(this.state.lastAudioAt);
       await Promise.all([terminate(rtl), terminate(decoder)]);
     }
   }
@@ -175,94 +160,13 @@ export class RadioReceiver {
       this.report(null);
       logInfo(`Receiver PCM resumed: ${this.state.lastAudioAt}`);
     }
-    if (this.pending?.capture.push(pcm)) {
-      this.saveClip(this.pending);
-      this.pending = undefined;
-    }
-    this.ring.push(pcm);
-  }
-
-  private captureCall(call: Page): void {
-    const config = this.options.clips;
-    if (!config.enabled) return;
-    if (this.pending) {
-      this.pending.calls.push(call);
-      this.pending.capture.extend();
-    } else {
-      const capture = new CaptureWindow(
-        this.ring,
-        secondsToBytes(config.postSeconds),
-        secondsToBytes(Math.max(30, config.preSeconds + config.postSeconds)),
-      );
-      this.pending = {
-        capture,
-        calls: [call],
-        startedAt: new Date(
-          Date.now() - (capture.byteLength / BYTES_PER_SECOND) * 1_000,
-        ).toISOString(),
-      };
-    }
-  }
-
-  private saveClip(pending: PendingClip): void {
-    const config = this.options.clips;
-    if (!pending.capture.byteLength) return;
-    // Avoid an unbounded write backlog if storage stalls while receiving.
-    if (this.queuedClips >= 8) {
-      this.diagnostic("Skipped audio clip: eight writes are already pending");
-      return;
-    }
-    const wav = pending.capture.wav();
-    const { startedAt, calls } = pending;
-    const endedAt = this.state.lastAudioAt!;
-    this.queuedClips++;
-    this.fileQueue = this.fileQueue
-      .then(async () => {
-        await mkdir(config.directory, { recursive: true });
-        const path = join(
-          config.directory,
-          `subpager-decoded-${endedAt.replace(/[:.]/g, "-")}-${randomUUID().slice(0, 8)}.wav`,
-        );
-        await writeFile(path, wav, {
-          flag: "wx",
-          mode: 0o600,
-        });
-        const { frequencyHz, device, gain, ppm, rtlFmPath, multimonPath } =
-          this.options;
-        const metadata = {
-          path,
-          reason: "decoded",
-          startedAt,
-          endedAt,
-          bytes: wav.length,
-          calls,
-          sampleRate: SAMPLE_RATE,
-          format: "PCM16 mono little-endian",
-          decoderVersion: "expected 1.6.1",
-          audioFilter: {
-            type: "butterworth-lowpass",
-            order: 4,
-            cutoffHz: POCSAG_LOW_PASS_HZ,
-          },
-          radio: { frequencyHz, device, gain, ppm, rtlFmPath, multimonPath },
-        };
-        await writeFile(
-          `${path}.json`,
-          JSON.stringify(metadata, null, 2) + "\n",
-          { flag: "wx", mode: 0o600 },
-        );
-        logInfo(`Saved decoded clip: ${path}`);
-      })
-      .catch((error) => this.diagnostic(`Clip write failed: ${String(error)}`))
-      .finally(() => {
-        this.queuedClips--;
-      });
+    this.clips?.push(pcm, this.state.lastAudioAt);
   }
 
   async stop() {
     this.shutdown.abort();
     await this.running;
-    await this.fileQueue;
+    await this.clips?.drain();
     this.state.state = RadioStatus.STOPPED;
   }
 }

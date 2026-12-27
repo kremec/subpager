@@ -1,93 +1,167 @@
-import { BYTES_PER_SECOND, SAMPLE_RATE } from "@/radio/audio";
+import { randomUUID } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { logInfo } from "@/log";
+import {
+  BYTES_PER_SECOND,
+  POCSAG_LOW_PASS_HZ,
+  SAMPLE_RATE,
+} from "@/radio/audio";
+import type { Page } from "@/types/pager/page";
+import type { ReceiverOptions } from "@/types/radio/receiver-options";
 
-function wavHeader(pcmBytes: number): Buffer {
-  const header = Buffer.alloc(44);
-  header.write("RIFF", 0);
-  header.writeUInt32LE(pcmBytes + 36, 4);
-  header.write("WAVEfmt ", 8);
-  header.writeUInt32LE(16, 16);
-  header.writeUInt16LE(1, 20);
-  header.writeUInt16LE(1, 22);
-  header.writeUInt32LE(SAMPLE_RATE, 24);
-  header.writeUInt32LE(BYTES_PER_SECOND, 28);
-  header.writeUInt16LE(2, 32);
-  header.writeUInt16LE(16, 34);
-  header.write("data", 36);
-  header.writeUInt32LE(pcmBytes, 40);
-  return header;
-}
+const headerBytes = 44;
+const privateFile = { flag: "wx", mode: 0o600 };
 
-/** A fixed byte ring avoids retaining a large backing Buffer through small slices. */
-export class PcmRing {
-  private readonly data: Buffer;
-  private position = 0;
-  private length = 0;
-
-  constructor(readonly capacity: number) {
-    this.data = Buffer.alloc(capacity);
-  }
-
-  push(chunk: Buffer): void {
-    if (!this.capacity) return;
-    chunk = chunk.subarray(-this.capacity);
-    const first = Math.min(chunk.length, this.capacity - this.position);
-    chunk.copy(this.data, this.position, 0, first);
-    chunk.copy(this.data, 0, first);
-    this.position = (this.position + chunk.length) % this.capacity;
-    this.length = Math.min(this.capacity, this.length + chunk.length);
-  }
-
-  copyTo(output: Buffer) {
-    // Once the ring wraps, the write position is the oldest sample.
-    if (this.length < this.capacity)
-      return this.data.copy(output, 0, 0, this.length);
-    const first = this.data.copy(output, 0, this.position);
-    return first + this.data.copy(output, first, 0, this.position);
-  }
-}
-
-export function secondsToBytes(seconds: number): number {
+function secondsToBytes(seconds: number): number {
   return Math.floor(seconds * SAMPLE_RATE) * 2;
 }
 
-/** A clip joins nearby calls and stops at a fixed maximum even during a long burst. */
-export class CaptureWindow {
-  private readonly data: Buffer;
-  private length: number;
-  private target = 0;
+function writeWavHeader(buf: Buffer, pcmBytes: number): void {
+  buf.write("RIFF", 0);
+  buf.writeUInt32LE(pcmBytes + 36, 4);
+  buf.write("WAVEfmt ", 8);
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(1, 20);
+  buf.writeUInt16LE(1, 22);
+  buf.writeUInt32LE(SAMPLE_RATE, 24);
+  buf.writeUInt32LE(BYTES_PER_SECOND, 28);
+  buf.writeUInt16LE(2, 32);
+  buf.writeUInt16LE(16, 34);
+  buf.write("data", 36);
+  buf.writeUInt32LE(pcmBytes, 40);
+}
+
+interface ActiveClip {
+  wav: Buffer<ArrayBuffer>;
+  bytes: number;
+  calls: Page[];
+  startedAt: string;
+}
+
+/** Keeps a pre-roll ring and captures nearby decoded calls into private WAV clips. */
+export class ClipRecorder {
+  private readonly ring: Buffer;
+  private readonly postBytes: number;
+  private readonly maxBytes: number;
+  private received = 0;
+  private active?: ActiveClip;
+  private queue = Promise.resolve();
+  private queued = 0;
 
   constructor(
-    history: PcmRing,
-    private postBytes: number,
-    maxBytes: number,
+    private options: ReceiverOptions,
+    private diagnostic: (message: string) => void,
   ) {
-    this.data = Buffer.allocUnsafe(maxBytes);
-    this.length = history.copyTo(this.data);
-    this.extend();
+    const { preSeconds, postSeconds } = options.clips;
+    this.ring = Buffer.alloc(secondsToBytes(preSeconds));
+    this.postBytes = secondsToBytes(postSeconds);
+    this.maxBytes = secondsToBytes(Math.max(30, preSeconds + postSeconds));
   }
 
-  extend() {
-    this.target = Math.min(this.length + this.postBytes, this.data.length);
+  push(pcm: Buffer, at: string) {
+    const clip = this.active;
+    if (clip) {
+      clip.bytes += pcm.copy(clip.wav, clip.bytes);
+      if (clip.bytes === clip.wav.length) this.flush(at);
+    }
+
+    const { ring, received } = this;
+    const chunk = pcm.subarray(-ring.length);
+    const first = chunk.copy(ring, received % ring.length);
+    chunk.copy(ring, 0, first);
+    this.received += chunk.length;
   }
 
-  get byteLength() {
-    return this.length;
-  }
-
-  push(chunk: Buffer) {
-    this.length += chunk.copy(
-      this.data,
-      this.length,
-      0,
-      this.target - this.length,
+  record(call: Page) {
+    if (!this.active) {
+      // The write position is the oldest sample once the ring wraps.
+      const { ring, received } = this;
+      const length = Math.min(received, ring.length);
+      const position = received % ring.length;
+      const bytes = headerBytes + length;
+      const wav = Buffer.from(
+        new ArrayBuffer(bytes, { maxByteLength: headerBytes + this.maxBytes }),
+      );
+      const first = ring.copy(wav, headerBytes, position, length);
+      ring.copy(wav, headerBytes + first, 0, position);
+      this.active = {
+        wav,
+        bytes,
+        calls: [],
+        startedAt: new Date(
+          Date.now() - (length / BYTES_PER_SECOND) * 1000,
+        ).toISOString(),
+      };
+    }
+    const { wav, bytes, calls } = this.active;
+    calls.push(call);
+    // Extend the current clip only as far as the latest call's post-roll.
+    wav.buffer.resize(
+      Math.min(bytes + this.postBytes, wav.buffer.maxByteLength),
     );
-    return this.length >= this.target;
   }
 
-  wav() {
-    return Buffer.concat([
-      wavHeader(this.length),
-      this.data.subarray(0, this.length),
-    ]);
+  reset(lastAudioAt: string | null) {
+    if (lastAudioAt) this.flush(lastAudioAt);
+    this.active = undefined;
+    this.received = 0;
+  }
+
+  private flush(endedAt: string) {
+    const clip = this.active;
+    this.active = undefined;
+    if (!clip || clip.bytes === headerBytes) return;
+    // Avoid an unbounded write backlog if storage stalls while receiving.
+    if (this.queued >= 8) {
+      this.diagnostic("Skipped audio clip: eight writes are already pending");
+      return;
+    }
+    const { wav, bytes, startedAt, calls } = clip;
+    writeWavHeader(wav, bytes - headerBytes);
+    const { frequencyHz, device, gain, ppm, rtlFmPath, multimonPath, clips } =
+      this.options;
+    const directory = clips.directory;
+    this.queued++;
+    this.queue = this.queue
+      .then(async () => {
+        await mkdir(directory, { recursive: true, mode: 0o700 });
+        const path = join(
+          directory,
+          `subpager-decoded-${endedAt.replace(/[:.]/g, "-")}-${randomUUID().slice(0, 8)}.wav`,
+        );
+        await writeFile(path, wav.subarray(0, bytes), privateFile);
+        const metadata = {
+          path,
+          reason: "decoded",
+          startedAt,
+          endedAt,
+          bytes,
+          calls,
+          sampleRate: SAMPLE_RATE,
+          format: "PCM16 mono little-endian",
+          decoderVersion: "expected 1.6.1",
+          audioFilter: {
+            type: "butterworth-lowpass",
+            order: 4,
+            cutoffHz: POCSAG_LOW_PASS_HZ,
+          },
+          radio: { frequencyHz, device, gain, ppm, rtlFmPath, multimonPath },
+        };
+        await writeFile(
+          `${path}.json`,
+          JSON.stringify(metadata, null, 2) + "\n",
+          privateFile,
+        );
+        logInfo(`Saved decoded clip: ${path}`);
+      })
+      .catch((error) => this.diagnostic(`Clip write failed: ${String(error)}`))
+      .finally(() => {
+        this.queued--;
+      });
+  }
+
+  drain(): Promise<void> {
+    return this.queue;
   }
 }
