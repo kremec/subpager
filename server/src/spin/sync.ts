@@ -19,6 +19,8 @@ import {
 const pollInterval = 3_600_000;
 const retryDelay = 300_000;
 const briefRetries = 2;
+// About a day. The feed and cache queue their reports again every hour.
+const maxRetries = 300;
 
 interface PendingRead {
   id: string;
@@ -106,7 +108,7 @@ export function createSpinSync(db: Firestore, url: string, cachePath: string) {
         if (report) update(report);
         else if (attempts < briefRetries) defer(retry);
       } catch (error) {
-        defer(retry);
+        if (attempts < maxRetries) defer(retry);
         throw error;
       }
     }
