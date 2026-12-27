@@ -5,15 +5,15 @@ export const SAMPLE_RATE = 22_050;
 export const BYTES_PER_SECOND = SAMPLE_RATE * 2;
 export const POCSAG_LOW_PASS_HZ = 1_200;
 
-// The two section Q values for a fourth-order Butterworth low-pass.
-const butterworthQ = [0.541196100146197, 1.306562964876377];
+// Two cascaded biquads form a fourth-order Butterworth low-pass.
+// Coefficients are constant; each decoder run needs fresh filter state.
+const first = lowpass(POCSAG_LOW_PASS_HZ, 0.541196100146197, SAMPLE_RATE);
+const second = lowpass(POCSAG_LOW_PASS_HZ, 1.306562964876377, SAMPLE_RATE);
 
 export class PagerLowPass extends Transform {
   private tail?: Buffer;
-  private readonly stages = butterworthQ.map((q) => ({
-    coefficients: lowpass(POCSAG_LOW_PASS_HZ, q, SAMPLE_RATE),
-    memory: state(),
-  }));
+  private readonly firstState = state();
+  private readonly secondState = state();
 
   override _transform(
     chunk: Buffer,
@@ -27,9 +27,8 @@ export class PagerLowPass extends Transform {
       length === input.length ? undefined : Buffer.from(input.subarray(length));
     const output = Buffer.allocUnsafe(length);
     for (let offset = 0; offset < length; offset += 2) {
-      let sample = input.readInt16LE(offset);
-      for (const stage of this.stages)
-        sample = step(stage.coefficients, stage.memory, sample);
+      const value = step(first, this.firstState, input.readInt16LE(offset));
+      const sample = step(second, this.secondState, value);
       output.writeInt16LE(
         Math.max(-32768, Math.min(32767, Math.round(sample))),
         offset,
