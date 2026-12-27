@@ -4,37 +4,35 @@ import {
   type Firestore,
   type Transaction,
 } from "firebase-admin/firestore";
-import {
-  PushKind,
-  type PushNotification,
-} from "@/types/notifications/push-notification";
 
-import { RadioStatus, type RadioState } from "@/types/radio/radio-state";
-import {
-  HealthAlert,
-  type ReceptionHealth,
-} from "@/types/notifications/reception-health";
 import type { FirestoreUsers } from "@/firestore/users";
+import { notificationTtlMs } from "@/notifications/pager-notification";
+import { PushKind } from "@/types/notifications/push-notification";
+import { RadioStatus, type RadioState } from "@/types/radio/radio-state";
 
 const OFFLINE_AFTER_MS = 5 * 60_000;
 const AUDIO_ALERT_AFTER_MS = 2 * 60_000;
 const AUDIO_STALE_MS = 30_000;
-const ALERT_TTL_MS = 5 * 60_000;
 
 const alerts = {
-  [HealthAlert.OFFLINE]: {
+  offline: {
     title: "Subpager receiver offline",
     body: "No heartbeat for 5 minutes. Check power, internet and the receiver process.",
   },
-  [HealthAlert.AUDIO]: {
+  audio: {
     title: "Subpager reception is down",
     body: "No radio audio for at least 2 minutes. The receiver is retrying automatically. Check the USB receiver.",
   },
-  [HealthAlert.RECOVERED]: {
+  recovered: {
     title: "Subpager reception restored",
     body: "The receiver is online and radio audio has resumed.",
   },
 };
+
+interface ReceptionHealth {
+  outageSince: number | null;
+  notified: false | "audio" | "offline";
+}
 
 export class ReceptionMonitor {
   constructor(
@@ -44,28 +42,37 @@ export class ReceptionMonitor {
   ) {}
 
   async check(radio?: RadioState) {
+    const { db, users, receiverId } = this;
     const now = Date.now();
-    const health = this.db.collection("receiverHealth");
+    const health = db.collection("receiverHealth");
     const cutoff = Timestamp.fromMillis(now - OFFLINE_AFTER_MS);
-    const notifications = await this.db.runTransaction(async (tx) => {
-      const pending: PushNotification[] = [];
-      // Read and mark stale receivers in the same transaction so only one peer alerts.
+    const notifications = await db.runTransaction(async (tx) => {
+      const pending: { id: string; cause: keyof typeof alerts }[] = [];
+      // Read and mark stale receivers in one transaction so only one peer alerts.
       const stale = await tx.get(health.where("lastSeen", "<=", cutoff));
       if (radio) {
         const cause = await this.heartbeat(tx, radio, now);
-        if (cause) pending.push(this.alert(this.receiverId, now, cause));
+        if (cause) pending.push({ id: receiverId, cause });
       }
-      if (!this.users.hasMaintainers) return pending;
+      if (!users.hasMaintainers) return pending;
       for (const peer of stale.docs) {
-        if (radio && peer.id === this.receiverId) continue;
-        if (peer.get("notified") === HealthAlert.OFFLINE) continue;
+        if (radio && peer.id === receiverId) continue;
+        if (peer.get("notified") === "offline") continue;
         const outageSince = (peer.get("lastSeen") as Timestamp).toMillis();
-        tx.update(peer.ref, { outageSince, notified: HealthAlert.OFFLINE });
-        pending.push(this.alert(peer.id, now, HealthAlert.OFFLINE));
+        tx.update(peer.ref, { outageSince, notified: "offline" });
+        pending.push({ id: peer.id, cause: "offline" });
       }
       return pending;
     });
-    for (const alert of notifications) this.users.send(alert);
+    for (const { id, cause } of notifications) {
+      const { title, body } = alerts[cause];
+      users.send({
+        kind: PushKind.DOWNTIME,
+        title: `${title}: ${id}`,
+        body,
+        expiresAt: now + notificationTtlMs,
+      });
+    }
   }
 
   private async heartbeat(tx: Transaction, radio: RadioState, now: number) {
@@ -84,28 +91,18 @@ export class ReceptionMonitor {
     }
     if (healthy) {
       tx.set(ref, { lastSeen, outageSince: null, notified: false });
-      if (previous?.notified) return HealthAlert.RECOVERED;
+      if (previous?.notified) return "recovered";
       return;
     }
     const outageSince = previous?.outageSince ?? now;
-    const alert =
+    const notify =
       now - outageSince >= AUDIO_ALERT_AFTER_MS && this.users.hasMaintainers;
     tx.set(ref, {
       lastSeen,
       outageSince,
-      notified: alert ? HealthAlert.AUDIO : false,
+      notified: notify ? "audio" : false,
       error: radio.error,
     });
-    if (alert) return HealthAlert.AUDIO;
-  }
-
-  private alert(id: string, now: number, cause: HealthAlert): PushNotification {
-    const { title, body } = alerts[cause];
-    return {
-      kind: PushKind.DOWNTIME,
-      title: `${title}: ${id}`,
-      body,
-      expiresAt: now + ALERT_TTL_MS,
-    };
+    if (notify) return "audio";
   }
 }

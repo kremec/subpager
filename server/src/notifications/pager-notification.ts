@@ -10,8 +10,8 @@ import {
 import type { PagerReception } from "@shared/events";
 import { regionOf } from "@shared/event-filters";
 
-const notificationBatchMs = 180_000;
-export const notificationTtlMs = 300_000;
+const notificationBatchMs = 3 * 60_000;
+export const notificationTtlMs = 5 * 60_000;
 
 // Classify against the fixed three-minute windows in reception order.
 export function notificationBatch(
@@ -43,40 +43,9 @@ function notificationTitle(reception: PagerReception) {
   return `${unit} · ${receivedAtFormatter.format(new Date(reception.time))}`;
 }
 
-function buildSession(
-  id: string,
-  start: number,
-  rows: PagerReception[],
-): PushSession {
-  return {
-    id,
-    start,
-    title: rows.map(notificationTitle).join("\n"),
-    rowRegions: rows.map(regionOf),
-    revision: rows.length,
-  };
-}
-
-function nextPushSession(
-  target: EventTarget,
-  sourceId: string,
-  previous?: PushSession,
-) {
-  const { batch, receptions, reception, receivedTime: time } = target;
-  if (!previous && batch !== NotificationBatch.NEW) return;
-  if (!previous || time > previous.start + notificationBatchMs)
-    return buildSession(sourceId, time, [reception]);
-
-  // A late unit must not pull the latest unit outside the three-minute window.
-  const start = Math.min(time, previous.start);
+function sessionRows(target: EventTarget, start: number) {
+  const { receptions, reception } = target;
   const end = start + notificationBatchMs;
-  if (
-    time < previous.start &&
-    (batch !== NotificationBatch.EARLIER ||
-      Date.parse(receptions.at(-1)!.time) > end)
-  )
-    return;
-
   // Ingest already sorted the rows. Keep the first call for each unit.
   const units = new Map<number, PagerReception>();
   for (const row of receptions) {
@@ -85,7 +54,7 @@ function nextPushSession(
     if (!units.has(row.ric)) units.set(row.ric, row);
     else if (row.ric === reception.ric) return;
   }
-  return buildSession(previous.id, start, [...units.values()]);
+  return [...units.values()];
 }
 
 export function pagerNotification(
@@ -94,16 +63,35 @@ export function pagerNotification(
   now: number,
   previous?: PushSession,
 ) {
-  const session = nextPushSession(target, sourceId, previous);
-  if (!session) return;
-  const expiresAt = session.start + notificationTtlMs;
+  const { batch, receptions, reception, receivedTime: time } = target;
+  if (!previous && batch !== NotificationBatch.NEW) return;
+  const fresh = !previous || time > previous.start + notificationBatchMs;
+  const start = fresh ? time : Math.min(time, previous.start);
+  const expiresAt = start + notificationTtlMs;
   if (expiresAt <= now) return;
+
+  // A late unit must not pull the latest unit outside the three-minute window.
+  if (
+    previous &&
+    time < previous.start &&
+    (batch !== NotificationBatch.EARLIER ||
+      Date.parse(receptions.at(-1)!.time) > start + notificationBatchMs)
+  )
+    return;
+  const rows = fresh ? [reception] : sessionRows(target, start);
+  if (!rows) return;
   return {
     kind: PushKind.PAGER,
     eventId: target.event.id,
-    region: regionOf(target.reception),
+    region: regionOf(reception),
     body: target.content,
-    session,
+    session: {
+      id: fresh ? sourceId : previous.id,
+      start,
+      title: rows.map(notificationTitle).join("\n"),
+      rowRegions: rows.map(regionOf),
+      revision: rows.length,
+    },
     expiresAt,
   } satisfies PushNotification;
 }

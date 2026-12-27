@@ -4,23 +4,13 @@ import type { PushSession } from "@/types/notifications/push-session";
 import { watchQuery } from "@/firestore/watch-query";
 import { showsContent } from "@shared/event-filters";
 import { deviceSchema, type Device } from "@/types/notifications/device";
-import type {
-  Firestore,
-  QueryDocumentSnapshot,
-} from "firebase-admin/firestore";
+import type { Firestore } from "firebase-admin/firestore";
 import {
   PushKind,
   type PushNotification,
 } from "@/types/notifications/push-notification";
 
-function approvedDevices(docs: QueryDocumentSnapshot[]) {
-  const devices = new Map<string, Device>();
-  for (const doc of docs) {
-    const { data } = deviceSchema.safeParse(doc.data());
-    if (data) devices.set(doc.id, data);
-  }
-  return devices;
-}
+type Roster = Map<string, Device>;
 
 function subscribed(device: Device, alert: PushNotification) {
   if (alert.kind === PushKind.DOWNTIME) return device.maintainer;
@@ -34,8 +24,8 @@ function subscribed(device: Device, alert: PushNotification) {
 export class FirestoreUsers {
   private sending = new Set<Promise<void>>();
   private nextBatchAt = 0;
-  private documents?: Map<string, Device>;
-  private waiting?: PromiseWithResolvers<Map<string, Device>>;
+  private roster?: Roster;
+  private waiting?: PromiseWithResolvers<Roster>;
   private unsubscribe?: () => void;
 
   constructor(private db: Firestore) {}
@@ -45,8 +35,13 @@ export class FirestoreUsers {
       "users",
       this.db.collection("users").where("approved", "==", true),
       (docs) => {
-        this.documents = docs && approvedDevices(docs);
-        if (this.documents) this.waiting?.resolve(this.documents);
+        const roster: Roster = new Map();
+        for (const doc of docs ?? []) {
+          const { data } = deviceSchema.safeParse(doc.data());
+          if (data) roster.set(doc.id, data);
+        }
+        this.roster = docs && roster;
+        if (this.roster) this.waiting?.resolve(this.roster);
         else this.waiting?.reject(new Error("User listener disconnected"));
         this.waiting = undefined;
       },
@@ -59,25 +54,22 @@ export class FirestoreUsers {
     this.waiting?.reject(new Error("User registry stopped"));
     this.waiting = undefined;
     await Promise.all(this.sending);
-    this.documents = undefined;
+    this.roster = undefined;
   }
 
   get isConnected() {
-    return !!this.documents;
+    return !!this.roster;
   }
 
   private async ready() {
-    if (this.documents) return this.documents;
+    if (this.roster) return this.roster;
     if (!this.unsubscribe) throw new Error("User registry stopped");
-    this.waiting ??= Promise.withResolvers<Map<string, Device>>();
+    this.waiting ??= Promise.withResolvers<Roster>();
     return this.waiting.promise;
   }
 
   get hasMaintainers() {
-    return (
-      this.documents &&
-      [...this.documents.values()].some((device) => device.maintainer)
-    );
+    return this.roster?.values().some((device) => device.maintainer);
   }
 
   send(alert: PushNotification) {
@@ -116,7 +108,7 @@ export class FirestoreUsers {
       if (start > now) await Bun.sleep(start - now);
       const devices: Device[] = [];
       for (const [id, previous] of recipients.slice(i, i + 100)) {
-        const current = this.documents?.get(id);
+        const current = this.roster?.get(id);
         if (
           current?.expoPushToken === previous.expoPushToken &&
           subscribed(current, alert)
