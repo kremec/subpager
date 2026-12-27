@@ -124,11 +124,11 @@ export class SpinSync {
   private async pollFeed(ids: Set<string>) {
     const recover = this.recoverAll;
     this.recoverAll = false;
+    if (recover) this.changed = true;
     this.pollAt = Date.now() + hour;
     let failure: unknown;
     try {
       await this.readFeed();
-      if (recover) this.changed = true;
     } catch (error) {
       failure = error;
     }
