@@ -61,23 +61,17 @@ export async function syncSpinReport(
   previousRevision: string,
 ): Promise<CachedReport> {
   const report = spinReport.parse(local);
+  if (isDeepStrictEqual(spinReport.safeParse(doc.data()).data, report))
+    return local;
 
-  function newerFrom(peer: DocumentSnapshot) {
-    const published = spinReport.safeParse(peer.data()).data;
-    if (isDeepStrictEqual(published, report)) return local;
-    const observedAt = peer.updateTime!.toMillis();
-    if (published && observedAt > local.observedAt)
-      return { ...published, observedAt };
-  }
-
-  const newer = newerFrom(doc);
-  if (newer) return newer;
   return doc.ref.firestore.runTransaction(async (tx) => {
     // A peer may have corrected or unlinked this report since the query.
     const current = await tx.get(doc.ref);
     if (!current.exists) return local;
-    const newer = newerFrom(current);
-    if (newer) return newer;
+    const published = spinReport.safeParse(current.data()).data;
+    const observedAt = current.updateTime!.toMillis();
+    if (published && observedAt > local.observedAt)
+      return { ...published, observedAt };
     await updateSpinReport(tx, current, report, { previousRevision });
     return local;
   });
