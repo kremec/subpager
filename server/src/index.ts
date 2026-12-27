@@ -37,7 +37,6 @@ async function main() {
   let stopping = false;
 
   function receive(call: Page) {
-    if (stopping) return;
     try {
       const sourceId = db.collection("pagerEvents").doc().id;
       if (call.type !== PageType.TONE) outbox.save(call, sourceId);

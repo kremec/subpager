@@ -9,7 +9,7 @@ const POCSAG_LOW_PASS_HZ = 1_200;
 const butterworthQ = [0.541196100146197, 1.306562964876377];
 
 export class PagerLowPass extends Transform {
-  private tail?: Buffer;
+  private tail = Buffer.alloc(0);
   private readonly stages = butterworthQ.map((q) => ({
     coefficients: lowpass(POCSAG_LOW_PASS_HZ, q, SAMPLE_RATE),
     memory: state(),
@@ -21,10 +21,9 @@ export class PagerLowPass extends Transform {
     callback: TransformCallback,
   ) {
     // The pipe can split a 16-bit sample across chunks.
-    const input = this.tail ? Buffer.concat([this.tail, chunk]) : chunk;
+    const input = Buffer.concat([this.tail, chunk]);
     const length = input.length - (input.length % 2);
-    this.tail =
-      length === input.length ? undefined : Buffer.from(input.subarray(length));
+    this.tail = input.subarray(length);
     const output = Buffer.allocUnsafe(length);
     for (let offset = 0; offset < length; offset += 2) {
       let sample = input.readInt16LE(offset);

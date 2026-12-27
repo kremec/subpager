@@ -9,11 +9,8 @@ const command =
 
 export async function recoverUsb() {
   if (process.env.SUBPAGER_USB_RECOVERY !== "1") return;
-  const options = { cwd: "/" };
-  const { stdout } = await promisify(execFile)(
-    "doas",
-    command.split(" "),
-    options,
-  );
+  const { stdout } = await promisify(execFile)("doas", command.split(" "), {
+    cwd: "/",
+  });
   if (stdout) logInfo(stdout.trim());
 }

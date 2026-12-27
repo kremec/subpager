@@ -12,8 +12,9 @@ import { parseDecoderLine } from "@/radio/decoder";
 import { recoverUsb } from "@/radio/recover-usb";
 import type { Page } from "@/types/pager/page";
 
-const RTL_STARTUP_LINE =
-  /^(?:Found \d+ device\(s\):|\s+\d+: .+|Using device \d+: .+|Found .+ tuner|Tuner gain set to (?:automatic|[-\d.]+ dB)\.|Tuned to \d+ Hz\.|Oversampling (?:input|output) by: \d+x\.|Buffer size: [\d.]+ms|Exact sample rate is: [\d.]+ Hz|Sampling at \d+ S\/s\.|Output at \d+ Hz\.)$/;
+// What rtl_fm prints on every normal start.
+const startupLine =
+  /^(Found |\s+\d+: |Using device |Tuner gain set to |Tuned to |Oversampling |Buffer size: |Exact sample rate is: |Sampling at |Output at )/;
 
 async function terminate(child: ChildProcessWithoutNullStreams) {
   if (!child.pid || child.exitCode !== null || child.signalCode !== null)
@@ -60,7 +61,7 @@ export function startReceiver(config: Config, onCall: (call: Page) => void) {
         fail(`${name} exited (${code ?? signal})`),
       );
       createInterface({ input: child.stderr }).on("line", (line) => {
-        if (line.trim() && !RTL_STARTUP_LINE.test(line))
+        if (line.trim() && !startupLine.test(line))
           diagnostic(`${name}: ${line}`);
       });
       return child;
