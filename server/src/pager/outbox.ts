@@ -7,7 +7,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 
-import { logError } from "@/log";
+import { errorMessage, logError } from "@/log";
 import { schedule } from "@/schedule";
 import { syncPath } from "@/storage";
 import type { Page, Reception } from "@/types/pager/page";
@@ -29,15 +29,18 @@ export function startOutbox(
     empty = !name;
     if (!name) return;
     const path = join(directory, name);
+    const json = readFileSync(path, "utf8");
+    let page: Reception;
     try {
-      await ingest(JSON.parse(readFileSync(path, "utf8")));
-      rmSync(path);
+      page = JSON.parse(json);
     } catch (error) {
-      if (!(error instanceof SyntaxError)) throw error;
       // A crash while saving can tear a file. Keep it for inspection.
       renameSync(path, path + ".rejected");
-      logError(`Outbox reception rejected: ${path} (${error.message})`);
+      logError(`Outbox reception rejected: ${path} (${errorMessage(error)})`);
+      return;
     }
+    await ingest(page);
+    rmSync(path);
   }
 
   // A page is safe once its file and directory entry are on disk.
