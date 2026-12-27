@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { Firestore } from "firebase-admin/firestore";
+import { z } from "zod";
 
 import { SPIN_MATCHING_HORIZON } from "@/pager/event-job";
 import { schedule } from "@/schedule";
@@ -9,7 +10,6 @@ import { watchSpin } from "@/spin/live";
 import { syncSpinReport } from "@/spin/publish";
 import { readCache, writeJson } from "@/storage";
 import {
-  cachedReport,
   spinReport,
   type CachedReport,
   type CatalogEntry,
@@ -36,8 +36,8 @@ export function createSpinSync(db: Firestore, url: string, cachePath: string) {
   const catalog = { reports: [] as CatalogEntry[], revision: "" };
   const cached = new Map<string, CachedReport>();
   const pending = new Map<string, PendingRead>();
-  for (const report of readCache(cachePath, cachedReport))
-    cached.set(report.id, report);
+  for (const { id } of readCache(cachePath, z.object({ id: z.string() })))
+    queue(id);
 
   const abort = new AbortController();
   let pollAt = 0;
@@ -80,7 +80,11 @@ export function createSpinSync(db: Firestore, url: string, cachePath: string) {
       await refresh();
     } finally {
       // An outage must not hold up matching against the reports already read.
-      writeJson(cachePath, [...cached.values()]);
+      const ids = new Set([...cached.keys(), ...pending.keys()]);
+      writeJson(
+        cachePath,
+        [...ids].map((id) => ({ id })),
+      );
       if (changed && !abort.signal.aborted) {
         await publish();
         onChange();
@@ -93,8 +97,8 @@ export function createSpinSync(db: Firestore, url: string, cachePath: string) {
       pollAt = Date.now() + retryDelay;
       // Compare with peers even if SPIN has no updates.
       changed = true;
-      queue(cached.keys());
-      queue(await fetchIncidentIds(url, abort.signal));
+      cached.keys().forEach(queue);
+      (await fetchIncidentIds(url, abort.signal)).forEach(queue);
       pollAt = Date.now() + pollInterval;
     }
 
@@ -114,9 +118,8 @@ export function createSpinSync(db: Firestore, url: string, cachePath: string) {
     }
   }
 
-  function queue(ids: Iterable<string>) {
-    for (const id of ids)
-      defer({ id, due: Date.now(), attempts: briefRetries });
+  function queue(id: string) {
+    defer({ id, due: Date.now(), attempts: briefRetries });
   }
 
   // Keep a newer notice.
@@ -124,11 +127,12 @@ export function createSpinSync(db: Firestore, url: string, cachePath: string) {
     if (!pending.has(read.id)) pending.set(read.id, read);
   }
 
-  // The newest read goes first, so live notices don't wait for a full refresh.
+  // Live notices don't wait for a full refresh. Failed reads go to the back.
   function nextRead() {
-    return [...pending.values()]
+    const due = [...pending.values()]
       .filter((read) => read.due <= Date.now())
-      .sort((a, b) => b.due - a.due)[0];
+      .sort((a, b) => a.due - b.due);
+    return due.find((read) => read.attempts < briefRetries) ?? due[0];
   }
 
   function update(report: SpinReport) {

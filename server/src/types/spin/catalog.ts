@@ -17,8 +17,9 @@ export const spinReport = z.object({
 
 export type SpinReport = z.infer<typeof spinReport>;
 
-export const cachedReport = spinReport.extend({ observedAt: z.number() });
-export type CachedReport = z.infer<typeof cachedReport>;
+export interface CachedReport extends SpinReport {
+  observedAt: number;
+}
 
 export interface CatalogEntry {
   event: SpinReport;
