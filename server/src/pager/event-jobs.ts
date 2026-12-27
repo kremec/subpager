@@ -65,7 +65,12 @@ export function startEventJobs(
       );
       const job = stored!.data() as EventJob | undefined;
       const now = Date.now();
-      if (!job || dueAt(job) > now) return;
+      if (!job || dueAt(job) > now) {
+        // The listener is behind. Don't try the same job again right away.
+        jobs = jobs.filter((listed) => listed.id !== id);
+        if (job) jobs.push({ ...job, id });
+        return;
+      }
 
       const locating = job.state === EventJobState.LOCATION;
       const obsolete =
@@ -172,7 +177,7 @@ export function startEventJobs(
 
   const timer = schedule("eventJobs", next, run);
   const query = db.collection("eventJobs").where("active", "==", true);
-  const unsubscribe = watchQuery("eventJobs", query, (docs = []) => {
+  const unsubscribe = watchQuery("eventJobs", query, (docs) => {
     jobs = docs.map((doc) => ({ ...(doc.data() as EventJob), id: doc.id }));
     timer.wake();
   });

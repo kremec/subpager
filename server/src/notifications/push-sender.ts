@@ -31,8 +31,6 @@ export function startPushSender(db: Firestore) {
 
   const approved = db.collection("users").where("approved", "==", true);
   const unsubscribe = watchQuery("users", approved, (docs) => {
-    // Keep the last roster while the listener reconnects.
-    if (!docs) return;
     devices = docs.flatMap(
       (doc) => deviceSchema.safeParse(doc.data()).data ?? [],
     );

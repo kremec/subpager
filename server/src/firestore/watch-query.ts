@@ -5,7 +5,7 @@ import { createErrorReporter } from "@/log";
 export function watchQuery(
   name: string,
   query: Query,
-  update: (docs: QueryDocumentSnapshot[] | undefined) => void,
+  update: (docs: QueryDocumentSnapshot[]) => void,
 ) {
   let retry: ReturnType<typeof setTimeout>;
   let unsubscribe: () => void;
@@ -18,7 +18,6 @@ export function watchQuery(
       },
       (error) => {
         report(`Disconnected; reconnecting in 30 seconds: ${error.message}`);
-        update(undefined);
         retry = setTimeout(listen, 30_000);
       },
     );
