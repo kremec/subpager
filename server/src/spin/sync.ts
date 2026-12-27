@@ -16,7 +16,6 @@ import {
 
 const hour = 3_600_000;
 const retry = 300_000;
-const fastRetry = 5000;
 
 export class SpinSync {
   private archived = new Map<string, StoredSpinEvent>();
@@ -103,66 +102,70 @@ export class SpinSync {
   private async refresh() {
     if (!this.municipalities.size) await this.load();
     this.prune();
-    const batch = new Map<string, SpinNotice | undefined>();
-    let feedError: unknown;
-    if (this.pollAt <= Date.now()) {
-      const recover = this.recoverAll;
-      this.recoverAll = false;
-      this.changed ||= recover;
-      this.pollAt = Date.now() + hour;
-      try {
-        await this.readFeed();
-      } catch (error) {
-        feedError = error;
-      }
-      // A scheduled lookup joins the same queue, skipping the fast live retries.
-      const due = Date.now();
-      for (const { id, eventAt, nextDetailAt } of this.archived.values()) {
-        if (!recover && (!nextDetailAt || nextDetailAt > due)) continue;
-        const notice = this.notices.get(id);
-        if (notice && notice.expiresAt > due) {
-          // Fetch coordinates before publishing RSS, without spending a
-          // pending live debounce or fast retry on the scheduled lookup.
-          if (notice.attempts > 2 || notice.due > due + fastRetry)
-            notice.due = due;
-          else batch.set(id, undefined);
-        } else
-          this.notices.set(id, {
-            due,
-            attempts: 3,
-            expiresAt: Date.parse(eventAt) + SPIN_MATCHING_HORIZON,
-          });
-      }
-    }
-    for (const [id, notice] of this.notices)
-      if (notice.due <= Date.now()) batch.set(id, notice);
+    const ids = new Set<string>();
+    const poll = this.pollAt <= Date.now();
+    const feedError = poll ? await this.pollFeed(ids) : undefined;
+    const batch = new Map(
+      [...this.notices].filter(([, notice]) => notice.due <= Date.now()),
+    );
     if (batch.size) await this.persistPending();
-    let failure = feedError;
-    for (const [id, notice] of batch) {
+    for (const id of batch.keys()) ids.add(id);
+    const detailError = await this.refreshDetails(ids, batch);
+    if (this.abort.signal.aborted) return;
+    this.prune();
+    if (this.changed || ids.size) await this.commit();
+    if (batch.size) await this.persistPending();
+    const failure = detailError ?? feedError;
+    if (failure && poll)
+      this.pollAt = Math.min(this.pollAt, Date.now() + retry);
+    return failure;
+  }
+
+  private async pollFeed(ids: Set<string>) {
+    const recover = this.recoverAll;
+    this.recoverAll = false;
+    if (recover) this.changed = true;
+    this.pollAt = Date.now() + hour;
+    let failure: unknown;
+    try {
+      await this.readFeed();
+    } catch (error) {
+      failure = error;
+    }
+    // Cached details can still be refreshed when RSS is unavailable.
+    for (const event of this.archived.values())
+      if (recover || (event.nextDetailAt && event.nextDetailAt <= Date.now()))
+        ids.add(event.id);
+    return failure;
+  }
+
+  private async refreshDetails(
+    ids: Set<string>,
+    batch: Map<string, SpinNotice>,
+  ) {
+    let failure: unknown;
+    for (const id of ids) {
       if (this.abort.signal.aborted) return;
-      if (notice && notice.expiresAt <= Date.now()) {
-        if (this.notices.get(id) === notice) this.notices.delete(id);
-        continue;
-      }
+      const notice = batch.get(id);
       let done = false;
       try {
-        done = (await this.refreshDetail(id)) || (notice?.attempts ?? 0) >= 2;
+        const available = await this.refreshDetail(id);
+        // An empty public response gets two brief retries. Network failures
+        // keep retrying every five minutes until the notice expires.
+        done = available || (notice?.attempts ?? 0) >= 2;
       } catch (error) {
         failure = error;
+        const previous = this.archived.get(id);
+        if (previous) previous.nextDetailAt = Date.now() + retry;
       }
       // Never consume a newer notice received during this request.
       if (!notice || this.notices.get(id) !== notice) continue;
       if (done || notice.expiresAt <= Date.now()) this.notices.delete(id);
       else {
         notice.attempts++;
-        notice.due = Date.now() + (notice.attempts <= 2 ? fastRetry : retry);
+        notice.due = Date.now() + (notice.attempts <= 2 ? 5000 : retry);
       }
     }
-    if (this.abort.signal.aborted) return;
-    this.prune();
-    if (this.changed || batch.size) await this.commit();
-    if (batch.size) await this.persistPending();
-    if (feedError) this.pollAt = Math.min(this.pollAt, Date.now() + retry);
     return failure;
   }
 
