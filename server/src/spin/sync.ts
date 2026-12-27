@@ -1,7 +1,12 @@
 import type { SpinRegions, SpinReport } from "@/types/spin/catalog";
-import type { SpinNotice, StoredSpinEvent } from "@/types/spin/cache";
+import {
+  storedNotice,
+  storedSpinEvent,
+  type SpinNotice,
+  type StoredSpinEvent,
+} from "@/types/spin/cache";
 import type { SpinEvent } from "@shared/events";
-import { readEvents, readNotices, writeCache } from "@/spin/cache";
+import { readCache, writeCache } from "@/spin/cache";
 import type { Firestore } from "firebase-admin/firestore";
 import { createErrorReporter } from "@/log";
 import { SPIN_MATCHING_HORIZON, updateSpinReport } from "@/spin";
@@ -16,6 +21,8 @@ import {
 
 const hour = 3_600_000;
 const retry = 300_000;
+
+const cutoff = () => Date.now() - SPIN_MATCHING_HORIZON;
 
 export class SpinSync {
   private archived = new Map<string, StoredSpinEvent>();
@@ -71,8 +78,7 @@ export class SpinSync {
     if (this.abort.signal.aborted || this.running) return;
     clearTimeout(this.timer);
     let next = this.pollAt;
-    for (const notice of this.notices.values())
-      next = Math.min(next, notice.due);
+    for (const { due } of this.notices.values()) next = Math.min(next, due);
     this.timer = setTimeout(
       () => {
         this.running = this.run();
@@ -102,51 +108,42 @@ export class SpinSync {
   private async refresh() {
     if (!this.municipalities.size) await this.load();
     this.prune();
-    const ids = new Set<string>();
+    // Incidents to look up, with the notice each lookup would settle.
+    const lookups = new Map<string, SpinNotice | undefined>();
     const poll = this.pollAt <= Date.now();
-    const feedError = poll ? await this.pollFeed(ids) : undefined;
-    const batch = new Map(
-      [...this.notices].filter(([, notice]) => notice.due <= Date.now()),
-    );
-    if (batch.size) await this.persistPending();
-    for (const id of batch.keys()) ids.add(id);
-    const detailError = await this.refreshDetails(ids, batch);
+    let failure: unknown;
+    if (poll) {
+      const recover = this.recoverAll;
+      this.recoverAll = false;
+      this.pollAt = Date.now() + hour;
+      try {
+        await this.readFeed();
+        this.changed ||= recover;
+      } catch (error) {
+        failure = error;
+      }
+      // Cached details can still be refreshed when RSS is unavailable.
+      for (const { id, nextDetailAt } of this.archived.values())
+        if (recover || (nextDetailAt && nextDetailAt <= Date.now()))
+          lookups.set(id, undefined);
+    }
+    const due = [...this.notices].filter(([, { due }]) => due <= Date.now());
+    for (const [id, notice] of due) lookups.set(id, notice);
+    if (due.length) await this.persistPending();
+    failure = (await this.refreshDetails(lookups)) ?? failure;
     if (this.abort.signal.aborted) return;
     this.prune();
-    if (this.changed || ids.size) await this.commit();
-    if (batch.size) await this.persistPending();
-    const failure = detailError ?? feedError;
+    if (this.changed || lookups.size) await this.commit();
+    if (due.length) await this.persistPending();
     if (failure && poll)
       this.pollAt = Math.min(this.pollAt, Date.now() + retry);
     return failure;
   }
 
-  private async pollFeed(ids: Set<string>) {
-    const recover = this.recoverAll;
-    this.recoverAll = false;
-    this.pollAt = Date.now() + hour;
+  private async refreshDetails(lookups: Map<string, SpinNotice | undefined>) {
     let failure: unknown;
-    try {
-      await this.readFeed();
-      if (recover) this.changed = true;
-    } catch (error) {
-      failure = error;
-    }
-    // Cached details can still be refreshed when RSS is unavailable.
-    for (const event of this.archived.values())
-      if (recover || (event.nextDetailAt && event.nextDetailAt <= Date.now()))
-        ids.add(event.id);
-    return failure;
-  }
-
-  private async refreshDetails(
-    ids: Set<string>,
-    batch: Map<string, SpinNotice>,
-  ) {
-    let failure: unknown;
-    for (const id of ids) {
+    for (const [id, notice] of lookups) {
       if (this.abort.signal.aborted) return;
-      const notice = batch.get(id);
       let done = false;
       try {
         const available = await this.refreshDetail(id);
@@ -192,18 +189,16 @@ export class SpinSync {
     if (!previous && !available) return false;
     const eventAt =
       previous?.eventAt ?? spinReportedAtUtc(fields.reportedAtLocal!);
-    if (Date.parse(eventAt) < Date.now() - SPIN_MATCHING_HORIZON) return true;
+    if (Date.parse(eventAt) < cutoff()) return true;
     const narrative =
-      previous && hasSpinReport(previous, this.municipalities)
-        ? previous.description
-        : undefined;
+      previous && this.hasReport(previous) ? previous.description : "";
     const event = {
       id,
       title: "SPIN",
       eventAt,
       ...previous,
       ...fields,
-      description: fields.description ?? narrative ?? "",
+      description: fields.description ?? narrative,
     };
     const now = Date.now();
     this.archived.set(id, {
@@ -233,7 +228,11 @@ export class SpinSync {
   }
 
   private async load(): Promise<void> {
-    await this.loadPending();
+    const pending = await readCache(`${this.cachePath}.pending`, storedNotice);
+    for (const { id, expiresAt } of pending) {
+      if (expiresAt <= Date.now() || this.notices.has(id)) continue;
+      this.notices.set(id, { expiresAt, due: Date.now(), attempts: 3 });
+    }
     if (this.notices.size) await this.persistPending();
     const response = await this.get(
       "https://spin3.sos112.si/api/javno/odObmocje",
@@ -246,27 +245,29 @@ export class SpinSync {
     );
     if (!municipalities.size)
       throw new Error("Empty SPIN municipality catalog");
-    const archived = await readEvents(this.cachePath, municipalities);
-    this.archived = archived;
+    const events = await readCache(this.cachePath, storedSpinEvent);
     this.municipalities = municipalities;
+    for (const event of events) {
+      this.fillMunicipality(event);
+      this.archived.set(event.id, event);
+    }
   }
 
-  private async loadPending(): Promise<void> {
-    for (const entry of await readNotices(this.cachePath)) {
-      if (entry.expiresAt <= Date.now() || this.notices.has(entry.id)) continue;
-      this.notices.set(entry.id, {
-        expiresAt: entry.expiresAt,
-        due: Date.now(),
-        attempts: 3,
-      });
-    }
+  private fillMunicipality(event: SpinEvent) {
+    const name = event.description.trim();
+    if (!event.municipality && this.municipalities.has(name))
+      event.municipality = name;
+  }
+
+  private hasReport(event: SpinEvent) {
+    return hasSpinReport(event, this.municipalities);
   }
 
   private publish(): void {
     const events = [...this.archived.values()]
       .filter(
         (event) =>
-          hasSpinReport(event, this.municipalities) ||
+          this.hasReport(event) ||
           (event.latitude !== undefined &&
             event.longitude !== undefined &&
             !!event.municipality),
@@ -282,9 +283,9 @@ export class SpinSync {
   }
 
   private prune(): void {
-    const cutoff = Date.now() - SPIN_MATCHING_HORIZON;
+    const oldest = cutoff();
     for (const [id, event] of this.archived) {
-      if (Date.parse(event.eventAt) < cutoff) {
+      if (Date.parse(event.eventAt) < oldest) {
         this.archived.delete(id);
         this.changed = true;
       }
@@ -301,11 +302,7 @@ export class SpinSync {
   private async updateConfirmed(): Promise<void> {
     const snapshot = await this.db
       .collection("spinEvents")
-      .where(
-        "eventAt",
-        ">=",
-        new Date(Date.now() - SPIN_MATCHING_HORIZON).toISOString(),
-      )
+      .where("eventAt", ">=", new Date(cutoff()).toISOString())
       .get();
     for (const doc of snapshot.docs) {
       const event = this.archived.get(doc.id);
@@ -320,8 +317,8 @@ export class SpinSync {
       const report = newer
         ? { ...current }
         : publicSpinEvent({ ...current, ...event });
-      const published = hasSpinReport(current, this.municipalities);
-      const local = hasSpinReport(event, this.municipalities);
+      const published = this.hasReport(current);
+      const local = this.hasReport(event);
       const usePublished =
         published && (!local || updatedAt > (event.descriptionAt ?? 0));
       if (usePublished) report.description = current.description;
@@ -345,7 +342,7 @@ export class SpinSync {
     const now = Date.now();
     const occurred = Date.parse(event.eventAt);
     if (now >= occurred + 48 * hour) return 0;
-    if (!hasSpinReport(event, this.municipalities))
+    if (!this.hasReport(event))
       return Math.min(now + hour, occurred + 48 * hour);
     return now < occurred + 24 * hour
       ? occurred + 24 * hour
@@ -357,7 +354,7 @@ export class SpinSync {
     const items = parseSpinFeed(await response.text());
     const now = Date.now();
     for (const item of items) {
-      if (Date.parse(item.eventAt) < now - SPIN_MATCHING_HORIZON) continue;
+      if (Date.parse(item.eventAt) < cutoff()) continue;
       const previous = this.archived.get(item.id);
       const rssRevision = spinRevision(item);
       if (previous?.rssRevision === rssRevision) continue;
@@ -367,15 +364,11 @@ export class SpinSync {
         rssRevision,
         nextDetailAt: now,
       };
-      if (
-        !event.municipality &&
-        this.municipalities.has(item.description.trim())
-      )
-        event.municipality = item.description.trim();
+      this.fillMunicipality(event);
       event.observedAt = now;
-      if (hasSpinReport(item, this.municipalities)) {
+      if (this.hasReport(item)) {
         event.descriptionAt = now;
-      } else if (previous && hasSpinReport(previous, this.municipalities)) {
+      } else if (previous && this.hasReport(previous)) {
         event.description = previous.description;
       }
       this.archived.set(event.id, event);

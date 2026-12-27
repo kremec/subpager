@@ -1,9 +1,4 @@
-export enum HubPhase {
-  HANDSHAKE = "handshake",
-  CONNECTION = "connection",
-  SUBSCRIPTION = "subscription",
-  READY = "ready",
-}
+export type HubStep = "handshake" | "connection" | "subscription";
 
 export interface HubFrame {
   type?: number;
