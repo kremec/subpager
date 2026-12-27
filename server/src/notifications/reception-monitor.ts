@@ -8,7 +8,7 @@ import {
 import { createErrorReporter, errorMessage } from "@/log";
 import type { PushSender } from "@/notifications/push-sender";
 import { PushKind } from "@/types/notifications/push-notification";
-import { RadioStatus, type RadioState } from "@/types/radio/radio-state";
+import type { RadioState } from "@/types/radio/radio-state";
 
 const OFFLINE_AFTER_MS = 5 * 60_000;
 const AUDIO_ALERT_AFTER_MS = 2 * 60_000;
@@ -79,7 +79,7 @@ export class ReceptionMonitor {
         if (alert) pending.set(receiverId, alert);
       }
 
-      if (!pushes.roster.hasMaintainers) return pending;
+      if (!pushes.hasMaintainers) return pending;
       for (const peer of stale.docs) {
         if (radio && peer.id === receiverId) continue;
         if (peer.get("notified") === "offline") continue;
@@ -108,12 +108,11 @@ export class ReceptionMonitor {
 
     // Silence between calls is normal. Check audio, not pager traffic.
     const healthy =
-      radio.state === RadioStatus.RUNNING &&
       radio.lastAudioAt !== null &&
       now - Date.parse(radio.lastAudioAt) < AUDIO_STALE_MS;
 
     // Keep an outstanding outage until we can deliver its recovery alert.
-    if (notified && (!healthy || !this.pushes.roster.isConnected)) {
+    if (notified && (!healthy || !this.pushes.isConnected)) {
       tx.update(ref, { lastSeen });
       return;
     }
@@ -125,8 +124,7 @@ export class ReceptionMonitor {
 
     const outageSince: number = previous.get("outageSince") ?? now;
     const notify =
-      now - outageSince >= AUDIO_ALERT_AFTER_MS &&
-      this.pushes.roster.hasMaintainers;
+      now - outageSince >= AUDIO_ALERT_AFTER_MS && this.pushes.hasMaintainers;
     tx.set(ref, {
       lastSeen,
       outageSince,

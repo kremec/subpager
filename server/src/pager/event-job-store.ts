@@ -1,7 +1,6 @@
 import { FieldValue, type Firestore } from "firebase-admin/firestore";
 
-import { retryUpdate, type EventJobSchedule } from "@/pager/event-job-schedule";
-import { newEventJob } from "@/pager/event-job";
+import { newEventJob, retryUpdate } from "@/pager/event-job";
 import { publishSpinMatch } from "@/spin/publish";
 import type { SpinCatalog } from "@/types/spin/catalog";
 import {
@@ -16,13 +15,13 @@ const releasedLease = { claimId: FieldValue.delete(), leaseUntil: 0 };
 export async function claimEventJob(
   db: Firestore,
   id: string,
-  schedule: EventJobSchedule,
+  dueAt: (job: EventJob) => number,
 ): Promise<EventClaim | undefined> {
   const ref = db.collection("eventJobs").doc(id);
   return db.runTransaction(async (tx) => {
     const job = (await tx.get(ref)).data() as EventJob | undefined;
     const now = Date.now();
-    if (!job?.active || schedule.dueAt(job) > now) return;
+    if (!job?.active || dueAt(job) > now) return;
 
     if (job.state !== EventJobState.LOCATION && job.expiresAt <= now) {
       tx.delete(ref);

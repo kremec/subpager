@@ -13,16 +13,7 @@ const reportError = createErrorReporter("GURS address lookup");
 const addressPattern =
   /(?:^|, *)(?<source>(?<name>[a-z0-9. -]+?) \/?(?<number>\d{1,4})(?<suffix>[a-z]| [a-z](?=,|$))?)(?=,|$| (?<note>[a-z. ()-]+)$)/;
 
-interface ParsedAddress {
-  text: string;
-  source: string;
-  fullName: string;
-  names: string[];
-  number: string;
-  suffix: string;
-}
-
-function parseAddress(text: string): ParsedAddress | undefined {
+function parseAddress(text: string) {
   const { source, name, number, suffix, note } =
     addressPattern.exec(text)?.groups ?? {};
   if (!source || !name || !number) return;
@@ -32,14 +23,7 @@ function parseAddress(text: string): ParsedAddress | undefined {
   const fullName = name.trim();
   const words = fullName.split(" ").slice(-5);
   const names = words.map((_, i) => words.slice(i).join(" "));
-  return {
-    text,
-    source,
-    fullName,
-    names,
-    number,
-    suffix: suffix?.trim() ?? "",
-  };
+  return { source, fullName, names, number, suffix: suffix?.trim() ?? "" };
 }
 
 // For "Lidl Nova vas 12, Krško", try "Lidl Nova vas", "Nova vas", then
@@ -82,33 +66,6 @@ async function hasConflictingPlace(
   return conflicts.some(Boolean);
 }
 
-async function resolveTown(
-  address: ParsedAddress,
-  street: { name: string; points: GursPoint[] },
-  signal: AbortSignal,
-) {
-  const { text, source, fullName } = address;
-  const prefix = fullName.slice(0, -street.name.length).trim();
-  const context = text
-    .replace(source, prefix)
-    .split(/[,()]/)
-    .map((part) => part.trim())
-    .filter(Boolean);
-  const surroundingText = " " + context.join(" ") + " ";
-  const local = street.points.filter(({ town, municipality }) =>
-    [town, municipality].some((place) =>
-      surroundingText.includes(" " + normalizeAddress(place) + " "),
-    ),
-  );
-
-  if (local.length) return local;
-  if (!context.length) return street.points;
-
-  const longerName = prefix ? fullName : undefined;
-  if (await hasConflictingPlace(context, longerName, signal)) return [];
-  return street.points;
-}
-
 function formatAddress(point: GursPoint, houseNumber: string): SpinAddress {
   const { street, town, municipality, latitude, longitude } = point;
   if (!Number.isFinite(latitude) || !Number.isFinite(longitude))
@@ -130,12 +87,29 @@ async function lookup(
   const address = parseAddress(text);
   if (!address) return [];
 
-  const { names, number, suffix } = address;
+  const { source, fullName, names, number, suffix } = address;
   const points = await findHouseNumbers(names, number, suffix, signal);
   const street = chooseStreet(names, points);
   if (!street) return [];
 
-  const candidates = await resolveTown(address, street, signal);
+  const prefix = fullName.slice(0, -street.name.length).trim();
+  const context = text
+    .replace(source, prefix)
+    .split(/[,()]/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const surroundingText = " " + context.join(" ") + " ";
+  const local = street.points.filter(({ town, municipality }) =>
+    [town, municipality].some((place) =>
+      surroundingText.includes(" " + normalizeAddress(place) + " "),
+    ),
+  );
+
+  if (!local.length && context.length) {
+    const longerName = prefix ? fullName : undefined;
+    if (await hasConflictingPlace(context, longerName, signal)) return [];
+  }
+  const candidates = local.length ? local : street.points;
   return candidates.map((point) => formatAddress(point, number + suffix));
 }
 

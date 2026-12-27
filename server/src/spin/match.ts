@@ -4,11 +4,7 @@ import { hasNarrative } from "@/spin/event";
 import { geocodeSpinAddress, spinDistanceMetres } from "@/spin/geocode";
 import instructions from "@/spin/instructions.txt" with { type: "text" };
 import type { SpinAddress } from "@/types/spin/address";
-import {
-  spinDecisionSchema,
-  SpinLinkStatus,
-  type SpinDecision,
-} from "@/types/spin/decision";
+import { spinDecisionSchema, SpinLinkStatus } from "@/types/spin/decision";
 import type { SpinPager } from "@/types/spin/pager";
 import type { SpinEvent } from "@shared/events";
 
@@ -121,32 +117,6 @@ function incidentEvidence(
   };
 }
 
-interface ChoiceContext {
-  selectable: SpinEvent[];
-  addresses: SpinAddress[];
-  dispatch: number;
-  reviewEventId?: string;
-  invalid: boolean;
-}
-
-function validateChoice(proposal: SpinDecision, context: ChoiceContext) {
-  const { selectable, addresses, dispatch, reviewEventId, invalid } = context;
-  const chosen = selectable.find((event) => event.id === proposal.incidentId);
-  if (!chosen) return;
-  if (invalid && chosen.id === reviewEventId)
-    throw new Error("Rejected SPIN link cannot be selected again");
-  if (reviewEventId && chosen.id !== reviewEventId && !invalid) return;
-  if (!hasNarrative(chosen) && !withinWindow(chosen, dispatch)) return;
-
-  // A nearby namesake is not enough: the chosen address must fit.
-  if (addresses.length > 1 && requiresDistanceCheck(chosen)) {
-    if (proposal.addressIndex === null) return;
-    const selected = addresses[proposal.addressIndex]!;
-    if (conflictsWithAddress(chosen, [selected])) return;
-  }
-  return chosen;
-}
-
 export async function matchSpinEvent(
   pager: SpinPager,
   events: SpinEvent[],
@@ -185,13 +155,25 @@ export async function matchSpinEvent(
   const invalid =
     conflict || proposal.currentLinkStatus === SpinLinkStatus.INVALID;
 
-  const match = validateChoice(proposal, {
-    selectable,
-    addresses,
-    dispatch,
-    reviewEventId: pager.reviewEventId,
-    invalid,
-  });
+  function validateChoice() {
+    const { reviewEventId } = pager;
+    const chosen = selectable.find((event) => event.id === proposal.incidentId);
+    if (!chosen) return;
+    if (invalid && chosen.id === reviewEventId)
+      throw new Error("Rejected SPIN link cannot be selected again");
+    if (reviewEventId && chosen.id !== reviewEventId && !invalid) return;
+    if (!hasNarrative(chosen) && !withinWindow(chosen, dispatch)) return;
+
+    // A nearby namesake is not enough: the chosen address must fit.
+    if (addresses.length > 1 && requiresDistanceCheck(chosen)) {
+      if (proposal.addressIndex === null) return;
+      const selected = addresses[proposal.addressIndex]!;
+      if (conflictsWithAddress(chosen, [selected])) return;
+    }
+    return chosen;
+  }
+
+  const match = validateChoice();
   logInfo(
     `SPIN evidence for call ${pager.id}: addresses=${addresses.length}; proposed=${JSON.stringify(proposal)}; validated=${JSON.stringify({ incidentId: match?.id ?? null, invalid })}`,
   );

@@ -31,5 +31,3 @@ export function spinDecisionSchema(
       : z.enum([SpinLinkStatus.ABSENT]),
   });
 }
-
-export type SpinDecision = z.infer<ReturnType<typeof spinDecisionSchema>>;

@@ -1,6 +1,6 @@
 import type { Firestore } from "firebase-admin/firestore";
 
-import { EventJobs } from "@/pager/event-jobs";
+import { startEventJobs } from "@/pager/event-jobs";
 import { watchSpin } from "@/spin/live";
 import { SpinSync } from "@/spin/sync";
 
@@ -17,10 +17,9 @@ export function startProcessor(db: Firestore, cachePath: string) {
   const group = Number(SPIN_GROUP_ID);
   if (live && (!Number.isSafeInteger(group) || group <= 0))
     throw new Error("Invalid public SPIN group ID");
-  const jobs = new EventJobs(db, spin, OPENAI_API_KEY);
+  const jobs = startEventJobs(db, spin, OPENAI_API_KEY);
 
-  jobs.start();
-  spin?.start(() => jobs.wake());
+  spin?.start(jobs.wake);
   const disconnect = live ? watchSpin(group, spin) : undefined;
 
   return async () => {

@@ -1,9 +1,12 @@
-import type { Firestore } from "firebase-admin/firestore";
+import type {
+  Firestore,
+  QueryDocumentSnapshot,
+} from "firebase-admin/firestore";
 
-import { DeviceRoster } from "@/firestore/device-roster";
+import { watchQuery } from "@/firestore/watch-query";
 import { logError } from "@/log";
 import { sendPush } from "@/notifications/expo";
-import type { Device } from "@/types/notifications/device";
+import { deviceSchema, type Device } from "@/types/notifications/device";
 import {
   PushKind,
   type PushNotification,
@@ -15,6 +18,17 @@ import { showsContent } from "@shared/event-filters";
 const BATCH_SIZE = 100;
 const BATCH_INTERVAL_MS = 167;
 
+type DeviceSnapshot = ReadonlyMap<string, Device>;
+
+function approvedDevices(docs: QueryDocumentSnapshot[]) {
+  const devices = new Map<string, Device>();
+  for (const doc of docs) {
+    const { data } = deviceSchema.safeParse(doc.data());
+    if (data) devices.set(doc.id, data);
+  }
+  return devices;
+}
+
 function subscribed(device: Device, alert: PushNotification) {
   if (alert.kind === PushKind.DOWNTIME) return device.maintainer;
   return (
@@ -24,21 +38,50 @@ function subscribed(device: Device, alert: PushNotification) {
 }
 
 export class PushSender {
-  readonly roster = new DeviceRoster();
+  private devices?: DeviceSnapshot;
+  private waiting?: PromiseWithResolvers<DeviceSnapshot>;
+  private unsubscribe?: () => void;
   private sending = new Set<Promise<void>>();
   private nextBatchAt = 0;
 
   constructor(private db: Firestore) {}
 
   start() {
-    this.roster.start(this.db);
+    const approved = this.db.collection("users").where("approved", "==", true);
+    this.unsubscribe = watchQuery("users", approved, (docs) => {
+      this.devices = docs && approvedDevices(docs);
+      if (this.devices) this.waiting?.resolve(this.devices);
+      else this.waiting?.reject(new Error("User listener disconnected"));
+      this.waiting = undefined;
+    });
   }
 
   async stop() {
+    this.unsubscribe?.();
+    this.unsubscribe = undefined;
+    this.waiting?.reject(new Error("User registry stopped"));
+    this.waiting = undefined;
     // Pending batches still need the last snapshot to recheck recipients.
-    this.roster.stopListening();
     await Promise.all(this.sending);
-    this.roster.clear();
+    this.devices = undefined;
+  }
+
+  get isConnected() {
+    return !!this.devices;
+  }
+
+  get hasMaintainers() {
+    return (
+      this.devices &&
+      [...this.devices.values()].some((device) => device.maintainer)
+    );
+  }
+
+  private async ready() {
+    if (this.devices) return this.devices;
+    if (!this.unsubscribe) throw new Error("User registry stopped");
+    this.waiting ??= Promise.withResolvers<DeviceSnapshot>();
+    return this.waiting.promise;
   }
 
   send(alert: PushNotification) {
@@ -50,7 +93,7 @@ export class PushSender {
   }
 
   private async deliver(alert: PushNotification) {
-    const roster = await this.roster.ready();
+    const roster = await this.ready();
     if (Date.now() >= alert.expiresAt) return;
     const recipients = [...roster].filter(([, device]) =>
       subscribed(device, alert),
@@ -98,7 +141,7 @@ export class PushSender {
     // While a batch waits, users can revoke access, switch devices or opt out.
     const devices: Device[] = [];
     for (const [id, previous] of batch) {
-      const current = this.roster.get(id);
+      const current = this.devices?.get(id);
       if (current?.expoPushToken !== previous.expoPushToken) continue;
       if (subscribed(current, alert)) devices.push(current);
     }
