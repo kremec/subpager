@@ -19,8 +19,8 @@ export function startProcessor(db: Firestore, cachePath: string) {
   spin?.start(jobs.wake);
   const disconnect = spin && group ? watchSpin(group, spin) : undefined;
 
-  return async () => {
+  return () => {
     disconnect?.();
-    await Promise.all([jobs.stop(), spin?.stop()]);
+    return [jobs.stop(), spin?.stop()];
   };
 }

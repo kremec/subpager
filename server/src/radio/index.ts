@@ -51,8 +51,10 @@ export function startReceiver(config: Config, onCall: (call: Page) => void) {
       30_000,
     );
 
+    const children: ChildProcessWithoutNullStreams[] = [];
     function start(name: string, path: string, args: string) {
       const child = spawn(path, args.split(" "));
+      children.push(child);
       child.on("error", (error) => fail(`${name}: ${error.message}`));
       child.on("close", (code, signal) =>
         fail(`${name} exited (${code ?? signal})`),
@@ -64,9 +66,9 @@ export function startReceiver(config: Config, onCall: (call: Page) => void) {
       return child;
     }
 
-    const decoder = start("multimon-ng", multimonPath, multimonArgs);
-    const tuner = start("rtl_fm", rtlFmPath, rtlFmArgs);
     try {
+      const decoder = start("multimon-ng", multimonPath, multimonArgs);
+      const tuner = start("rtl_fm", rtlFmPath, rtlFmArgs);
       await Promise.all([once(decoder, "spawn"), once(tuner, "spawn")]);
       const audio = new PagerLowPass();
       audio.on("data", (pcm: Buffer) => {
@@ -101,7 +103,7 @@ export function startReceiver(config: Config, onCall: (call: Page) => void) {
       clearTimeout(watchdog);
       clips?.flush();
       lastAudioAt = 0;
-      await Promise.all([terminate(tuner), terminate(decoder)]);
+      await Promise.all(children.map(terminate));
     }
   }
 

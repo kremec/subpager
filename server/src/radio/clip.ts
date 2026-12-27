@@ -1,5 +1,4 @@
-import { mkdirSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import type { Config } from "@/types/config";
@@ -33,7 +32,6 @@ export function recordClips(config: Config, report: (error: string) => void) {
   const preBytes = preSeconds * BYTES_PER_SECOND;
   const postBytes = postSeconds * BYTES_PER_SECOND;
   const maxBytes = Math.max(30 * BYTES_PER_SECOND, preBytes + postBytes);
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
   let recent: Buffer[] = [];
   let clip: { chunks: Buffer[]; calls: Page[]; remaining: number } | undefined;
   let writing = Promise.resolve();
@@ -54,6 +52,7 @@ export function recordClips(config: Config, report: (error: string) => void) {
   }
 
   async function save(chunks: Buffer[], calls: Page[]) {
+    await mkdir(directory, { recursive: true, mode: 0o700 });
     const pcm = Buffer.concat(chunks);
     const time = calls[0]!.receivedAt.replace(/[:.]/g, "-");
     const path = join(directory, `subpager-decoded-${time}.wav`);

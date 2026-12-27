@@ -85,7 +85,8 @@ export function startEventJobs(
 
       const lease = {
         claimId: crypto.randomUUID(),
-        leaseUntil: now + 60_000,
+        // Leaves time to retry a failed write before another receiver pays again.
+        leaseUntil: now + 180_000,
         failures: job.failures + 1,
       };
       tx.update(ref, lease);

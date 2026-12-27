@@ -105,8 +105,8 @@ Each receiver writes a heartbeat once a minute. Maintainers get an alert after t
 
 ## Data and recovery
 
-- **Outbox:** each page is written to `data/outbox` before upload, and deleted once Firestore confirms it. Uploads resume after an outage or restart. Files that can't be read or conflict with a stored page are kept with a `.rejected` suffix and logged. Copy pending files when moving to another computer.
-- **Recordings:** decoded pages are saved as WAV and JSON in `data/clips`, from eight seconds before decoding to four seconds after. They are never uploaded or deleted automatically. Set `clips.enabled` to `false` to disable them.
+- **Outbox:** each page is written to `data/outbox` before upload, and deleted once Firestore confirms it. Uploads resume after an outage or restart. Malformed files and pages that conflict with a stored one are kept with a `.rejected` suffix and logged. Copy pending files when moving to another computer.
+- **Recordings:** decoded pages are saved as WAV and JSON in `data/clips`, from about eight seconds before decoding to four seconds after. They are never uploaded or deleted automatically. Set `clips.enabled` to `false` to disable them.
 - **SPIN cache:** `data/spin-candidates.json` holds three days of public incidents, and its `.pending` file holds the reads still to retry. Incidents that appear and disappear while the server is offline can be missed.
 - **Alerts:** there is no push queue. An alert is lost if Expo rejects it or the process crashes after storing the page, but the page stays in the feed. Alerts expire after five minutes.
 

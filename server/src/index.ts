@@ -53,12 +53,15 @@ async function main() {
     stopping = true;
     logInfo("Stopping Subpager");
     // In-flight uploads and health checks can still send alerts.
-    await Promise.allSettled([
+    const results = await Promise.allSettled([
       outbox.stop(),
-      stopProcessor(),
+      ...stopProcessor(),
       receiver?.stop(),
       stopMonitor(),
     ]);
+    for (const result of results)
+      if (result.status === "rejected")
+        logError(`Shutdown: ${errorMessage(result.reason)}`);
     await pushes.stop();
     await db.terminate();
     process.exit(exitCode);

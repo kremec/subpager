@@ -19,17 +19,17 @@ export function startOutbox(
   ingest: (page: Reception) => Promise<void>,
 ) {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
+  let empty = false;
+  const next = () => (empty ? undefined : { at: 0 });
   const timer = schedule("Firestore sync", next, upload);
   timer.wake();
 
-  function next() {
+  async function upload() {
     const [name] = readdirSync(directory)
       .filter((name) => name.endsWith(".json"))
       .sort();
-    if (name) return { name, at: 0 };
-  }
-
-  async function upload({ name }: { name: string }) {
+    empty = !name;
+    if (!name) return;
     const path = join(directory, name);
     try {
       const json = readFileSync(path, "utf8");
@@ -53,6 +53,7 @@ export function startOutbox(
     const name = `${time}-${sourceId}.json`;
     syncPath(join(directory, name), JSON.stringify({ ...page, sourceId }));
     syncPath(directory);
+    empty = false;
     timer.wake();
   }
 
