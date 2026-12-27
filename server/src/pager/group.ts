@@ -1,21 +1,12 @@
 import leven from "leven";
-import type { PagerReception } from "@shared/events";
-import { PageType, type PageBody } from "@/types/pager/page";
+import {
+  PageType,
+  type PageBody,
+  type PagerEvent,
+  type Reception,
+} from "@/types/pager/page";
 
-export const echoWindowMs = 60_000;
-
-// Callers already matched the page text, type and function.
-export function isEcho(
-  receptions: PagerReception[],
-  reception: PagerReception,
-) {
-  const time = Date.parse(reception.time);
-  return receptions.some(
-    (item) =>
-      item.ric === reception.ric &&
-      Math.abs(Date.parse(item.time) - time) <= echoWindowMs,
-  );
-}
+const echoWindowMs = 60_000;
 
 const dayFormatter = new Intl.DateTimeFormat("en-CA", {
   timeZone: "Europe/Ljubljana",
@@ -24,11 +15,11 @@ const dayFormatter = new Intl.DateTimeFormat("en-CA", {
   day: "2-digit",
 });
 
-export function pagerDay(time: string | number) {
+function pagerDay(time: string | number) {
   return dayFormatter.format(new Date(time));
 }
 
-export function normalizeContent(content: string, lineBreak = "\n") {
+function normalizeContent(content: string, lineBreak = "\n") {
   return (
     content
       .replace(/<CR><LF>|<CR>|<LF>|\r\n?|\n/g, lineBreak)
@@ -41,7 +32,8 @@ export function normalizeContent(content: string, lineBreak = "\n") {
 
 // Allow one decoding error per 50 characters in text pages, at most three.
 function comparison(page: PageBody) {
-  const text = normalizeContent(page.content)
+  const content = normalizeContent(page.content);
+  const text = content
     .normalize("NFD")
     .replace(/\p{M}/gu, "")
     .toUpperCase()
@@ -56,20 +48,47 @@ function comparison(page: PageBody) {
   // Short and numeric pages require the entire normalized text to match.
   const signature = allowedErrors ? text.match(/\d+/g) : text;
   const key = JSON.stringify([page.type, page.function, signature]);
-  return { text, key, allowedErrors };
+  return { content, text, key, allowedErrors };
 }
 
-export function pageKey(page: PageBody) {
-  return comparison(page).key;
-}
+// A page is compared with several possible anchors, sometimes across midnight.
+export function pageMatcher(page: Reception) {
+  const receivedTime = Date.parse(page.receivedAt);
+  const day = pagerDay(receivedTime);
+  const days = new Set([
+    day,
+    pagerDay(receivedTime - echoWindowMs),
+    pagerDay(receivedTime + echoWindowMs),
+  ]);
+  const { content, text, key, allowedErrors } = comparison(page);
 
-export function canGroupPages(anchor: PageBody, page: PageBody) {
-  const a = comparison(anchor);
-  const b = comparison(page);
-  if (a.key !== b.key) return false;
-  if (a.text === b.text) return true;
-  const allowedErrors = Math.min(a.allowedErrors, b.allowedErrors);
-  return (
-    leven(a.text, b.text, { maxDistance: allowedErrors + 1 }) <= allowedErrors
-  );
+  function isEcho(event: PagerEvent) {
+    return event.receptions.some(
+      ({ ric, time }) =>
+        ric === page.ric &&
+        Math.abs(Date.parse(time) - receivedTime) <= echoWindowMs,
+    );
+  }
+
+  // Reusing a source ID requires the original body, not a fuzzy match.
+  function isReplay(event: PagerEvent) {
+    return (
+      pagerDay(event.receptions[0]!.time) === day &&
+      isEcho(event) &&
+      event.function === page.function &&
+      event.type === page.type &&
+      normalizeContent(event.content, " ") ===
+        normalizeContent(page.content, " ")
+    );
+  }
+
+  function matches(anchor: PageBody) {
+    const other = comparison(anchor);
+    if (key !== other.key) return false;
+    if (text === other.text) return true;
+    const limit = Math.min(allowedErrors, other.allowedErrors);
+    return leven(text, other.text, { maxDistance: limit + 1 }) <= limit;
+  }
+
+  return { key, day, days, receivedTime, content, isEcho, isReplay, matches };
 }

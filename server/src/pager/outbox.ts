@@ -1,4 +1,4 @@
-import { receptionSchema, type Page } from "@/types/pager/page";
+import { receptionSchema, type Page, type Reception } from "@/types/pager/page";
 import {
   closeSync,
   fsyncSync,
@@ -12,7 +12,6 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import type { FirebaseBackend } from "@/firestore/backend";
 import { FirebaseInputError } from "@/firestore/events";
 import { createErrorReporter, logError } from "@/log";
 
@@ -25,14 +24,12 @@ export class Outbox {
 
   constructor(
     private directory: string,
-    private backend: FirebaseBackend,
+    private ingest: (page: Reception) => Promise<void>,
   ) {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     for (const name of readdirSync(directory)) {
       if (!name.endsWith(".tmp") || !this.read(name)) continue;
-      this.sync(join(directory, name));
-      renameSync(join(directory, name), join(directory, name.slice(0, -4)));
-      this.sync();
+      this.commit(name.slice(0, -4));
     }
   }
 
@@ -45,9 +42,10 @@ export class Outbox {
     logError(`Outbox reception retained: ${retained} (${message})`);
   }
 
-  private sync(path = this.directory) {
-    const descriptor = openSync(path, "r");
+  private sync(path = this.directory, page?: Reception) {
+    const descriptor = openSync(path, page ? "wx" : "r", 0o600);
     try {
+      if (page) writeFileSync(descriptor, `${JSON.stringify(page)}\n`);
       fsyncSync(descriptor);
     } finally {
       closeSync(descriptor);
@@ -66,20 +64,17 @@ export class Outbox {
     }
   }
 
-  save(page: Page, sourceId: string) {
-    const timestamp = Date.parse(page.receivedAt);
-    const reception = { ...page, sourceId };
-    const name = `${String(timestamp).padStart(16, "0")}-${reception.sourceId}.json`;
-    const temporary = join(this.directory, `${name}.tmp`);
-    const descriptor = openSync(temporary, "wx", 0o600);
-    try {
-      writeFileSync(descriptor, `${JSON.stringify(reception)}\n`);
-      fsyncSync(descriptor);
-    } finally {
-      closeSync(descriptor);
-    }
-    renameSync(temporary, join(this.directory, name));
+  // Recovery and new receptions use the same durable rename.
+  private commit(name: string, page?: Reception) {
+    const path = join(this.directory, name);
+    this.sync(path + ".tmp", page);
+    renameSync(path + ".tmp", path);
     this.sync();
+  }
+
+  save(page: Page, sourceId: string) {
+    const time = String(Date.parse(page.receivedAt)).padStart(16, "0");
+    this.commit(`${time}-${sourceId}.json`, { ...page, sourceId });
     this.upload();
   }
 
@@ -93,7 +88,7 @@ export class Outbox {
     const reception = this.read(name);
     if (!reception) return;
     try {
-      await this.backend.ingest(reception);
+      await this.ingest(reception);
       rmSync(join(this.directory, name));
       this.sync();
     } catch (error) {
