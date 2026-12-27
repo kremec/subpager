@@ -23,7 +23,7 @@ export function matchingDeadline(receivedAt: number) {
   return receivedAt + SPIN_MATCHING_HORIZON;
 }
 
-// A later reception can extend the deadline while the first match is in flight.
+// Recover the reception time that set this job's deadline.
 export function dispatchTime(job: EventJob) {
   return job.expiresAt - SPIN_MATCHING_HORIZON;
 }

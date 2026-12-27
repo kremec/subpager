@@ -135,6 +135,7 @@ export class SpinSync implements SpinCatalog {
     // A reconnect during the fetch must trigger another recovery pass.
     const recover = this.recoverAll;
     this.recoverAll = false;
+    // Reconcile with peers after reconnecting even if the feed is unchanged.
     if (recover) this.changed = true;
     this.pollAt = Date.now() + hour;
 
@@ -216,10 +217,12 @@ export class SpinSync implements SpinCatalog {
     return available;
   }
 
+  // Recheck sparse reports at the next poll and written reports at 24 and 48 hours.
   private nextDetailAt(event: SpinEvent): number {
     const now = Date.now();
     const occurred = Date.parse(event.eventAt);
     if (now >= occurred + 48 * hour) return 0;
+    // A reconnect can reset pollAt to zero (poll now). For details, zero means never.
     if (!hasNarrative(event, this.municipalities))
       return Math.min(this.pollAt || now + hour, occurred + 48 * hour);
     return now < occurred + 24 * hour

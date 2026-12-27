@@ -70,14 +70,17 @@ export class EventJobs {
 
   private async run(id: string) {
     try {
-      // A failed write must never repeat paid work. Finish it before claiming anything else.
+      // Retry a failed write without repeating the paid work.
       if (!this.pending) {
         const job = await claimEventJob(this.db, id, this.schedule);
         if (!job) return this.reportStorage(null);
         const result = await this.process(job);
         this.pending = { job, result, retryAt: 0 };
       }
-      await this.commit(this.pending);
+
+      const { job, result } = this.pending;
+      await commitEventJob(this.db, job, result, this.catalog);
+      this.pending = undefined;
       this.reportStorage(null);
     } catch (error) {
       const retryAt = Date.now() + 15_000;
@@ -85,12 +88,6 @@ export class EventJobs {
       else this.schedule.deferClaim(id, error, retryAt);
       this.reportStorage(errorMessage(error));
     }
-  }
-
-  private async commit(pending: PendingCommit) {
-    const { job, result } = pending;
-    await commitEventJob(this.db, job, result, this.catalog);
-    this.pending = undefined;
   }
 
   private async process(job: EventClaim): Promise<EventResult> {
