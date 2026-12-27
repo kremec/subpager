@@ -52,13 +52,16 @@ export async function fetchReport(
   const url = `https://spin3.sos112.si/api/javno/lokacija/${id}`;
   const { value } = detailSchema.parse(await (await get(url, signal)).json());
   if (!value) return;
+  const { obcinaNaziv: municipality, besedilo } = value;
+  // SPIN sometimes gives only the town's name instead of a narrative.
+  const placeholder = besedilo?.toLowerCase() === municipality.toLowerCase();
   return {
     id,
     title: value.intervencijaVrstaNaziv,
-    description: value.besedilo ?? "",
+    description: (!placeholder && besedilo) || "",
     eventAt: localToUtc(value.nastanekCas),
     category: value.dogodekNaziv || value.intervencijaVrstaNaziv,
-    municipality: value.obcinaNaziv,
+    municipality,
     reportedAtLocal: value.prijavaCas,
     latitude: value.wgsLatApprox,
     longitude: value.wgsLonApprox,
