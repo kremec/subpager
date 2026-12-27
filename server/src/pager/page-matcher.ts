@@ -4,12 +4,9 @@ import type { PageBody, PagerEvent, Reception } from "@/types/pager/page";
 
 const echoWindowMs = 60_000;
 
-const dayFormatter = new Intl.DateTimeFormat("en-CA", {
+const day = new Intl.DateTimeFormat("en-CA", {
   timeZone: "Europe/Ljubljana",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-});
+}).format;
 
 function normalizeContent(content: string) {
   return (
@@ -41,17 +38,15 @@ function pageSignature(page: PageBody) {
   return { content, text, key, allowedErrors };
 }
 
-export type PageMatcher = ReturnType<typeof pageMatcher>;
-
 // Compute the incoming page's signature once, even when Firestore retries.
 export function pageMatcher(page: Reception) {
   const receivedTime = Date.parse(page.receivedAt);
-  const today = dayFormatter.format(receivedTime);
+  const today = day(receivedTime);
   // An echo can fall on the other side of local midnight.
   const days = new Set([
     today,
-    dayFormatter.format(receivedTime - echoWindowMs),
-    dayFormatter.format(receivedTime + echoWindowMs),
+    day(receivedTime - echoWindowMs),
+    day(receivedTime + echoWindowMs),
   ]);
   const { content, text, key, allowedErrors } = pageSignature(page);
 
@@ -63,28 +58,22 @@ export function pageMatcher(page: Reception) {
     );
   }
 
-  // An event only has receptions from one day.
-  function isToday(event: PagerEvent) {
-    const firstTime = Date.parse(event.receptions[0]!.time);
-    return dayFormatter.format(firstTime) === today;
+  // The earliest match owns the text. Deleted events and adjacent dates
+  // suppress echoes but cannot gain rows.
+  function findEvent(events: (PagerEvent & { id: string })[]) {
+    let first;
+    for (const event of events) {
+      const other = pageSignature(event);
+      if (key !== other.key) continue;
+      const limit = Math.min(allowedErrors, other.allowedErrors);
+      if (leven(text, other.text, { maxDistance: limit + 1 }) > limit) continue;
+      if (isEcho(event)) return "echo";
+      const time = event.receptions[0]!.time;
+      if (event.deleted || day(Date.parse(time)) !== today) continue;
+      if (!first || time < first.receptions[0]!.time) first = event;
+    }
+    return first;
   }
 
-  function matches(candidate: PageBody) {
-    const other = pageSignature(candidate);
-    const limit = Math.min(allowedErrors, other.allowedErrors);
-    return (
-      key === other.key &&
-      leven(text, other.text, { maxDistance: limit + 1 }) <= limit
-    );
-  }
-
-  return {
-    key,
-    days: [...days],
-    receivedTime,
-    content,
-    isEcho,
-    isToday,
-    matches,
-  };
+  return { key, days: [...days], receivedTime, content, findEvent };
 }
