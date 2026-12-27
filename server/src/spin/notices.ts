@@ -7,6 +7,7 @@ import {
 } from "@/types/spin/cache";
 
 const briefRetryLimit = 2;
+export const noticeDelay = 1000;
 export const retryDelay = 300_000;
 
 export class SpinNotices {
@@ -16,7 +17,10 @@ export class SpinNotices {
 
   add(id: string) {
     const now = Date.now();
-    const due = Math.min(this.pending.get(id)?.due ?? Infinity, now + 1000);
+    const due = Math.min(
+      this.pending.get(id)?.due ?? Infinity,
+      now + noticeDelay,
+    );
     this.pending.set(id, {
       due,
       attempts: 0,
@@ -56,7 +60,7 @@ export class SpinNotices {
       Date.now() + (notice.attempts <= briefRetryLimit ? 5000 : retryDelay);
   }
 
-  async restore() {
+  async syncWithDisk() {
     const saved = await readCache(this.path, storedNotice);
     for (const { id, expiresAt } of saved) {
       if (expiresAt <= Date.now() || this.pending.has(id)) continue;

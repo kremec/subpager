@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { Firestore } from "firebase-admin/firestore";
 
 import { createErrorReporter, errorMessage } from "@/log";
@@ -10,14 +11,12 @@ import { spinReportedAtUtc } from "@/spin/feed";
 import {
   mergeDetail,
   mergeFeedItem,
-  mergePeerReport,
   normalizeReport,
 } from "@/spin/merge-reports";
-import { retryDelay, SpinNotices } from "@/spin/notices";
-import { updateSpinReport } from "@/spin/publish";
+import { noticeDelay, retryDelay, SpinNotices } from "@/spin/notices";
+import { reconcileSpinReport } from "@/spin/publish";
 import {
   storedSpinEvent,
-  type NoticeResult,
   type SpinNotice,
   type StoredSpinEvent,
 } from "@/types/spin/cache";
@@ -69,9 +68,15 @@ export class SpinSync implements SpinCatalog {
     this.timer.wake();
   }
 
-  stop() {
+  async stop() {
     this.abort.abort();
-    return this.timer.stop();
+    await this.timer.stop();
+    // A notice can arrive before startup finishes or during a detail fetch.
+    // Merge with disk so an interrupted batch remains eligible after restart.
+    if (this.notices.nextDue() !== Infinity)
+      await this.notices
+        .syncWithDisk()
+        .catch((error) => this.reportError(errorMessage(error)));
   }
 
   private async run() {
@@ -91,29 +96,59 @@ export class SpinSync implements SpinCatalog {
   private async refresh() {
     if (!this.municipalities.size) await this.load();
     this.prune();
-    const feed = this.pollAt <= Date.now() ? await this.pollFeed() : undefined;
-    const ids = feed?.ids ?? new Set<string>();
-    const batch = this.notices.due();
+    const started = Date.now();
+    const fresh = new Set<string>();
+    const backlog = new Set<string>();
+    const poll = this.pollAt <= started;
+    let failure = poll ? await this.pollFeed(fresh, backlog) : undefined;
 
-    // Save before fetching. A restart can replay these notices until the
-    // updated event cache is on disk and we can clear the settled IDs.
-    if (batch.size) await this.notices.save();
-    for (const id of batch.keys()) ids.add(id);
-    const detailError = await this.refreshDetails(ids, batch);
-    if (this.abort.signal.aborted) return;
+    do {
+      // Save before fetching. Only clear settled notices after caching the results.
+      const batch = this.notices.due();
+      if (batch.size) await this.notices.save();
+      for (const id of batch.keys()) fresh.add(id);
 
-    this.prune();
-    if (this.changed || ids.size) await this.commit();
-    if (batch.size) await this.notices.save();
+      // Keep short scans atomic. During a long recovery, publish new evidence
+      // promptly and finish the older detail checks in the next batch.
+      const ids = fresh.union(backlog);
+      for (const id of ids) {
+        if (this.abort.signal.aborted) return;
+        fresh.delete(id);
+        backlog.delete(id);
+        const error = await this.checkDetail(id, batch.get(id));
+        if (error) failure = error;
+        if (fresh.size) continue;
+        if (this.notices.nextDue() <= Date.now()) break;
+        if (batch.size && Date.now() - started >= noticeDelay) break;
+      }
+      if (this.abort.signal.aborted) return;
+      // A notice arrived mid-scan. Include it in this commit.
+      if (backlog.size && !batch.size) continue;
 
-    const failure = detailError ?? feed?.error;
-    if (failure && feed)
+      this.prune();
+      if (this.changed || ids.size) await this.commit();
+      if (batch.size) await this.notices.save();
+    } while (backlog.size);
+
+    if (failure && poll)
       this.pollAt = Math.min(this.pollAt, Date.now() + retryDelay);
     return failure;
   }
 
+  private async checkDetail(id: string, notice?: SpinNotice) {
+    try {
+      const available = await this.refreshDetail(id);
+      this.notices.settle(id, notice, available ? "available" : "empty");
+    } catch (error) {
+      const previous = this.archived.get(id);
+      if (previous) previous.nextDetailAt = Date.now() + retryDelay;
+      this.notices.settle(id, notice, "failed");
+      return error;
+    }
+  }
+
   private async load(): Promise<void> {
-    await this.notices.restore();
+    await this.notices.syncWithDisk();
     const municipalities = await fetchMunicipalities(this.abort.signal);
     const events = await readCache(this.cachePath, storedSpinEvent);
     this.municipalities = municipalities;
@@ -131,7 +166,7 @@ export class SpinSync implements SpinCatalog {
     }
   }
 
-  private async pollFeed() {
+  private async pollFeed(fresh: Set<string>, backlog: Set<string>) {
     // A reconnect during the fetch must trigger another recovery pass.
     const recover = this.recoverAll;
     this.recoverAll = false;
@@ -141,20 +176,19 @@ export class SpinSync implements SpinCatalog {
 
     let error: unknown;
     try {
-      await this.readFeed();
+      await this.readFeed(fresh);
     } catch (cause) {
       error = cause;
     }
 
     // Cached details can still be refreshed when RSS is unavailable.
-    const ids = new Set<string>();
     for (const event of this.archived.values())
       if (recover || (event.nextDetailAt && event.nextDetailAt <= Date.now()))
-        ids.add(event.id);
-    return { ids, error };
+        backlog.add(event.id);
+    return error;
   }
 
-  private async readFeed() {
+  private async readFeed(fresh: Set<string>) {
     const items = await fetchFeed(this.url, this.abort.signal);
     const now = Date.now();
     for (const item of items) {
@@ -167,30 +201,9 @@ export class SpinSync implements SpinCatalog {
       );
       if (!event) continue;
       this.archived.set(item.id, event);
+      fresh.add(item.id);
       this.changed = true;
     }
-  }
-
-  private async refreshDetails(
-    ids: Set<string>,
-    batch: Map<string, SpinNotice>,
-  ) {
-    let failure: unknown;
-    for (const id of ids) {
-      if (this.abort.signal.aborted) return;
-      const notice = batch.get(id);
-      let result: NoticeResult = "failed";
-      try {
-        const available = await this.refreshDetail(id);
-        result = available ? "available" : "empty";
-      } catch (error) {
-        failure = error;
-        const previous = this.archived.get(id);
-        if (previous) previous.nextDetailAt = Date.now() + retryDelay;
-      }
-      this.notices.settle(id, notice, result);
-    }
-    return failure;
   }
 
   private async refreshDetail(id: string) {
@@ -210,8 +223,7 @@ export class SpinSync implements SpinCatalog {
     this.archived.set(id, { ...event, nextDetailAt: this.nextDetailAt(event) });
     if (
       !previous ||
-      spinRevision(publicSpinEvent(previous)) !==
-        spinRevision(publicSpinEvent(event))
+      !isDeepStrictEqual(publicSpinEvent(previous), publicSpinEvent(event))
     )
       this.changed = true;
     return available;
@@ -251,21 +263,13 @@ export class SpinSync implements SpinCatalog {
     for (const doc of snapshot.docs) {
       const event = this.archived.get(doc.id);
       if (!event) continue;
-      const current = publicSpinEvent({
-        ...doc.data(),
-        id: doc.id,
-      } as SpinEvent);
-      const { report, cached } = mergePeerReport(
+      const cached = await reconcileSpinReport(
+        doc,
         event,
-        current,
-        doc.updateTime.toMillis(),
         this.municipalities,
+        this.revision,
       );
       this.archived.set(doc.id, cached);
-      if (spinRevision(report) === spinRevision(current)) continue;
-      await this.db.runTransaction((tx) =>
-        updateSpinReport(tx, doc, report, { previousRevision: this.revision }),
-      );
     }
   }
 

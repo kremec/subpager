@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+
 import {
   FieldValue,
   type DocumentSnapshot,
@@ -6,12 +8,14 @@ import {
 } from "firebase-admin/firestore";
 
 import { matchingDeadline, newEventJob } from "@/pager/event-job";
-import { hasNarrative, publicSpinEvent, spinRevision } from "@/spin/event";
+import { hasNarrative, publicSpinEvent } from "@/spin/event";
+import { mergePeerReport } from "@/spin/merge-reports";
 import {
   EventJobState,
   type EventClaim,
   type SpinMatch,
 } from "@/types/pager/event-job";
+import type { StoredSpinEvent } from "@/types/spin/cache";
 import type { SpinEvent } from "@shared/events";
 
 // Return the next job only if this link still needs review.
@@ -62,13 +66,46 @@ export async function orphanedSpinEvent(
   if (links.size === 1) return db.collection("spinEvents").doc(id);
 }
 
+function publishedReport(doc: DocumentSnapshot) {
+  return publicSpinEvent({ ...doc.data(), id: doc.id } as SpinEvent);
+}
+
+export async function reconcileSpinReport(
+  doc: DocumentSnapshot,
+  local: StoredSpinEvent,
+  municipalities: ReadonlySet<string>,
+  previousRevision: string,
+) {
+  const merge = (peer: DocumentSnapshot) =>
+    mergePeerReport(
+      local,
+      publishedReport(peer),
+      peer.updateTime!.toMillis(),
+      municipalities,
+    );
+
+  const result = merge(doc);
+  if (!result.update) return result.cached;
+
+  // Only lock reports we intend to change. A peer may have corrected or
+  // unlinked this report since the catalog query.
+  return doc.ref.firestore.runTransaction(async (tx) => {
+    const current = await tx.get(doc.ref);
+    if (!current.exists) return local;
+    const { cached, update } = merge(current);
+    if (update)
+      await updateSpinReport(tx, current, update, { previousRevision });
+    return cached;
+  });
+}
+
 interface PublicationOptions {
   previousRevision?: string;
   publishingId?: string;
 }
 
 // Publish the report, its feed copies and any needed rechecks atomically.
-export async function updateSpinReport(
+async function updateSpinReport(
   tx: Transaction,
   previous: DocumentSnapshot,
   report: SpinEvent,
@@ -82,11 +119,7 @@ export async function updateSpinReport(
   const others = links.docs.filter((doc) => doc.id !== publishingId);
   const now = Date.now();
   const updatedAt = FieldValue.serverTimestamp();
-  tx.update(
-    previous.ref,
-    { ...report, updatedAt },
-    { lastUpdateTime: previous.updateTime },
-  );
+  tx.update(previous.ref, { ...report, updatedAt });
   for (const pagerEvent of others) {
     tx.update(pagerEvent.ref, { spinEvent: report, updatedAt });
     const expiresAt = matchingDeadline(
@@ -133,10 +166,7 @@ async function publishCandidate(
     return candidate;
   }
 
-  const published = publicSpinEvent({
-    ...event.data(),
-    id: event.id,
-  } as SpinEvent);
+  const published = publishedReport(event);
   if (!hasNarrative(candidate) || hasNarrative(published)) return published;
 
   const report = { ...published, ...candidate };
@@ -158,8 +188,7 @@ async function replaceSpinLink(
   if (
     !changed &&
     report &&
-    spinRevision(publicSpinEvent(pager.get("spinEvent"))) ===
-      spinRevision(report)
+    isDeepStrictEqual(publicSpinEvent(pager.get("spinEvent")), report)
   )
     return report;
   tx.update(pager.ref, {

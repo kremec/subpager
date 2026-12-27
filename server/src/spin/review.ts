@@ -12,6 +12,18 @@ import {
 } from "@/types/pager/event-job";
 import type { SpinCatalog } from "@/types/spin/catalog";
 
+// A receiver that can't review the current link must leave alternatives
+// unchecked for a peer that has both reports.
+function reviewableReports(job: EventJob, catalog: SpinCatalog) {
+  const { reports } = catalog;
+  if (
+    job.reviewEventId &&
+    !reports.some(({ event }) => event.id === job.reviewEventId)
+  )
+    return [];
+  return reports;
+}
+
 export function hasNewReports(job: EventJob, catalog: SpinCatalog) {
   if (
     job.state === EventJobState.WAITING &&
@@ -21,7 +33,7 @@ export function hasNewReports(job: EventJob, catalog: SpinCatalog) {
 
   const checked = new Set(job.checkedReports);
   const dispatch = dispatchTime(job);
-  return catalog.reports.some(
+  return reviewableReports(job, catalog).some(
     ({ event, hash }) =>
       !checked.has(hash) && isSpinCandidate(event, dispatch, job.reviewEventId),
   );
@@ -32,7 +44,8 @@ export async function reviewReports(
   catalog: SpinCatalog,
   key: string,
 ): Promise<SpinMatch> {
-  const { reports, revision } = catalog;
+  const { revision } = catalog;
+  const reports = reviewableReports(job, catalog);
   const checked = new Set(job.checkedReports);
 
   // A new incident isn't new evidence for a previously declined report.

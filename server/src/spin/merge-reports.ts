@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+
 import { hasNarrative, publicSpinEvent, spinRevision } from "@/spin/event";
 import type { StoredSpinEvent } from "@/types/spin/cache";
 import type { SpinEvent } from "@shared/events";
@@ -103,5 +105,8 @@ export function mergePeerReport(
     observedAt: peerIsNewer ? updatedAt : local.observedAt,
     descriptionAt: usePeerText ? updatedAt : local.descriptionAt,
   };
-  return { report, cached };
+  return {
+    cached,
+    update: isDeepStrictEqual(report, published) ? undefined : report,
+  };
 }
