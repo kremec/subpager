@@ -30,7 +30,7 @@ For non-root USB permissions on Debian or Ubuntu, run `bun run setup --configure
 
 Set `SUBPAGER_CONFIG` to select a config file; it defaults to `./config.json`. Paths are relative to that file, and executable names without a slash use PATH. Restart the server after any change.
 
-1. Download a service account JSON from Firebase project settings and store it outside Git with private file permissions. Set `firebase.serviceAccountPath` and the matching `firebase.projectId`.
+1. Download a service account JSON from Firebase project settings and store it outside Git with private file permissions. Set `firebase.serviceAccountPath`.
 2. Enable anonymous Firebase Auth and deploy the Firestore rules from the repository root.
 3. Put `OPENAI_API_KEY` in the ignored `.env` file to extract locations and match SPIN incidents. Reception and alerts work without it.
 4. If enhanced Expo push security is enabled, also set `EXPO_ACCESS_TOKEN`.

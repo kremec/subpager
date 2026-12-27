@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import type { Config } from "@/types/config";
+import type { Config } from "@/config";
 import { logInfo } from "@/log";
 import { BYTES_PER_SECOND, SAMPLE_RATE } from "@/radio/audio";
 import type { Page } from "@/types/pager/page";

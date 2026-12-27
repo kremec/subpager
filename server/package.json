@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "init": "bun scripts/tools.ts init",
+    "init": "bun scripts/init.ts",
     "setup": "bash scripts/setup.sh",
     "start": "bun src/index.ts",
     "start:sync": "SUBPAGER_NO_RADIO=1 bun src/index.ts",

@@ -4,7 +4,7 @@ import { createInterface } from "node:readline";
 import { pipeline } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 
-import type { Config } from "@/types/config";
+import type { Config } from "@/config";
 import { createErrorReporter, errorMessage, logInfo } from "@/log";
 import { PagerLowPass, SAMPLE_RATE } from "@/radio/audio";
 import { recordClips } from "@/radio/clip";

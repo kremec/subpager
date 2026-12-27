@@ -14,7 +14,7 @@ import { PageType, type Page } from "@/types/pager/page";
 async function main() {
   const config = await loadConfig();
   const { receiverId } = config;
-  const db = await openFirestore(config.firebase);
+  const db = openFirestore(config);
   logInfo(`Starting Subpager receiver ${receiverId}`);
 
   const pushes = startPushSender(db);
