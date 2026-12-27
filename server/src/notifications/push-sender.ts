@@ -7,8 +7,8 @@ import { deviceSchema, type Device } from "@/types/notifications/device";
 import {
   PushKind,
   type PushNotification,
+  type PushSession,
 } from "@/types/notifications/push-notification";
-import type { PushSession } from "@/types/notifications/push-session";
 import { showsContent } from "@shared/event-filters";
 
 // Expo's limit per request.

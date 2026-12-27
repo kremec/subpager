@@ -12,7 +12,7 @@ import {
 } from "@/notifications/pager-notification";
 import { matchingDeadline, newEventJob } from "@/pager/event-job";
 import { pageMatcher, type PageMatcher } from "@/pager/page-matcher";
-import type { PushSession } from "@/types/notifications/push-session";
+import type { PushSession } from "@/types/notifications/push-notification";
 import { SessionPosition, type EventChange } from "@/types/pager/event-change";
 import { EventJobState } from "@/types/pager/event-job";
 import { PageType, type PagerEvent, type Reception } from "@/types/pager/page";

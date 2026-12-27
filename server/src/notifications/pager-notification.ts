@@ -1,8 +1,8 @@
 import {
   PushKind,
   type PushNotification,
+  type PushSession,
 } from "@/types/notifications/push-notification";
-import type { PushSession } from "@/types/notifications/push-session";
 import { SessionPosition, type EventChange } from "@/types/pager/event-change";
 import type { PagerReception } from "@shared/events";
 import { regionOf } from "@shared/event-filters";

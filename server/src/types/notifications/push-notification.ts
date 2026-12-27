@@ -1,9 +1,17 @@
 import type { Region } from "@shared/event-filters";
-import type { PushSession } from "@/types/notifications/push-session";
 
 export enum PushKind {
   PAGER = "pager",
   DOWNTIME = "downtime",
+}
+
+export interface PushSession {
+  id: string;
+  start: number;
+  title: string;
+  // Each region belongs to the title line at the same index.
+  rowRegions: Region[];
+  revision: number;
 }
 
 export type PushNotification = {

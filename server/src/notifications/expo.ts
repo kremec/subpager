@@ -1,8 +1,8 @@
-import type { PushSession } from "@/types/notifications/push-session";
 import type { Device } from "@/types/notifications/device";
 import {
   PushKind,
   type PushNotification,
+  type PushSession,
 } from "@/types/notifications/push-notification";
 import { logError } from "@/log";
 
