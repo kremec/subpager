@@ -29,12 +29,11 @@ function parseAddress(text: string) {
 // For "Lidl Nova vas 12, Krško", try "Lidl Nova vas", "Nova vas", then
 // "vas". If "Nova vas" matches, keep "Lidl" and "Krško" as town clues.
 function chooseStreet(names: string[], points: GursPoint[]) {
-  for (const name of names) {
-    const matches = points.filter(
-      ({ street }) => normalizeAddress(street) === name,
-    );
-    if (name && matches.length) return { name, points: matches };
-  }
+  const byStreet = Map.groupBy(points, (point) =>
+    normalizeAddress(point.street),
+  );
+  const name = names.find((candidate) => byStreet.has(candidate));
+  if (name) return { name, points: byStreet.get(name)! };
 }
 
 // A landmark and town often share one clause ("LIDL KRANJ").

@@ -11,6 +11,7 @@ import {
   type SpinMatch,
 } from "@/types/pager/event-job";
 import type { SpinCatalog } from "@/types/spin/catalog";
+import type { SpinEvent } from "@shared/events";
 
 // A receiver that can't review the current link must leave alternatives
 // unchecked for a peer that has both reports.
@@ -45,32 +46,34 @@ export async function reviewReports(
   key: string,
 ): Promise<SpinMatch> {
   const { revision } = catalog;
-  const reports = reviewableReports(job, catalog);
+  const dispatch = dispatchTime(job);
+  const reports = reviewableReports(job, catalog).filter(({ event }) =>
+    isSpinCandidate(event, dispatch, job.reviewEventId),
+  );
   const checked = new Set(job.checkedReports);
-
-  // A new incident isn't new evidence for a previously declined report.
-  // When reviewing a link, allow alternatives in case that link is invalid.
   const declined = new Set<string>();
-  if (!job.reviewEventId) {
-    for (const { event, hash } of reports) {
-      if (checked.has(hash)) declined.add(event.id);
-    }
+  const events: SpinEvent[] = [];
+  for (const { event, hash } of reports) {
+    // Rejected links still count as checked, but never go back to the model.
+    if (job.spinRejectedEventIds?.includes(event.id)) continue;
+    events.push(event);
+    // When reviewing a link, allow alternatives in case that link is invalid.
+    if (!job.reviewEventId && checked.has(hash)) declined.add(event.id);
   }
 
-  const events = reports.map(({ event }) => event);
-  const { match, invalid, lookupFailed } = await matchSpinEvent(
+  const { match, invalid, lookupFailed, blocked } = await matchSpinEvent(
     job,
     events,
     key,
     declined,
   );
 
-  // Track the claimed job's window, even if a later reception moves the
-  // dispatch time used as model evidence. Rejected links still count as checked.
-  const dispatch = dispatchTime(job);
-  for (const { event, hash } of reports) {
-    if (lookupFailed && requiresDistanceCheck(event)) continue;
-    if (isSpinCandidate(event, dispatch, job.reviewEventId)) checked.add(hash);
+  // If GURS blocked the current link, the model saw no alternatives either.
+  if (!blocked) {
+    for (const { event, hash } of reports) {
+      if (lookupFailed && requiresDistanceCheck(event)) continue;
+      checked.add(hash);
+    }
   }
 
   return {

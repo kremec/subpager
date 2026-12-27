@@ -3,12 +3,12 @@ import { XMLParser, XMLValidator } from "fast-xml-parser";
 import { isObject } from "@/validation";
 import type { SpinEvent } from "@shared/events";
 
-function record(value: unknown): Record<string, unknown> {
-  if (!isObject(value)) {
-    throw new Error("Invalid SPIN data");
-  }
-  return value;
-}
+const parser = new XMLParser({
+  parseTagValue: false,
+  trimValues: false,
+  htmlEntities: true,
+  isArray: (_, path) => path === "rss.channel.item",
+});
 
 function text(value: unknown): string {
   if (typeof value !== "string") throw new Error("Invalid SPIN text");
@@ -33,19 +33,13 @@ function incidentId(value: unknown): string {
 export function parseSpinFeed(xml: string): SpinEvent[] {
   if (XMLValidator.validate(xml) !== true)
     throw new Error("Invalid SPIN RSS XML");
-  const parsed: unknown = new XMLParser({
-    parseTagValue: false,
-    trimValues: false,
-    htmlEntities: true,
-  }).parse(xml);
-  const rawChannel = record(record(parsed).rss).channel;
-  if (typeof rawChannel === "string" && rawChannel.trim() === "") return [];
-  const channel = record(rawChannel);
-  if (channel.item === undefined) return [];
-  const items = Array.isArray(channel.item) ? channel.item : [channel.item];
+  const channel: unknown = parser.parse(xml).rss?.channel;
+  if (typeof channel === "string" && !channel.trim()) return [];
+  if (!isObject(channel)) throw new Error("Invalid SPIN RSS channel");
+  const items = channel.item ?? [];
+  if (!Array.isArray(items)) throw new Error("Invalid SPIN RSS items");
   const ids = new Set<string>();
-  return items.map((value): SpinEvent => {
-    const item = record(value);
+  return items.map((item): SpinEvent => {
     const id = incidentId(item.guid ?? item.link);
     if (item.link !== undefined && incidentId(item.link) !== id) {
       throw new Error("Conflicting SPIN incident IDs");
@@ -53,67 +47,58 @@ export function parseSpinFeed(xml: string): SpinEvent[] {
     if (ids.has(id)) throw new Error("Duplicate SPIN incident ID");
     ids.add(id);
     const title = text(item.title);
-    const timestamp = Date.parse(text(item.pubDate));
-    if (!title || !Number.isFinite(timestamp))
-      throw new Error("Invalid SPIN RSS item");
+    if (!title) throw new Error("Missing SPIN RSS title");
     return {
       id,
       title,
       description: text(item.description),
-      eventAt: new Date(timestamp).toISOString(),
+      eventAt: new Date(text(item.pubDate)).toISOString(),
     };
   });
 }
 
+function optionalText(value: unknown) {
+  return value == null ? "" : text(value);
+}
+
+function coordinate(value: unknown, limit: number) {
+  if (typeof value === "number" && Math.abs(value) <= limit) return value;
+  throw new Error("Invalid SPIN approximate coordinate");
+}
+
 export function parseSpinDetail(payload: unknown): Partial<SpinEvent> {
-  const wrapper = record(payload);
-  if (wrapper.statusCode !== undefined && wrapper.statusCode !== 200) {
+  if (
+    !isObject(payload) ||
+    (payload.statusCode !== undefined && payload.statusCode !== 200)
+  )
     throw new Error("SPIN detail request failed");
-  }
-  if (wrapper.value === undefined) return {};
-  const value = record(wrapper.value);
+  const { value = {} } = payload;
+  if (!isObject(value)) throw new Error("Invalid SPIN data");
+  const description = optionalText(value.besedilo);
+  const municipality = optionalText(value.obcinaNaziv);
+  const category =
+    optionalText(value.dogodekNaziv) ||
+    optionalText(value.intervencijaVrstaNaziv);
+
+  // Omit empty fields so a sparse detail cannot erase a previous value.
   const event: Partial<SpinEvent> = {};
-  const fields = {
-    besedilo: "description",
-    obcinaNaziv: "municipality",
-    dogodekNaziv: "category",
-  } as const;
-  for (const [source, target] of Object.entries(fields)) {
-    if (value[source] == null) continue;
-    const content = text(value[source]);
-    if (content) event[target] = content;
-  }
-  if (!event.category && value.intervencijaVrstaNaziv != null) {
-    const category = text(value.intervencijaVrstaNaziv);
-    if (category) event.category = category;
-  }
-  if (event.description === event.municipality) delete event.description;
+  if (description && description !== municipality)
+    event.description = description;
+  if (municipality) event.municipality = municipality;
+  if (category) event.category = category;
   if (value.prijavaCas != null) {
     const local = text(value.prijavaCas);
     if (
       !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?$/.test(local) ||
-      !Number.isFinite(Date.parse(`${local}Z`)) ||
       new Date(`${local}Z`).toISOString().slice(0, 19) !== local.slice(0, 19)
-    ) {
+    )
       throw new Error("Invalid SPIN local report time");
-    }
     event.reportedAtLocal = local;
   }
-  for (const [source, target, maximum] of [
-    ["wgsLatApprox", "latitude", 90],
-    ["wgsLonApprox", "longitude", 180],
-  ] as const) {
-    const coordinate = value[source];
-    if (coordinate == null) continue;
-    if (
-      typeof coordinate !== "number" ||
-      !Number.isFinite(coordinate) ||
-      Math.abs(coordinate) > maximum
-    ) {
-      throw new Error("Invalid SPIN approximate coordinate");
-    }
-    event[target] = coordinate;
-  }
+  if (value.wgsLatApprox != null)
+    event.latitude = coordinate(value.wgsLatApprox, 90);
+  if (value.wgsLonApprox != null)
+    event.longitude = coordinate(value.wgsLonApprox, 180);
   return event;
 }
 

@@ -45,9 +45,9 @@ export class SpinNotices {
       if (notice.due <= Date.now()) notice.due = until;
   }
 
-  settle(id: string, notice: SpinNotice | undefined, result: NoticeResult) {
+  settle(id: string, notice: SpinNotice, result: NoticeResult) {
     // A newer notice for the same ID may have arrived during the fetch.
-    if (!notice || this.pending.get(id) !== notice) return;
+    if (this.pending.get(id) !== notice) return;
 
     // Empty details get brief retries. Failed requests retry until expiry.
     const exhausted = result === "empty" && notice.attempts >= briefRetryLimit;

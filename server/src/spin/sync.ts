@@ -17,7 +17,7 @@ import { noticeDelay, retryDelay, SpinNotices } from "@/spin/notices";
 import { reconcileSpinReport } from "@/spin/publish";
 import {
   storedSpinEvent,
-  type SpinNotice,
+  type NoticeResult,
   type StoredSpinEvent,
 } from "@/types/spin/cache";
 import type { CatalogEntry, SpinCatalog } from "@/types/spin/catalog";
@@ -73,10 +73,9 @@ export class SpinSync implements SpinCatalog {
     await this.timer.stop();
     // A notice can arrive before startup finishes or during a detail fetch.
     // Merge with disk so an interrupted batch remains eligible after restart.
-    if (this.notices.nextDue() !== Infinity)
-      await this.notices
-        .syncWithDisk()
-        .catch((error) => this.reportError(errorMessage(error)));
+    await this.notices
+      .syncWithDisk()
+      .catch((error) => this.reportError(errorMessage(error)));
   }
 
   private async run() {
@@ -102,49 +101,51 @@ export class SpinSync implements SpinCatalog {
     const poll = this.pollAt <= started;
     let failure = poll ? await this.pollFeed(fresh, backlog) : undefined;
 
+    const check = async (id: string): Promise<NoticeResult> => {
+      this.abort.signal.throwIfAborted();
+      backlog.delete(id);
+      try {
+        return (await this.refreshDetail(id)) ? "available" : "empty";
+      } catch (error) {
+        failure = error;
+        const previous = this.archived.get(id);
+        if (previous) previous.nextDetailAt = Date.now() + retryDelay;
+        return "failed";
+      }
+    };
+
     do {
-      // Save before fetching. Only clear settled notices after caching the results.
+      // Persist the live batch before fetching. Never publish a partial RSS
+      // update: a competing report may still be missing its coordinates.
       const batch = this.notices.due();
       if (batch.size) await this.notices.save();
-      for (const id of batch.keys()) fresh.add(id);
-
-      // Keep short scans atomic. During a long recovery, publish new evidence
-      // promptly and finish the older detail checks in the next batch.
-      const ids = fresh.union(backlog);
-      for (const id of ids) {
-        if (this.abort.signal.aborted) return;
+      const results = new Map<string, NoticeResult>();
+      const hadWork = batch.size || fresh.size || backlog.size;
+      for (const id of batch.keys()) {
         fresh.delete(id);
-        backlog.delete(id);
-        const error = await this.checkDetail(id, batch.get(id));
-        if (error) failure = error;
-        if (fresh.size) continue;
-        if (this.notices.nextDue() <= Date.now()) break;
-        if (batch.size && Date.now() - started >= noticeDelay) break;
+        results.set(id, await check(id));
       }
-      if (this.abort.signal.aborted) return;
-      // A notice arrived mid-scan. Include it in this commit.
-      if (backlog.size && !batch.size) continue;
+      for (const id of fresh) await check(id);
+      fresh.clear();
 
+      // Long scans of retained reports yield to live notices.
+      for (const id of backlog) {
+        if (batch.size && Date.now() - started >= noticeDelay) break;
+        if (!batch.size && this.notices.nextDue() <= Date.now()) break;
+        await check(id);
+      }
+      this.abort.signal.throwIfAborted();
+      if (backlog.size && !batch.size) continue;
       this.prune();
-      if (this.changed || ids.size) await this.commit();
+      if (this.changed || hadWork) await this.commit();
+      for (const [id, result] of results)
+        this.notices.settle(id, batch.get(id)!, result);
       if (batch.size) await this.notices.save();
     } while (backlog.size);
 
     if (failure && poll)
       this.pollAt = Math.min(this.pollAt, Date.now() + retryDelay);
     return failure;
-  }
-
-  private async checkDetail(id: string, notice?: SpinNotice) {
-    try {
-      const available = await this.refreshDetail(id);
-      this.notices.settle(id, notice, available ? "available" : "empty");
-    } catch (error) {
-      const previous = this.archived.get(id);
-      if (previous) previous.nextDetailAt = Date.now() + retryDelay;
-      this.notices.settle(id, notice, "failed");
-      return error;
-    }
   }
 
   private async load(): Promise<void> {
@@ -182,9 +183,13 @@ export class SpinSync implements SpinCatalog {
     }
 
     // Cached details can still be refreshed when RSS is unavailable.
-    for (const event of this.archived.values())
-      if (recover || (event.nextDetailAt && event.nextDetailAt <= Date.now()))
+    const now = Date.now();
+    for (const event of this.archived.values()) {
+      // Persist unfinished recovery work across failed writes and restarts.
+      if (recover) event.nextDetailAt = now;
+      if (event.nextDetailAt && event.nextDetailAt <= now)
         backlog.add(event.id);
+    }
     return error;
   }
 

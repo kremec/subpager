@@ -1,6 +1,5 @@
 import { logInfo } from "@/log";
 import { requestOpenAI } from "@/openai";
-import { hasNarrative } from "@/spin/event";
 import { geocodeSpinAddress, spinDistanceMetres } from "@/spin/geocode";
 import instructions from "@/spin/instructions.txt" with { type: "text" };
 import type { SpinAddress } from "@/types/spin/address";
@@ -24,13 +23,16 @@ export function isSpinCandidate(
   // Always include the existing link for review. Only written reports
   // can explain a follow-up beyond the usual dispatch window.
   if (event.id === currentId) return true;
-  if (hasNarrative(event) && Date.parse(event.eventAt) <= dispatch) return true;
-  return withinWindow(event, dispatch);
+  const elapsed = dispatch - Date.parse(event.eventAt);
+  return (
+    Math.abs(elapsed) <= dispatchWindowMs ||
+    (!!event.description && elapsed >= 0)
+  );
 }
 
 // A written report without coordinates can stand on its own.
 export function requiresDistanceCheck(event: SpinEvent) {
-  if (!hasNarrative(event)) return true;
+  if (!event.description) return true;
   return event.latitude !== undefined && event.longitude !== undefined;
 }
 
@@ -38,7 +40,7 @@ function conflictsWithAddress(event: SpinEvent, addresses: SpinAddress[]) {
   if (!addresses.length || !requiresDistanceCheck(event)) return false;
 
   // A narrative can corroborate an approximate location or staging address.
-  const limit = hasNarrative(event)
+  const limit = event.description
     ? narrativeDistanceMetres
     : provisionalDistanceMetres;
   return addresses.every(
@@ -49,17 +51,10 @@ function conflictsWithAddress(event: SpinEvent, addresses: SpinAddress[]) {
 async function findCandidates(
   pager: SpinPager,
   events: SpinEvent[],
-  dispatch: number,
   declined: ReadonlySet<string>,
 ) {
-  const { location, reviewEventId, spinRejectedEventIds } = pager;
-  const eligible = events.filter(
-    (event) =>
-      !spinRejectedEventIds?.includes(event.id) &&
-      isSpinCandidate(event, dispatch, reviewEventId),
-  );
-
-  const needsLookup = eligible.some(
+  const { location, reviewEventId } = pager;
+  const needsLookup = events.some(
     (event) => !declined.has(event.id) && requiresDistanceCheck(event),
   );
   const points =
@@ -70,7 +65,7 @@ async function findCandidates(
 
   let conflict = false;
   const candidates: SpinEvent[] = [];
-  for (const event of eligible) {
+  for (const event of events) {
     if (lookupFailed && requiresDistanceCheck(event)) continue;
     if (conflictsWithAddress(event, addresses)) {
       if (event.id === reviewEventId) conflict = true;
@@ -111,7 +106,7 @@ function incidentEvidence(
   return {
     ...event,
     ...(declined.has(event.id) && { previouslyDeclined: true }),
-    hasNarrative: hasNarrative(event),
+    hasNarrative: !!event.description,
     minutesFromDispatch: Number(minutes.toFixed(2)),
     ...(addresses.length && { distancesMetres }),
   };
@@ -126,12 +121,12 @@ export async function matchSpinEvent(
   const receivedAt = pager.receptions.at(-1)!.time;
   const dispatch = Date.parse(receivedAt);
   const { candidates, addresses, conflict, lookupFailed } =
-    await findCandidates(pager, events, dispatch, declined);
+    await findCandidates(pager, events, declined);
 
   // A proven distance conflict permits replacement. A missing report doesn't.
   const currentLinkId = conflict ? undefined : pager.reviewEventId;
   if (currentLinkId && !candidates.some((event) => event.id === currentLinkId))
-    return { invalid: false, lookupFailed };
+    return { invalid: false, lookupFailed, blocked: lookupFailed };
 
   // Previously declined reports are for comparison only.
   const selectable = candidates.filter((event) => !declined.has(event.id));
@@ -162,7 +157,7 @@ export async function matchSpinEvent(
     if (invalid && chosen.id === reviewEventId)
       throw new Error("Rejected SPIN link cannot be selected again");
     if (reviewEventId && chosen.id !== reviewEventId && !invalid) return;
-    if (!hasNarrative(chosen) && !withinWindow(chosen, dispatch)) return;
+    if (!chosen.description && !withinWindow(chosen, dispatch)) return;
 
     // A nearby namesake is not enough: the chosen address must fit.
     if (addresses.length > 1 && requiresDistanceCheck(chosen)) {

@@ -8,7 +8,7 @@ import {
 } from "firebase-admin/firestore";
 
 import { matchingDeadline, newEventJob } from "@/pager/event-job";
-import { hasNarrative, publicSpinEvent } from "@/spin/event";
+import { publicSpinEvent } from "@/spin/event";
 import { mergePeerReport } from "@/spin/merge-reports";
 import {
   EventJobState,
@@ -31,8 +31,7 @@ export async function publishSpinMatch(
     const report = await replaceSpinLink(tx, event, result.match);
     // A peer may have published a different description during inference.
     if (
-      result.match &&
-      hasNarrative(result.match) &&
+      result.match?.description &&
       report?.description === result.match.description
     )
       return;
@@ -167,7 +166,7 @@ async function publishCandidate(
   }
 
   const published = publishedReport(event);
-  if (!hasNarrative(candidate) || hasNarrative(published)) return published;
+  if (!candidate.description || published.description) return published;
 
   const report = { ...published, ...candidate };
   await updateSpinReport(tx, event, report, { publishingId: pager.id });
