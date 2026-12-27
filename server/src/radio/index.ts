@@ -4,168 +4,132 @@ import { createInterface } from "node:readline";
 import { pipeline } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 
+import type { Config } from "@/types/config";
 import { createErrorReporter, errorMessage, logInfo } from "@/log";
-import { PagerLowPass } from "@/radio/audio";
-import { ClipRecorder } from "@/radio/clip";
-import { multimonArgs, parseDecoderLine, rtlFmArgs } from "@/radio/decoder";
-import type { RadioState } from "@/types/radio/radio-state";
-import type { ReceiverOptions } from "@/types/radio/receiver-options";
+import { PagerLowPass, SAMPLE_RATE } from "@/radio/audio";
+import { recordClips } from "@/radio/clip";
+import { parseDecoderLine } from "@/radio/decoder";
+import { recoverUsb } from "@/radio/recover-usb";
+import type { Page } from "@/types/pager/page";
 
 const RTL_STARTUP_LINE =
   /^(?:Found \d+ device\(s\):|\s+\d+: .+|Using device \d+: .+|Found .+ tuner|Tuner gain set to (?:automatic|[-\d.]+ dB)\.|Tuned to \d+ Hz\.|Oversampling (?:input|output) by: \d+x\.|Buffer size: [\d.]+ms|Exact sample rate is: [\d.]+ Hz|Sampling at \d+ S\/s\.|Output at \d+ Hz\.)$/;
 
-async function terminate(child?: ChildProcessWithoutNullStreams) {
-  if (!child?.pid || child.exitCode !== null || child.signalCode !== null)
+async function terminate(child: ChildProcessWithoutNullStreams) {
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null)
     return;
-  const closed = new Promise<void>((resolve) =>
-    child.once("close", () => resolve()),
-  );
+  const closed = once(child, "close");
   const timeout = setTimeout(() => child.kill("SIGKILL"), 2_000);
   child.kill();
   await closed;
   clearTimeout(timeout);
 }
 
-export class RadioReceiver {
-  private shutdown = new AbortController();
-  private running?: Promise<void>;
-  private reportError = createErrorReporter("Receiver");
-  private diagnostic = createErrorReporter("Radio diagnostic");
-  private clips?: ClipRecorder;
-  private restartCount = 0;
-  private error: string | null = null;
-  private lastAudioAt: string | null = null;
+export function startReceiver(config: Config, onCall: (call: Page) => void) {
+  const { device, frequencyHz, ppm, gain, rtlFmPath, multimonPath } =
+    config.radio;
+  const gainArgs = gain === "auto" ? "" : ` -g ${gain}`;
+  const rtlFmArgs = `-d ${device} -f ${frequencyHz} -M fm -s ${SAMPLE_RATE} -E dc -p ${ppm}${gainArgs} -`;
+  const multimonArgs = "-q -c -a POCSAG1200 -t raw -f alpha -C SI --json -";
 
-  constructor(private readonly options: ReceiverOptions) {
-    if (options.clips.enabled)
-      this.clips = new ClipRecorder(options, this.diagnostic);
-  }
+  const shutdown = new AbortController();
+  const report = createErrorReporter("Receiver");
+  const diagnostic = createErrorReporter("Radio diagnostic");
+  const clips = config.clips.enabled
+    ? recordClips(config, diagnostic)
+    : undefined;
+  let lastAudioAt = 0;
+  let restarts = 0;
 
-  status(): RadioState {
-    return { error: this.error, lastAudioAt: this.lastAudioAt };
-  }
-
-  start() {
-    const started = Promise.withResolvers<void>();
-    this.running = this.supervise(started).catch(started.reject);
-    return started.promise;
-  }
-
-  private async supervise(started: PromiseWithResolvers<void>) {
-    const { signal } = this.shutdown;
-    let initial = true;
-
-    while (!signal.aborted) {
-      await this.options
-        .recoverUsb?.()
-        .catch((error) => this.diagnostic("USB recovery: " + String(error)));
-      if (signal.aborted) break;
-
-      this.error = null;
-      try {
-        await this.listen(() => {
-          initial = false;
-          started.resolve();
-        });
-      } catch (error) {
-        if (signal.aborted) break;
-        // The caller handles startup failures. Only retry a running receiver.
-        if (initial) throw error;
-        await this.waitForRestart(error);
-      }
-    }
-    started.resolve();
-  }
-
-  private async waitForRestart(error: unknown) {
-    this.error = errorMessage(error);
-    this.reportError(this.error);
-
-    this.restartCount++;
-    const retryMs = Math.min(30_000, 1000 * 2 ** this.restartCount);
-    const { signal } = this.shutdown;
-    await delay(retryMs, undefined, { signal }).catch(() => {});
-  }
-
-  private async listen(onReady: () => void) {
-    const { radio } = this.options;
+  // Run until the tuner or decoder fails, or the receiver stops.
+  async function listen() {
     const session = new AbortController();
-    const signal = AbortSignal.any([this.shutdown.signal, session.signal]);
+    const signal = AbortSignal.any([shutdown.signal, session.signal]);
     const fail = (reason: string) => session.abort(new Error(reason));
-
-    const watch = (name: string, child: ChildProcessWithoutNullStreams) => {
-      child.on("error", (error) => fail(`${name}: ${error.message}`));
-      child.on("close", (code, signal) =>
-        fail(`${name} exited (${code ?? signal})`),
-      );
-      createInterface({ input: child.stderr }).on("line", (line) => {
-        if (!line.trim() || (name === "rtl_fm" && RTL_STARTUP_LINE.test(line)))
-          return;
-        this.diagnostic(`${name}: ${line.slice(0, 2000)}`);
-      });
-    };
-
-    const decoder = spawn(radio.multimonPath, multimonArgs());
-    let tuner: ChildProcessWithoutNullStreams | undefined;
     const watchdog = setTimeout(
       () => fail("Receiver audio stalled: no PCM samples received"),
       30_000,
     );
 
-    try {
-      tuner = spawn(radio.rtlFmPath, rtlFmArgs(radio));
-      watch("multimon-ng", decoder);
-      watch("rtl_fm", tuner);
-      await Promise.all([once(decoder, "spawn"), once(tuner, "spawn")]);
-      signal.throwIfAborted();
+    function start(name: string, path: string, args: string) {
+      const child = spawn(path, args.split(" "));
+      child.on("error", (error) => fail(`${name}: ${error.message}`));
+      child.on("close", (code, signal) =>
+        fail(`${name} exited (${code ?? signal})`),
+      );
+      createInterface({ input: child.stderr }).on("line", (line) => {
+        if (line.trim() && !RTL_STARTUP_LINE.test(line))
+          diagnostic(`${name}: ${line}`);
+      });
+      return child;
+    }
 
+    const decoder = start("multimon-ng", multimonPath, multimonArgs);
+    const tuner = start("rtl_fm", rtlFmPath, rtlFmArgs);
+    try {
+      await Promise.all([once(decoder, "spawn"), once(tuner, "spawn")]);
       const audio = new PagerLowPass();
       audio.on("data", (pcm: Buffer) => {
-        if (signal.aborted || !pcm.length) return;
+        if (signal.aborted) return;
         watchdog.refresh();
-        this.audio(pcm);
+        if (!lastAudioAt) {
+          restarts = 0;
+          report(null);
+          logInfo("Receiver PCM resumed");
+        }
+        lastAudioAt = Date.now();
+        clips?.push(pcm);
       });
       pipeline(tuner.stdout, audio, decoder.stdin, (error) => {
         if (!error || signal.aborted) return;
         // The input pipe can break before the final decoded lines arrive.
         // Let the decoder's close event end the session after stdout drains.
-        this.diagnostic("Receiver audio: " + error.message);
+        diagnostic("Receiver audio: " + error.message);
         void terminate(decoder);
       });
       createInterface({ input: decoder.stdout }).on("line", (line) => {
-        if (signal.aborted) return;
-        const call = parseDecoderLine(line);
+        const call = signal.aborted ? null : parseDecoderLine(line);
         if (!call) return;
-        this.clips?.record(call);
-        this.options.onCall(call);
+        clips?.record(call);
+        onCall(call);
       });
 
-      onReady();
       if (!signal.aborted) await once(signal, "abort");
       signal.throwIfAborted();
     } finally {
       session.abort();
       clearTimeout(watchdog);
-      this.clips?.reset(this.lastAudioAt);
-      this.lastAudioAt = null;
+      clips?.flush();
+      lastAudioAt = 0;
       await Promise.all([terminate(tuner), terminate(decoder)]);
     }
   }
 
-  private audio(pcm: Buffer): void {
-    const firstAudio = this.lastAudioAt === null;
-    this.lastAudioAt = new Date().toISOString();
-    if (firstAudio) {
-      this.restartCount = 0;
-      this.reportError(null);
-      logInfo(`Receiver PCM resumed: ${this.lastAudioAt}`);
+  async function supervise() {
+    const { signal } = shutdown;
+    while (!signal.aborted) {
+      await recoverUsb().catch((error) =>
+        diagnostic("USB recovery: " + String(error)),
+      );
+      if (signal.aborted) return;
+      try {
+        await listen();
+      } catch (error) {
+        if (signal.aborted) return;
+        report(errorMessage(error));
+        const retryMs = Math.min(30_000, 1000 * 2 ** ++restarts);
+        await delay(retryMs, undefined, { signal }).catch(() => {});
+      }
     }
-    this.clips?.push(pcm, this.lastAudioAt);
   }
 
-  async stop() {
-    this.shutdown.abort();
-    await this.running;
-    await this.clips?.drain();
-  }
+  const running = supervise();
+  return {
+    lastAudioAt: () => lastAudioAt,
+    async stop() {
+      shutdown.abort();
+      await running;
+      await clips?.written();
+    },
+  };
 }

@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { Firestore } from "firebase-admin/firestore";
 
-import { createErrorReporter, errorMessage } from "@/log";
 import { SPIN_MATCHING_HORIZON } from "@/pager/event-job";
 import { schedule } from "@/schedule";
 import { fetchIncidentIds, fetchReport } from "@/spin/client";
@@ -39,15 +38,16 @@ export class SpinSync implements SpinCatalog {
   private cached = new Map<string, CachedReport>();
   private pending = new Map<string, PendingRead>();
   private pollAt = 0;
-  private pausedUntil = 0;
   private changed = true;
   private onChange?: () => void;
   private abort = new AbortController();
-  private reportError = createErrorReporter("SPIN sync");
   private timer = schedule(
+    "SPIN sync",
     () => {
+      // Retry a failed publication.
+      if (this.changed) return { at: 0 };
       const due = [...this.pending.values()].map((read) => read.due);
-      return { at: Math.max(this.pausedUntil, Math.min(this.pollAt, ...due)) };
+      return { at: Math.min(this.pollAt, ...due) };
     },
     () => this.run(),
   );
@@ -104,20 +104,13 @@ export class SpinSync implements SpinCatalog {
   }
 
   private async run() {
-    try {
-      this.save();
-      const feedError = await this.poll();
-      const detailError = await this.readPending();
-      this.save();
-      if (this.changed) await this.publish();
-      const failure = detailError ?? feedError;
-      this.reportError(failure ? errorMessage(failure) : null);
-    } catch (error) {
-      if (this.abort.signal.aborted) return;
-      this.reportError(errorMessage(error));
-      this.pollAt = 0;
-      this.pausedUntil = Date.now() + retryDelay;
-    }
+    this.save();
+    const feedError = await this.poll();
+    const detailError = await this.readPending();
+    this.save();
+    if (this.changed) await this.publish();
+    const failure = detailError ?? feedError;
+    if (failure) throw failure;
   }
 
   private async poll() {

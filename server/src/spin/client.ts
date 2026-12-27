@@ -5,11 +5,12 @@ import type { SpinReport } from "@/types/spin/catalog";
 const text = z.string().trim();
 
 const detailSchema = z.object({
+  statusCode: z.literal(200).optional(),
   // Incidents that aren't public have no value.
   value: z
     .object({
       intervencijaVrstaNaziv: text,
-      dogodekNaziv: text,
+      dogodekNaziv: text.nullish(),
       obcinaNaziv: text,
       // The narrative usually follows hours after the incident.
       besedilo: text.nullish(),
@@ -56,7 +57,7 @@ export async function fetchReport(
     title: value.intervencijaVrstaNaziv,
     description: value.besedilo ?? "",
     eventAt: localToUtc(value.nastanekCas),
-    category: value.dogodekNaziv,
+    category: value.dogodekNaziv || value.intervencijaVrstaNaziv,
     municipality: value.obcinaNaziv,
     reportedAtLocal: value.prijavaCas,
     latitude: value.wgsLatApprox,

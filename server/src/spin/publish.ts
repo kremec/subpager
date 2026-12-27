@@ -8,11 +8,7 @@ import {
 } from "firebase-admin/firestore";
 
 import { matchingDeadline, newEventJob } from "@/pager/event-job";
-import {
-  EventJobState,
-  type EventClaim,
-  type SpinMatch,
-} from "@/types/pager/event-job";
+import { type EventClaim, type SpinMatch } from "@/types/pager/event-job";
 import {
   spinReport,
   type CachedReport,
@@ -42,10 +38,6 @@ export async function publishSpinMatch(
 
   return {
     ...newEventJob(expiresAt, link),
-    ...(result.retryLookup && {
-      state: EventJobState.LOOKUP,
-      nextAttempt: Date.now() + 60_000,
-    }),
     // A later unit may have moved the matching window during inference.
     ...(expiresAt === job.expiresAt && { checkedRevision: result.revision }),
     checkedReports: result.checkedReports,

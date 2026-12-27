@@ -21,13 +21,10 @@ export function syncPath(path: string, content?: string) {
   }
 }
 
-// Survives a crash at any point. Omit the value to finish an interrupted write.
-export function writeJson(path: string, value?: unknown) {
+// Survives a crash at any point.
+export function writeJson(path: string, value: unknown) {
   const temporary = `${path}.tmp`;
-  syncPath(
-    temporary,
-    value === undefined ? value : JSON.stringify(value) + "\n",
-  );
+  syncPath(temporary, JSON.stringify(value));
   renameSync(temporary, path);
   syncPath(dirname(path));
 }

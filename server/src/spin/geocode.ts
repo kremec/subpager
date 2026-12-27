@@ -1,4 +1,4 @@
-import { createErrorReporter, errorMessage } from "@/log";
+import { errorMessage } from "@/log";
 import {
   findHouseNumbers,
   isRegisteredPlace,
@@ -9,7 +9,6 @@ import type { SpinAddress } from "@/types/spin/address";
 import type { SpinReport } from "@/types/spin/catalog";
 
 const cache = new Map<string, SpinAddress[]>();
-const reportError = createErrorReporter("GURS address lookup");
 const addressPattern =
   /(?:^|, *)(?<source>(?<name>[a-z0-9. -]+?) \/?(?<number>\d{1,4})(?<suffix>[a-z]| [a-z](?=,|$))?)(?=,|$| (?<note>[a-z. ()-]+)$)/;
 
@@ -112,9 +111,9 @@ async function lookup(
   return candidates.map((point) => formatAddress(point, number + suffix));
 }
 
-export async function geocodeSpinAddress(
-  location: string,
-): Promise<SpinAddress[] | null> {
+export class GeocodeError extends Error {}
+
+export async function geocodeSpinAddress(location: string) {
   const text = normalizeAddress(location);
   const cached = cache.get(text);
   if (cached) return cached;
@@ -122,11 +121,9 @@ export async function geocodeSpinAddress(
     const result = await lookup(text, AbortSignal.timeout(10_000));
     if (cache.size >= 200) cache.delete(cache.keys().next().value!);
     cache.set(text, result);
-    reportError(null);
     return result;
   } catch (error) {
-    reportError(errorMessage(error));
-    return null;
+    throw new GeocodeError(`GURS address lookup: ${errorMessage(error)}`);
   }
 }
 

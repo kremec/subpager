@@ -5,10 +5,9 @@ import {
   type Transaction,
 } from "firebase-admin/firestore";
 
-import { createErrorReporter, errorMessage } from "@/log";
 import type { PushSender } from "@/notifications/push-sender";
+import { schedule } from "@/schedule";
 import { PushKind } from "@/types/notifications/push-notification";
-import type { RadioState } from "@/types/radio/radio-state";
 
 const OFFLINE_AFTER_MS = 5 * 60_000;
 const AUDIO_ALERT_AFTER_MS = 2 * 60_000;
@@ -34,31 +33,29 @@ export function startReceptionMonitor(
   db: Firestore,
   pushes: PushSender,
   receiverId: string,
-  getStatus: () => RadioState | undefined,
+  lastAudioAt?: () => number,
 ) {
   const health = db.collection("receiverHealth");
-  const reportError = createErrorReporter("Reception monitoring");
-  let running: Promise<void> | undefined;
+  let at = 0;
 
   async function check() {
-    const radio = getStatus();
     const now = Date.now();
+    at = now + 60_000;
     const cutoff = Timestamp.fromMillis(now - OFFLINE_AFTER_MS);
     const notifications = await db.runTransaction(async (tx) => {
       const pending = new Map<string, keyof typeof alerts>();
       // Read and mark stale receivers in one transaction so only one peer alerts.
       const stale = await tx.get(health.where("lastSeen", "<=", cutoff));
-      if (radio) {
-        const alert = await heartbeat(tx, radio, now);
+      if (lastAudioAt) {
+        const alert = await heartbeat(tx, lastAudioAt(), now);
         if (alert) pending.set(receiverId, alert);
       }
 
       if (!pushes.hasMaintainers) return pending;
       for (const peer of stale.docs) {
-        if (radio && peer.id === receiverId) continue;
+        if (lastAudioAt && peer.id === receiverId) continue;
         if (peer.get("notified") === "offline") continue;
-        const outageSince = (peer.get("lastSeen") as Timestamp).toMillis();
-        tx.update(peer.ref, { outageSince, notified: "offline" });
+        tx.update(peer.ref, { notified: "offline" });
         pending.set(peer.id, "offline");
       }
       return pending;
@@ -74,16 +71,14 @@ export function startReceptionMonitor(
     }
   }
 
-  async function heartbeat(tx: Transaction, radio: RadioState, now: number) {
+  async function heartbeat(tx: Transaction, audioAt: number, now: number) {
     const ref = health.doc(receiverId);
     const previous = await tx.get(ref);
     const notified = previous.get("notified");
     const lastSeen = FieldValue.serverTimestamp();
 
     // Silence between calls is normal. Check audio, not pager traffic.
-    const healthy =
-      radio.lastAudioAt !== null &&
-      now - Date.parse(radio.lastAudioAt) < AUDIO_STALE_MS;
+    const healthy = now - audioAt < AUDIO_STALE_MS;
 
     // Keep an outstanding outage until we can deliver its recovery alert.
     if (notified && (!healthy || !pushes.isConnected)) {
@@ -91,7 +86,7 @@ export function startReceptionMonitor(
       return;
     }
     if (healthy) {
-      tx.set(ref, { lastSeen, outageSince: null, notified: false });
+      tx.set(ref, { lastSeen, notified: false });
       if (notified) return "recovered" as const;
       return;
     }
@@ -103,27 +98,11 @@ export function startReceptionMonitor(
       lastSeen,
       outageSince,
       notified: notify ? "audio" : false,
-      error: radio.error,
     });
     if (notify) return "audio" as const;
   }
 
-  function tick() {
-    if (running) return;
-    running = check()
-      .then(
-        () => reportError(null),
-        (error) => reportError(errorMessage(error)),
-      )
-      .finally(() => {
-        running = undefined;
-      });
-  }
-
-  const timer = setInterval(tick, 60_000);
-  tick();
-  return () => {
-    clearInterval(timer);
-    return running;
-  };
+  const timer = schedule("Reception monitoring", () => ({ at }), check);
+  timer.wake();
+  return timer.stop;
 }

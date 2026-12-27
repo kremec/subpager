@@ -4,7 +4,6 @@ import { dispatchTime } from "@/pager/event-job";
 import { geocodeSpinAddress, spinDistanceMetres } from "@/spin/geocode";
 import instructions from "@/spin/instructions.txt" with { type: "text" };
 import {
-  EventJobState,
   type EventClaim,
   type EventJob,
   type SpinMatch,
@@ -40,11 +39,7 @@ function candidateReports(job: EventJob, catalog: SpinCatalog) {
 }
 
 export function hasNewReports(job: EventJob, catalog: SpinCatalog) {
-  if (
-    job.state === EventJobState.WAITING &&
-    job.checkedRevision === catalog.revision
-  )
-    return false;
+  if (job.checkedRevision === catalog.revision) return false;
   const checked = new Set(job.checkedReports);
   return candidateReports(job, catalog).some(({ hash }) => !checked.has(hash));
 }
@@ -81,15 +76,6 @@ export async function reviewReports(
 
   const needsLookup = job.location && eligible.length > declined.size;
   const addresses = needsLookup ? await geocodeSpinAddress(job.location!) : [];
-  if (!addresses)
-    return {
-      invalid: false,
-      revision,
-      checkedReports,
-      // After one retry, wait for the catalog to change.
-      retryLookup: job.state !== EventJobState.LOOKUP,
-    };
-
   const events = eligible.map(({ event }) => event);
   return {
     ...(await chooseReport(job, events, addresses, key, declined)),
@@ -97,7 +83,6 @@ export async function reviewReports(
     checkedReports: [
       ...new Set([...checkedReports, ...reports.map(({ hash }) => hash)]),
     ],
-    retryLookup: false,
   };
 }
 
