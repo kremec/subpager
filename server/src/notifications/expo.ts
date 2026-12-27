@@ -4,8 +4,12 @@ import {
   PushKind,
   type PushNotification,
 } from "@/types/notifications/push-notification";
-import { ExpoStatus, type ExpoResult } from "@/types/notifications/expo-result";
 import { logError } from "@/log";
+
+interface ExpoResponse {
+  errors?: object[];
+  data: { status: "ok" | "error"; details?: { error?: string } }[];
+}
 
 function message(
   alert: PushNotification,
@@ -74,12 +78,9 @@ export async function sendPush(
     signal: AbortSignal.timeout(10_000),
   });
   if (!response.ok) throw new Error(`Expo HTTP ${response.status}`);
-  const { data, errors } = await response.json();
-  if (errors || !Array.isArray(data) || data.length !== devices.length)
-    throw new Error("Invalid Expo response");
-  for (const ticket of data as ExpoResult[])
-    if (ticket.status !== ExpoStatus.OK)
-      logError(
-        `Expo rejected push: ${ticket.details?.error ?? "unknown error"}`,
-      );
+  const { data, errors }: ExpoResponse = await response.json();
+  if (errors) throw new Error("Expo rejected the request");
+  for (const { status, details } of data)
+    if (status === "error")
+      logError(`Expo rejected push: ${details?.error ?? "unknown error"}`);
 }
