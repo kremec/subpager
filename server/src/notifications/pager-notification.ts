@@ -3,12 +3,17 @@ import {
   type PushNotification,
   type PushSession,
 } from "@/types/notifications/push-notification";
-import { SessionPosition, type EventChange } from "@/types/pager/event-change";
 import type { PagerReception } from "@shared/events";
 import { regionOf } from "@shared/event-filters";
 
 const sessionWindowMs = 3 * 60_000;
 const notificationTtlMs = 5 * 60_000;
+
+export enum SessionPosition {
+  NEW = "new",
+  EARLIER = "earlier",
+  EXISTING = "existing",
+}
 
 // Each paging session starts at its first reception. Later calls never extend it.
 export function sessionPosition(
@@ -26,22 +31,6 @@ export function sessionPosition(
   return SessionPosition.NEW;
 }
 
-function sessionRows(change: EventChange, start: number) {
-  const end = start + sessionWindowMs;
-  const firstByRic = new Map<number, PagerReception>();
-  for (const row of change.receptions) {
-    const time = Date.parse(row.time);
-    if (time < start || time > end) continue;
-    if (firstByRic.has(row.ric)) {
-      // Suppress the alert only if the incoming RIC repeats in this session.
-      if (row.ric === change.reception.ric) return;
-      continue;
-    }
-    firstByRic.set(row.ric, row);
-  }
-  return [...firstByRic.values()];
-}
-
 const receivedAtFormatter = new Intl.DateTimeFormat("en-GB", {
   timeZone: "Europe/Ljubljana",
   dateStyle: "short",
@@ -55,38 +44,52 @@ function notificationTitle(reception: PagerReception) {
   return `${unit} · ${receivedAtFormatter.format(new Date(reception.time))}`;
 }
 
-export function pagerNotification(
-  change: EventChange,
-  sourceId: string,
-  now: number,
-  previous?: PushSession,
-) {
-  const { receptions, reception, receivedTime } = change;
-  if (!previous && change.sessionPosition !== SessionPosition.NEW) return;
+interface StoredReception {
+  eventId: string;
+  sourceId: string;
+  content: string;
+  reception: PagerReception;
+  receptions: PagerReception[]; // All of the event's receptions, by time.
+  position: SessionPosition;
+  previous?: PushSession;
+}
 
-  const startsSession =
-    !previous || receivedTime > previous.start + sessionWindowMs;
-  const start = startsSession
-    ? receivedTime
-    : Math.min(receivedTime, previous.start);
+export function pagerNotification(stored: StoredReception) {
+  const { reception, receptions, position, previous } = stored;
+  if (!previous && position !== SessionPosition.NEW) return;
+
+  const receivedAt = Date.parse(reception.time);
+  const current =
+    previous && receivedAt <= previous.start + sessionWindowMs
+      ? previous
+      : undefined;
+  const start = Math.min(receivedAt, current?.start ?? receivedAt);
+  const end = start + sessionWindowMs;
   const expiresAt = start + notificationTtlMs;
-  if (expiresAt <= now) return;
+  if (expiresAt <= Date.now()) return;
 
   // A late unit can move the start back only if the latest call still fits.
-  if (previous && start < previous.start) {
-    if (change.sessionPosition !== SessionPosition.EARLIER) return;
-    if (Date.parse(receptions.at(-1)!.time) > start + sessionWindowMs) return;
+  if (current && start < current.start) {
+    if (position !== SessionPosition.EARLIER) return;
+    if (Date.parse(receptions.at(-1)!.time) > end) return;
   }
 
-  const rows = startsSession ? [reception] : sessionRows(change, start);
-  if (!rows) return;
+  const calls = receptions.filter(({ time }) => {
+    const at = Date.parse(time);
+    return at >= start && at <= end;
+  });
+  // A unit called again in the same session does not alert again.
+  if (calls.filter(({ ric }) => ric === reception.ric).length > 1) return;
+  const rows = calls.filter(
+    ({ ric }, i) => calls.findIndex((call) => call.ric === ric) === i,
+  );
   return {
     kind: PushKind.PAGER,
-    eventId: change.eventId,
+    eventId: stored.eventId,
     region: regionOf(reception),
-    body: change.content,
+    body: stored.content,
     session: {
-      id: startsSession ? sourceId : previous.id,
+      id: current?.id ?? stored.sourceId,
       start,
       title: rows.map(notificationTitle).join("\n"),
       rowRegions: rows.map(regionOf),

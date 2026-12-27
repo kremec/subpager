@@ -7,19 +7,19 @@ import {
 
 import {
   pagerNotification,
+  SessionPosition,
   sessionPosition,
 } from "@/notifications/pager-notification";
 import { matchingDeadline, newEventJob } from "@/pager/event-job";
 import { pageMatcher, type PageMatcher } from "@/pager/page-matcher";
 import type { PushSession } from "@/types/notifications/push-notification";
-import { SessionPosition } from "@/types/pager/event-change";
 import { EventJobState } from "@/types/pager/event-job";
 import type { PagerEvent, Reception } from "@/types/pager/page";
 import { unitDetails } from "@/types/pager/ric-unit";
 
 export function ingest(db: Firestore, page: Reception) {
   const matcher = pageMatcher(page);
-  const { receivedTime } = matcher;
+  const { receivedTime, key } = matcher;
   const sourceRef = db.collection("pagerEvents").doc(page.sourceId);
   const unitRef = db.collection("ricUnits").doc(String(page.ric));
   const days = db.collection("pagerDays");
@@ -64,23 +64,19 @@ export function ingest(db: Firestore, page: Reception) {
     const update = { receptions, updatedAt: FieldValue.serverTimestamp() };
     if (event) tx.update(eventRef, update);
     else {
-      const entries = FieldValue.arrayUnion({
-        id: eventRef.id,
-        key: matcher.key,
-      });
+      const entries = FieldValue.arrayUnion({ id: sourceRef.id, key });
       tx.set(dayRefs[0]!, { entries }, { merge: true });
-      const { type, function: pageFunction } = page;
-      tx.create(eventRef, {
-        type,
-        function: pageFunction,
+      tx.create(sourceRef, {
+        type: page.type,
+        function: page.function,
         content,
         ...update,
       });
     }
 
     const position = sessionPosition(previous, receivedTime);
-    const expiresAt = matchingDeadline(receivedTime);
     const startsSession = position === SessionPosition.NEW;
+    const expiresAt = matchingDeadline(receivedTime);
     const locating = job?.get("state") === EventJobState.LOCATION;
     if (content && startsSession && !locating) {
       const state = event ? EventJobState.WAITING : EventJobState.LOCATION;
@@ -90,20 +86,15 @@ export function ingest(db: Firestore, page: Reception) {
       tx.update(jobRef, { expiresAt, checkedRevision: FieldValue.delete() });
     }
 
-    const change = {
+    const alert = pagerNotification({
       eventId: eventRef.id,
+      sourceId: page.sourceId,
       content,
-      receivedTime,
-      sessionPosition: position,
       reception,
       receptions,
-    };
-    const alert = pagerNotification(
-      change,
-      page.sourceId,
-      Date.now(),
-      session?.data() as PushSession | undefined,
-    );
+      position,
+      previous: session?.data() as PushSession | undefined,
+    });
     if (alert) tx.set(sessionRef, alert.session);
     return alert;
   });
