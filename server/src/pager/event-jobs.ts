@@ -15,7 +15,9 @@ import type { SpinSync } from "@/spin/sync";
 
 export class EventJobs {
   private pausedUntil = 0;
-  private pending?: { job: EventClaim; result: EventResult };
+  private pending?: { job: EventClaim; result: EventResult; at: number };
+  private retryAt = new Map<string, number>();
+  private storage = createErrorReporter("eventJobs");
   private report = createErrorReporter("Event processing");
 
   constructor(
@@ -25,10 +27,12 @@ export class EventJobs {
   ) {}
 
   next(jobs: QueuedEvent[]) {
+    if (this.pending) return { id: this.pending.job.id, at: this.pending.at };
     let next;
     const now = Date.now();
+    for (const [id, at] of this.retryAt) if (at <= now) this.retryAt.delete(id);
     for (const job of jobs) {
-      const at = this.dueAt(job);
+      const at = Math.max(this.dueAt(job), this.retryAt.get(job.id) ?? 0);
       if (job.state === EventJobState.LOCATION && at <= now)
         return { id: job.id, at };
       if (at < (next?.at ?? Infinity)) next = { id: job.id, at };
@@ -171,13 +175,22 @@ export class EventJobs {
   }
 
   async run(id: string) {
-    // When Firestore fails, persist the previous result before paying again.
-    if (!this.pending) {
-      const job = await this.claim(id);
-      if (!job) return;
-      this.pending = { job, result: await this.process(job) };
+    try {
+      if (!this.pending) {
+        const job = await this.claim(id);
+        if (!job) return;
+        this.pending = { job, result: await this.process(job), at: 0 };
+      }
+      await this.commit(this.pending.job, this.pending.result);
+      this.pending = undefined;
+      this.storage(null);
+    } catch (error) {
+      // Retry an uncommitted result before paying again. A failed claim
+      // only delays that page, so other receivers' leases don't block us.
+      const at = Date.now() + 15_000;
+      if (this.pending) this.pending.at = at;
+      else this.retryAt.set(id, at);
+      this.storage(error instanceof Error ? error.message : String(error));
     }
-    await this.commit(this.pending.job, this.pending.result);
-    this.pending = undefined;
   }
 }

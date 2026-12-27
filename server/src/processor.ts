@@ -1,66 +1,10 @@
-import type {
-  QueuedEvent,
-  ScheduledJob,
-  EventJob,
-} from "@/types/pager/event-job";
+import type { QueuedEvent, EventJob } from "@/types/pager/event-job";
 import type { Firestore } from "firebase-admin/firestore";
 import { EventJobs } from "@/pager/event-jobs";
-import { createErrorReporter } from "@/log";
+import { schedule } from "@/schedule";
 import { SpinSync } from "@/spin/sync";
 import { watchSpin } from "@/spin/live";
 import { watchQuery } from "@/firestore/watch-query";
-
-// One listener and one timer for the next due event.
-function watchEvents(db: Firestore, worker: EventJobs) {
-  const name = "eventJobs";
-  const report = createErrorReporter(name);
-  let jobs: QueuedEvent[] | undefined;
-  let timer: ReturnType<typeof setTimeout>;
-  let running: Promise<void> | undefined;
-  let retry: ScheduledJob | undefined;
-
-  const query = db.collection(name).where("active", "==", true);
-  const unsubscribe = watchQuery(name, query, (docs) => {
-    jobs = docs?.map((doc) => ({ ...(doc.data() as EventJob), id: doc.id }));
-    schedule();
-  });
-
-  function schedule() {
-    clearTimeout(timer);
-    if (!jobs || running) return;
-    const next = retry ?? worker.next(jobs);
-    if (!next) return;
-    const delay = Math.max(0, next.at - Date.now());
-    timer = setTimeout(
-      () => {
-        running = run(next.id);
-      },
-      Math.min(2_147_483_647, delay),
-    );
-  }
-
-  async function run(id: string) {
-    try {
-      await worker.run(id);
-      retry = undefined;
-      report(null);
-    } catch (error) {
-      retry = { id, at: Date.now() + 15_000 };
-      report(error instanceof Error ? error.message : String(error));
-    } finally {
-      running = undefined;
-      schedule();
-    }
-  }
-
-  function stop() {
-    unsubscribe();
-    jobs = undefined;
-    clearTimeout(timer);
-    return running;
-  }
-  return { schedule, stop };
-}
 
 export function startProcessor(db: Firestore, cachePath: string) {
   const {
@@ -69,7 +13,7 @@ export function startProcessor(db: Firestore, cachePath: string) {
     OPENAI_API_KEY,
   } = process.env;
   const spin = SPIN_RSS_URL
-    ? new SpinSync(db, SPIN_RSS_URL, () => events.schedule(), cachePath)
+    ? new SpinSync(db, SPIN_RSS_URL, () => events.wake(), cachePath)
     : undefined;
   const group = Number(SPIN_GROUP_ID);
   if (
@@ -78,12 +22,23 @@ export function startProcessor(db: Firestore, cachePath: string) {
     (!Number.isSafeInteger(group) || group <= 0)
   )
     throw new Error("Invalid public SPIN group ID");
-  const events = watchEvents(db, new EventJobs(db, spin, OPENAI_API_KEY));
+  const worker = new EventJobs(db, spin, OPENAI_API_KEY);
+  let jobs: QueuedEvent[] | undefined;
+  const events = schedule(
+    () => jobs && worker.next(jobs),
+    ({ id }) => worker.run(id),
+  );
+  const query = db.collection("eventJobs").where("active", "==", true);
+  const unsubscribe = watchQuery("eventJobs", query, (docs) => {
+    jobs = docs?.map((doc) => ({ ...(doc.data() as EventJob), id: doc.id }));
+    events.wake();
+  });
   spin?.start();
   const disconnect =
     spin && SPIN_GROUP_ID !== "0" ? watchSpin(group, spin) : undefined;
   return async () => {
     disconnect?.();
+    unsubscribe();
     await Promise.all([events.stop(), spin?.stop()]);
   };
 }
