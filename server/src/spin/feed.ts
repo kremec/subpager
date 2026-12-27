@@ -1,44 +1,70 @@
-import { isObject } from "@/validation";
 import { createHash } from "node:crypto";
 import { XMLParser, XMLValidator } from "fast-xml-parser";
 import type { SpinEvent } from "@shared/events";
+import { z } from "zod";
 
 export function spinRevision(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
+// Firestore rejects undefined fields.
+function defined<T extends object>(value: T): T {
+  return Object.fromEntries(
+    Object.entries(value).filter(([, field]) => field !== undefined),
+  ) as T;
+}
+
+// Field order is part of the revision hash.
 export function publicSpinEvent(event: SpinEvent): SpinEvent {
-  return {
+  return defined({
     id: event.id,
     title: event.title,
     description: hasSpinReport(event) ? event.description : "",
     eventAt: event.eventAt,
-    ...(event.category !== undefined ? { category: event.category } : {}),
-    ...(event.municipality !== undefined
-      ? { municipality: event.municipality }
-      : {}),
-    ...(event.reportedAtLocal !== undefined
-      ? { reportedAtLocal: event.reportedAtLocal }
-      : {}),
-    ...(event.latitude !== undefined ? { latitude: event.latitude } : {}),
-    ...(event.longitude !== undefined ? { longitude: event.longitude } : {}),
-  };
+    category: event.category,
+    municipality: event.municipality,
+    reportedAtLocal: event.reportedAtLocal,
+    latitude: event.latitude,
+    longitude: event.longitude,
+  });
 }
 
-function record(value: unknown): Record<string, unknown> {
-  if (!isObject(value)) {
-    throw new Error("Invalid SPIN data");
-  }
-  return value;
-}
+const text = z.string().trim();
+const optionalText = text.nullish().transform((value) => value || undefined);
 
-function text(value: unknown): string {
-  if (typeof value !== "string") throw new Error("Invalid SPIN text");
-  return value.trim();
-}
+const feedChannel = z.object({
+  item: z
+    .array(
+      z.object({
+        guid: text.optional(),
+        link: text.optional(),
+        title: text.min(1),
+        description: text,
+        pubDate: text,
+      }),
+    )
+    .default([]),
+});
 
-function incidentId(value: unknown): string {
-  const url = new URL(text(value));
+const spinDetail = z.object({
+  statusCode: z.literal(200).optional(),
+  value: z
+    .object({
+      besedilo: optionalText,
+      obcinaNaziv: optionalText,
+      dogodekNaziv: optionalText,
+      intervencijaVrstaNaziv: z.unknown(),
+      prijavaCas: text
+        .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:[0-5]\d(?:\.\d{1,7})?$/)
+        .nullish(),
+      wgsLatApprox: z.number().min(-90).max(90).nullish(),
+      wgsLonApprox: z.number().min(-180).max(180).nullish(),
+    })
+    .optional(),
+});
+
+function incidentId(value = ""): string {
+  const url = new URL(value);
   const id = /^\/javno\/zemljevid\/([1-9]\d*)\/?$/.exec(url.pathname)?.[1];
   if (
     url.origin !== "https://spin3.sos112.si" ||
@@ -55,88 +81,45 @@ function incidentId(value: unknown): string {
 export function parseSpinFeed(xml: string): SpinEvent[] {
   if (XMLValidator.validate(xml) !== true)
     throw new Error("Invalid SPIN RSS XML");
-  const parsed: unknown = new XMLParser({
+  const channel = new XMLParser({
     parseTagValue: false,
     trimValues: false,
     htmlEntities: true,
-  }).parse(xml);
-  const rawChannel = record(record(parsed).rss).channel;
-  if (typeof rawChannel === "string" && rawChannel.trim() === "") return [];
-  const channel = record(rawChannel);
-  if (channel.item === undefined) return [];
-  const items = Array.isArray(channel.item) ? channel.item : [channel.item];
-  const ids = new Set<string>();
-  return items.map((value): SpinEvent => {
-    const item = record(value);
+    isArray: (name) => name === "item",
+  }).parse(xml).rss?.channel;
+  // An empty channel is parsed as text.
+  if (typeof channel === "string" && !channel.trim()) return [];
+  const items = feedChannel.parse(channel).item.map((item) => {
     const id = incidentId(item.guid ?? item.link);
-    if (item.link !== undefined && incidentId(item.link) !== id) {
+    if (item.link !== undefined && incidentId(item.link) !== id)
       throw new Error("Conflicting SPIN incident IDs");
-    }
-    if (ids.has(id)) throw new Error("Duplicate SPIN incident ID");
-    ids.add(id);
-    const title = text(item.title);
-    const timestamp = Date.parse(text(item.pubDate));
-    if (!title || !Number.isFinite(timestamp))
-      throw new Error("Invalid SPIN RSS item");
     return {
       id,
-      title,
-      description: text(item.description),
-      eventAt: new Date(timestamp).toISOString(),
+      title: item.title,
+      description: item.description,
+      eventAt: new Date(item.pubDate).toISOString(),
     };
   });
+  if (new Set(items.map((item) => item.id)).size !== items.length)
+    throw new Error("Duplicate SPIN incident ID");
+  return items;
 }
 
 export function parseSpinDetail(payload: unknown): Partial<SpinEvent> {
-  const wrapper = record(payload);
-  if (wrapper.statusCode !== undefined && wrapper.statusCode !== 200) {
-    throw new Error("SPIN detail request failed");
-  }
-  if (wrapper.value === undefined) return {};
-  const value = record(wrapper.value);
-  const event: Partial<SpinEvent> = {};
-  const fields = {
-    besedilo: "description",
-    obcinaNaziv: "municipality",
-    dogodekNaziv: "category",
-  } as const;
-  for (const [source, target] of Object.entries(fields)) {
-    if (value[source] == null) continue;
-    const content = text(value[source]);
-    if (content) event[target] = content;
-  }
-  if (!event.category && value.intervencijaVrstaNaziv != null) {
-    const category = text(value.intervencijaVrstaNaziv);
-    if (category) event.category = category;
-  }
-  if (event.description === event.municipality) delete event.description;
-  if (value.prijavaCas != null) {
-    const local = text(value.prijavaCas);
-    if (
-      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?$/.test(local) ||
-      !Number.isFinite(Date.parse(`${local}Z`)) ||
-      new Date(`${local}Z`).toISOString().slice(0, 19) !== local.slice(0, 19)
-    ) {
-      throw new Error("Invalid SPIN local report time");
-    }
-    event.reportedAtLocal = local;
-  }
-  for (const [source, target, maximum] of [
-    ["wgsLatApprox", "latitude", 90],
-    ["wgsLonApprox", "longitude", 180],
-  ] as const) {
-    const coordinate = value[source];
-    if (coordinate == null) continue;
-    if (
-      typeof coordinate !== "number" ||
-      !Number.isFinite(coordinate) ||
-      Math.abs(coordinate) > maximum
-    ) {
-      throw new Error("Invalid SPIN approximate coordinate");
-    }
-    event[target] = coordinate;
-  }
-  return event;
+  const { value } = spinDetail.parse(payload);
+  if (!value) return {};
+  // Throws if the date does not exist.
+  if (value.prijavaCas) Temporal.PlainDateTime.from(value.prijavaCas);
+  return defined({
+    description:
+      value.besedilo === value.obcinaNaziv ? undefined : value.besedilo,
+    municipality: value.obcinaNaziv,
+    category:
+      value.dogodekNaziv ?? optionalText.parse(value.intervencijaVrstaNaziv),
+    reportedAtLocal: value.prijavaCas ?? undefined,
+    latitude: value.wgsLatApprox ?? undefined,
+    longitude: value.wgsLonApprox ?? undefined,
+  });
 }
 
 export function hasSpinReport(
