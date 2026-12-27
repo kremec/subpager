@@ -80,14 +80,12 @@ export function startReceptionMonitor(
     // Silence between calls is normal. Check audio, not pager traffic.
     const healthy = now - audioAt < AUDIO_STALE_MS;
 
-    // Keep an outstanding outage until we can deliver its recovery alert.
-    if (notified && (!healthy || !pushes.isConnected)) {
-      tx.update(ref, { lastSeen });
-      return;
-    }
     if (healthy) {
       tx.set(ref, { lastSeen, notified: false });
-      if (notified) return "recovered" as const;
+      return notified ? ("recovered" as const) : undefined;
+    }
+    if (notified) {
+      tx.update(ref, { lastSeen });
       return;
     }
 

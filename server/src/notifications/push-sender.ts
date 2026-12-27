@@ -26,28 +26,21 @@ export type PushSender = ReturnType<typeof startPushSender>;
 
 export function startPushSender(db: Firestore) {
   const sending = new Set<Promise<void>>();
-  let devices: Device[] | undefined;
-  let waiting: PromiseWithResolvers<void> | undefined;
-  let stopped = false;
+  const loaded = Promise.withResolvers<void>();
+  let devices: Device[] = [];
 
   const approved = db.collection("users").where("approved", "==", true);
   const unsubscribe = watchQuery("users", approved, (docs) => {
-    devices = docs?.flatMap(
+    // Keep the last roster while the listener reconnects.
+    if (!docs) return;
+    devices = docs.flatMap(
       (doc) => deviceSchema.safeParse(doc.data()).data ?? [],
     );
-    if (devices) waiting?.resolve();
-    else waiting?.reject(new Error("User listener disconnected"));
-    waiting = undefined;
+    loaded.resolve();
   });
 
-  async function ready() {
-    if (devices) return;
-    waiting ??= Promise.withResolvers();
-    await waiting.promise;
-  }
-
   async function deliver(alert: PushNotification) {
-    await ready();
+    await loaded.promise;
     let latest: PushSession | undefined;
     // Revision 1 opens the Android card. Delay only updates to that card.
     if (alert.kind === PushKind.PAGER && alert.session.revision > 1) {
@@ -58,8 +51,7 @@ export function startPushSender(db: Firestore) {
     }
 
     // Read the roster last. Users can revoke access or opt out while we wait.
-    const recipients =
-      devices?.filter((device) => subscribed(device, alert)) ?? [];
+    const recipients = devices.filter((device) => subscribed(device, alert));
     const requests = [];
     for (let i = 0; i < recipients.length; i += BATCH_SIZE)
       requests.push(
@@ -71,14 +63,10 @@ export function startPushSender(db: Firestore) {
   }
 
   return {
-    get isConnected() {
-      return !!devices;
-    },
     get hasMaintainers() {
-      return devices?.some((device) => device.maintainer);
+      return devices.some((device) => device.maintainer);
     },
     send(alert: PushNotification) {
-      if (stopped) return;
       const task = deliver(alert).catch((error) =>
         logError("Push failed: " + error.message),
       );
@@ -86,9 +74,9 @@ export function startPushSender(db: Firestore) {
       void task.then(() => sending.delete(task));
     },
     async stop() {
-      stopped = true;
       unsubscribe();
-      waiting?.reject(new Error("User registry stopped"));
+      // Do not wait for a roster that never loaded.
+      loaded.resolve();
       await Promise.all(sending);
     },
   };
