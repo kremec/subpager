@@ -59,7 +59,7 @@ The receiver resolves unit names from its private Firestore catalog and saves th
 
 The receiver transaction saves each event and queues private `pushJobs` and `locationJobs`. Push jobs contain up to 100 recipients with separate ticket and retry state. A shared users listener avoids rereading the device roster per event. Separate listeners process jobs without repeated polling reads. The receiver must be running to finish background work. Durable retry times and leases allow recovery after restart. The receiver has no SQLite database, HTTP API, domain or tunnel.
 
-See the [pager event migration](../server/README.md#pager-event-migration) before updating the app and receivers.
+See the [pager event migration](https://github.com/kremec/subpager/blob/0b6a122e301c40101ace0c8b33349b6b0372840e/server/README.md#pager-event-migration) if your installation still uses `messages`.
 
 Location extraction uses OpenAI Responses with `gpt-6-luna`, no reasoning and structured output containing an exact substring of the pager text or null. Set `OPENAI_API_KEY` in the receiver ignored `.env`. API billing is separate from ChatGPT subscriptions. Extraction does not delay the initial feed or push. Completed results update canonical events without sending another alert.
 
