@@ -53,7 +53,7 @@ const spinDetail = z.object({
       besedilo: optionalText,
       obcinaNaziv: optionalText,
       dogodekNaziv: optionalText,
-      intervencijaVrstaNaziv: z.unknown(),
+      intervencijaVrstaNaziv: z.unknown().optional(),
       prijavaCas: text
         .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:[0-5]\d(?:\.\d{1,7})?$/)
         .nullish(),
