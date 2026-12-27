@@ -1,6 +1,5 @@
 import {
   FieldValue,
-  type DocumentReference,
   type DocumentSnapshot,
   type Firestore,
   type Transaction,
@@ -22,35 +21,52 @@ import type { PagerReception } from "@shared/events";
 
 export class FirebaseInputError extends Error {}
 
-interface EventDocuments {
-  event: DocumentSnapshot;
-  unit: DocumentSnapshot;
-  dayIndex: DocumentReference;
-  key: string;
-}
-
 export async function ingest(db: Firestore, page: Reception) {
   if (page.type === PageType.TONE) return;
 
   const now = Date.now();
   const matcher = pageMatcher(page);
-  const canNotify = matcher.receivedTime + notificationTtlMs > now;
+  const { receivedTime, key } = matcher;
+  const canNotify = receivedTime + notificationTtlMs > now;
 
   return db.runTransaction(async (tx) => {
-    const target = await findTarget(db, tx, page, matcher);
+    const target = await prepareReception(db, tx, page, matcher);
     if (!target) return;
 
     // Firestore requires all reads before the first write.
-    const { event } = target;
+    const { event, change, dayIndex } = target;
     const jobRef = db.collection("eventJobs").doc(event.id);
     const sessionRef = db.collection("pushSessions").doc(event.id);
     const [job, session] = event.exists
       ? await tx.getAll(jobRef, ...(canNotify ? [sessionRef] : []))
       : [];
 
-    const change = buildEventChange(target, page, matcher);
-    saveEvent(tx, target, change, page);
-    updateMatchingJob(tx, event, change, jobRef, job);
+    const { receptions, content } = change;
+    const update = { receptions, updatedAt: FieldValue.serverTimestamp() };
+    if (event.exists) tx.update(event.ref, update);
+    else {
+      const entries = FieldValue.arrayUnion({ id: event.id, key });
+      tx.set(dayIndex, { entries }, { merge: true });
+      tx.create(event.ref, {
+        type: page.type,
+        function: page.function,
+        content,
+        ...update,
+      });
+    }
+
+    const expiresAt = matchingDeadline(receivedTime);
+    const startsSession = change.sessionPosition === SessionPosition.NEW;
+    const locating = job?.get("state") === EventJobState.LOCATION;
+    if (content && startsSession && !locating) {
+      const state = event.exists
+        ? EventJobState.WAITING
+        : EventJobState.LOCATION;
+      tx.set(jobRef, newEventJob(expiresAt, event.get("spinEvent.id"), state));
+    } else if (job?.exists && expiresAt > job.get("expiresAt")) {
+      // A later unit extends the matching window without interrupting extraction.
+      tx.update(jobRef, { expiresAt, checkedRevision: FieldValue.delete() });
+    }
 
     // A transaction can retry. Only the caller sends the committed alert.
     if (!canNotify) return;
@@ -63,12 +79,12 @@ export async function ingest(db: Firestore, page: Reception) {
 
 // Choose an existing event or the incoming source ID for a new one.
 // Replays and echoes need no writes, even when a transaction retries.
-async function findTarget(
+async function prepareReception(
   db: Firestore,
   tx: Transaction,
   page: Reception,
   matcher: PageMatcher,
-): Promise<EventDocuments | undefined> {
+) {
   const events = db.collection("pagerEvents");
   const days = db.collection("pagerDays");
   const [source, unit, index] = (await tx.getAll(
@@ -111,20 +127,7 @@ async function findTarget(
       a.firstTime.localeCompare(b.firstTime) ||
       a.event.id.localeCompare(b.event.id),
   );
-  return {
-    event: matches[0]?.event ?? source,
-    unit,
-    dayIndex: index.ref,
-    key: matcher.key,
-  };
-}
-
-function buildEventChange(
-  target: EventDocuments,
-  page: Reception,
-  matcher: PageMatcher,
-): EventChange {
-  const { event, unit } = target;
+  const event = matches[0]?.event ?? source;
   const previous: PagerReception[] = event.get("receptions") ?? [];
   const { receivedTime } = matcher;
   const reception = {
@@ -132,7 +135,7 @@ function buildEventChange(
     time: new Date(receivedTime).toISOString(),
     ...unitDetails.safeParse(unit.data()).data,
   };
-  return {
+  const change: EventChange = {
     eventId: event.id,
     content: event.get("content") ?? matcher.content,
     receivedTime,
@@ -142,52 +145,5 @@ function buildEventChange(
       a.time.localeCompare(b.time),
     ),
   };
-}
-
-function saveEvent(
-  tx: Transaction,
-  target: EventDocuments,
-  change: EventChange,
-  page: Reception,
-) {
-  const { event, dayIndex, key } = target;
-  const { content, receptions } = change;
-  const update = { receptions, updatedAt: FieldValue.serverTimestamp() };
-  if (event.exists) {
-    tx.update(event.ref, update);
-    return;
-  }
-
-  tx.set(
-    dayIndex,
-    { entries: FieldValue.arrayUnion({ id: event.id, key }) },
-    { merge: true },
-  );
-  tx.create(event.ref, {
-    type: page.type,
-    function: page.function,
-    content,
-    ...update,
-  });
-}
-
-function updateMatchingJob(
-  tx: Transaction,
-  event: DocumentSnapshot,
-  change: EventChange,
-  jobRef: DocumentReference,
-  job: DocumentSnapshot | undefined,
-) {
-  const expiresAt = matchingDeadline(change.receivedTime);
-  const startsSession = change.sessionPosition === SessionPosition.NEW;
-  const locating = job?.get("state") === EventJobState.LOCATION;
-  if (change.content && startsSession && !locating) {
-    const state = event.exists ? EventJobState.WAITING : EventJobState.LOCATION;
-    tx.set(jobRef, newEventJob(expiresAt, event.get("spinEvent.id"), state));
-    return;
-  }
-
-  // A later unit extends the matching window without interrupting extraction.
-  if (job?.exists && expiresAt > job.get("expiresAt"))
-    tx.update(jobRef, { expiresAt, checkedRevision: FieldValue.delete() });
+  return { event, change, dayIndex: index.ref };
 }
