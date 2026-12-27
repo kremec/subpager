@@ -21,6 +21,7 @@ const retryDelay = 300_000;
 const briefRetries = 2;
 
 interface PendingRead {
+  id: string;
   due: number;
   attempts: number;
 }
@@ -58,7 +59,7 @@ export function createSpinSync(db: Firestore, url: string, cachePath: string) {
 
     function notify(id: string) {
       // Group repeated notices for the same incident.
-      pending.set(id, { due: Date.now() + 1000, attempts: 0 });
+      pending.set(id, { id, due: Date.now() + 1000, attempts: 0 });
       timer.wake();
     }
 
@@ -95,17 +96,17 @@ export function createSpinSync(db: Firestore, url: string, cachePath: string) {
       pollAt = Date.now() + pollInterval;
     }
 
-    for (let entry; (entry = nextRead());) {
-      const [id, { attempts }] = entry;
+    for (let read = nextRead(); read; read = nextRead()) {
+      const { id, attempts } = read;
       pending.delete(id);
       const delay = attempts < briefRetries ? 5000 : retryDelay;
-      const retry = { due: Date.now() + delay, attempts: attempts + 1 };
+      const retry = { id, due: Date.now() + delay, attempts: attempts + 1 };
       try {
         const report = await fetchReport(id, abort.signal);
         if (report) update(report);
-        else if (attempts < briefRetries) defer(id, retry);
+        else if (attempts < briefRetries) defer(retry);
       } catch (error) {
-        defer(id, retry);
+        defer(retry);
         throw error;
       }
     }
@@ -113,19 +114,19 @@ export function createSpinSync(db: Firestore, url: string, cachePath: string) {
 
   function queue(ids: Iterable<string>) {
     for (const id of ids)
-      defer(id, { due: Date.now(), attempts: briefRetries });
+      defer({ id, due: Date.now(), attempts: briefRetries });
   }
 
   // Keep a newer notice.
-  function defer(id: string, read: PendingRead) {
-    if (!pending.has(id)) pending.set(id, read);
+  function defer(read: PendingRead) {
+    if (!pending.has(read.id)) pending.set(read.id, read);
   }
 
   // The newest read goes first, so live notices don't wait for a full refresh.
   function nextRead() {
-    return [...pending]
-      .filter(([, read]) => read.due <= Date.now())
-      .sort(([, a], [, b]) => b.due - a.due)[0];
+    return [...pending.values()]
+      .filter((read) => read.due <= Date.now())
+      .sort((a, b) => b.due - a.due)[0];
   }
 
   function update(report: SpinReport) {
