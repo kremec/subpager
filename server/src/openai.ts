@@ -1,15 +1,7 @@
 import { z } from "zod";
+import type { OpenAIRequest } from "@/types/openai-request";
 import { logInfo } from "@/log";
 import { isObject } from "@/validation";
-
-interface OpenAIRequest<T extends z.ZodObject> {
-  key: string;
-  instructions: string;
-  data: object;
-  name: string;
-  schema: T;
-  maxOutputTokens?: number;
-}
 
 const model = "gpt-6-luna";
 export class OpenAIError extends Error {

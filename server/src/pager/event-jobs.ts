@@ -9,13 +9,18 @@ import {
   type QueuedEvent,
   type EventClaim,
   type EventResult,
+  type SpinMatch,
 } from "@/types/pager/event-job";
 import { isObject } from "@/validation";
 import { extractLocation } from "@/location";
 import { createErrorReporter } from "@/log";
 import { OpenAIError } from "@/openai";
-import { eventJob, publishSpinMatch } from "@/spin";
-import { hasNewReports, matchSpinEvent } from "@/spin/match";
+import { eventJob, publishSpinMatch, SPIN_MATCHING_HORIZON } from "@/spin";
+import {
+  isSpinCandidate,
+  matchSpinEvent,
+  needsSpinAddress,
+} from "@/spin/match";
 import type { SpinSync } from "@/spin/sync";
 
 export class EventJobs {
@@ -53,15 +58,31 @@ export class EventJobs {
 
   // A receiver without an API key can still remove expired matching jobs.
   private dueAt(job: EventJob) {
-    const locating = job.state === EventJobState.LOCATION;
-    const expiry = locating ? Infinity : job.expiresAt;
-    const ready =
-      this.key &&
-      (locating || (this.catalog && hasNewReports(job, this.catalog)));
-    const attempt = ready
+    const attempt = this.canRun(job)
       ? Math.max(this.pausedUntil, job.nextAttempt)
       : Infinity;
+    const expiry =
+      job.state === EventJobState.LOCATION ? Infinity : job.expiresAt;
     return Math.max(job.leaseUntil, Math.min(attempt, expiry));
+  }
+
+  private canRun(job: EventJob) {
+    if (!this.key) return false;
+    if (job.state === EventJobState.LOCATION) return true;
+    const catalog = this.catalog;
+    if (!catalog) return false;
+    if (
+      job.state === EventJobState.WAITING &&
+      job.checkedRevision === catalog.revision
+    )
+      return false;
+    const checked = new Set(job.checkedReports);
+    const dispatch = job.expiresAt - SPIN_MATCHING_HORIZON;
+    return catalog.reports.some(
+      ({ event, hash }) =>
+        !checked.has(hash) &&
+        isSpinCandidate(event, dispatch, job.reviewEventId),
+    );
   }
 
   private async claim(id: string): Promise<EventClaim | undefined> {
@@ -136,6 +157,35 @@ export class EventJobs {
     };
   }
 
+  private async match(job: EventClaim): Promise<SpinMatch> {
+    const { reports, revision } = this.catalog!;
+    const checked = new Set(job.checkedReports);
+    // A new incident isn't new evidence for a previously declined report.
+    // Reviews still need the other candidates in case the link is invalid.
+    const declined = new Set(
+      reports
+        .filter(({ hash }) => !job.reviewEventId && checked.has(hash))
+        .map(({ event }) => event.id),
+    );
+    const decision = await matchSpinEvent(
+      job,
+      reports.map(({ event }) => event),
+      this.key,
+      declined,
+    );
+
+    // Retry a failed lookup once, then wait for a catalog change. Never
+    // mark skipped reports checked, including those outside the window.
+    const deferred = decision.deferred && job.state !== EventJobState.LOOKUP;
+    const dispatch = job.expiresAt - SPIN_MATCHING_HORIZON;
+    for (const { event, hash } of reports) {
+      if (decision.deferred && needsSpinAddress(event)) continue;
+      if (isSpinCandidate(event, dispatch, job.reviewEventId))
+        checked.add(hash);
+    }
+    return { ...decision, revision, deferred, checkedReports: [...checked] };
+  }
+
   private async commit(job: EventClaim, result: EventResult) {
     const { ref, pager } = job;
     await this.db.runTransaction(async (tx) => {
@@ -175,7 +225,7 @@ export class EventJobs {
       const result =
         job.state === EventJobState.LOCATION
           ? await extractLocation(job.content, this.key)
-          : await matchSpinEvent(job, this.catalog!, this.key);
+          : await this.match(job);
       this.report(null);
       return result;
     } catch (error) {
@@ -189,7 +239,7 @@ export class EventJobs {
     try {
       if (!this.pending) {
         const job = await this.claim(id);
-        if (!job) return;
+        if (!job) return this.storage(null);
         this.pending = { job, result: await this.process(job), at: 0 };
       }
       await this.commit(this.pending.job, this.pending.result);

@@ -1,12 +1,20 @@
 import { z } from "zod";
+import type { SpinEvent } from "@shared/events";
+
+export enum SpinLinkStatus {
+  ABSENT = "absent",
+  VALID = "valid",
+  INVALID = "invalid",
+  UNCERTAIN = "uncertain",
+}
 
 export function spinDecisionSchema(
-  ids: string[],
+  candidates: SpinEvent[],
   addressCount: number,
   currentLinkId?: string,
 ) {
   return z.object({
-    incidentId: z.enum(ids).nullable(),
+    incidentId: z.enum(candidates.map((event) => event.id)).nullable(),
     addressIndex: addressCount
       ? z
           .int()
@@ -15,7 +23,11 @@ export function spinDecisionSchema(
           .nullable()
       : z.null(),
     currentLinkStatus: currentLinkId
-      ? z.enum(["valid", "invalid", "uncertain"])
-      : z.enum(["absent"]),
+      ? z.enum([
+          SpinLinkStatus.VALID,
+          SpinLinkStatus.INVALID,
+          SpinLinkStatus.UNCERTAIN,
+        ])
+      : z.enum([SpinLinkStatus.ABSENT]),
   });
 }
