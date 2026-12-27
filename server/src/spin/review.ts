@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 import { logInfo } from "@/log";
 import { requestOpenAI } from "@/openai";
 import { SPIN_MATCHING_HORIZON } from "@/pager/event-job";
@@ -7,13 +9,8 @@ import {
   type SpinAddress,
 } from "@/spin/geocode";
 import instructions from "@/spin/instructions.txt" with { type: "text" };
-import {
-  type EventClaim,
-  type EventJob,
-  type SpinMatch,
-} from "@/types/pager/event-job";
+import type { EventClaim, EventJob, SpinMatch } from "@/types/pager/event-job";
 import type { SpinCatalog, SpinReport } from "@/types/spin/catalog";
-import { spinDecisionSchema, SpinLinkStatus } from "@/types/spin/decision";
 
 const dispatchWindowMs = 30 * 60_000;
 const provisionalDistanceMetres = 300;
@@ -59,45 +56,51 @@ function conflictsWithAddress(event: SpinReport, addresses: SpinAddress[]) {
   );
 }
 
+function decisionSchema(
+  selectable: SpinReport[],
+  addressCount: number,
+  currentLinkId?: string,
+) {
+  const addressIndex = addressCount
+    ? z
+        .int()
+        .min(0)
+        .max(addressCount - 1)
+        .nullable()
+    : z.null();
+  return z.object({
+    incidentId: z.enum(selectable.map((event) => event.id)).nullable(),
+    addressIndex,
+    currentLinkStatus: currentLinkId
+      ? z.enum(["valid", "invalid", "uncertain"])
+      : z.enum(["absent"]),
+  });
+}
+
 export async function reviewReports(
   job: EventClaim,
   catalog: SpinCatalog,
   key: string,
 ): Promise<SpinMatch> {
-  const { revision } = catalog;
-  const { reviewEventId, spinRejectedEventIds, checkedReports = [] } = job;
-  const reports = candidateReports(job, catalog);
-  // Rejected links count as checked, but never go back to the model.
-  const eligible = reports.filter(
-    ({ event }) => !spinRejectedEventIds?.includes(event.id),
-  );
-  // When reviewing a link, allow declined alternatives in case it is invalid.
-  const declined = new Set(
-    eligible
-      .filter(({ hash }) => !reviewEventId && checkedReports.includes(hash))
-      .map(({ event }) => event.id),
-  );
-
-  const needsLookup = job.location && eligible.length > declined.size;
-  const addresses = needsLookup ? await geocodeSpinAddress(job.location!) : [];
-  const events = eligible.map(({ event }) => event);
-  return {
-    ...(await chooseReport(job, events, addresses, key, declined)),
-    revision,
-    checkedReports: [
-      ...new Set([...checkedReports, ...reports.map(({ hash }) => hash)]),
-    ],
-  };
-}
-
-async function chooseReport(
-  job: EventClaim,
-  events: SpinReport[],
-  addresses: SpinAddress[],
-  key: string,
-  declined: ReadonlySet<string>,
-) {
   const { id, content, receptions, location, reviewEventId } = job;
+  const checked = new Set(job.checkedReports);
+  const declined = new Set<string>();
+  const events: SpinReport[] = [];
+  for (const { event, hash } of candidateReports(job, catalog)) {
+    // Rejected links count as checked, but never go back to the model.
+    checked.add(hash);
+    if (job.spinRejectedEventIds?.includes(event.id)) continue;
+    // When reviewing a link, allow declined alternatives in case it is invalid.
+    if (!reviewEventId && job.checkedReports?.includes(hash))
+      declined.add(event.id);
+    events.push(event);
+  }
+  const review = { revision: catalog.revision, checkedReports: [...checked] };
+  const addresses =
+    location && events.length > declined.size
+      ? await geocodeSpinAddress(location)
+      : [];
+
   const receivedAt = receptions.at(-1)!.time;
   const dispatch = Date.parse(receivedAt);
   const candidates = events.filter(
@@ -112,7 +115,7 @@ async function chooseReport(
 
   // Previously declined reports are for comparison only.
   const selectable = candidates.filter((event) => !declined.has(event.id));
-  if (!selectable.length) return { invalid: conflict };
+  if (!selectable.length) return { invalid: conflict, ...review };
 
   const units = receptions.map((row) => row.unitName).filter(Boolean);
   const unitName = [...new Set(units)].join(", ");
@@ -135,7 +138,7 @@ async function chooseReport(
     maxOutputTokens: 1024,
     instructions,
     name: "pager_spin_incident",
-    schema: spinDecisionSchema(selectable, addresses.length, currentLinkId),
+    schema: decisionSchema(selectable, addresses.length, currentLinkId),
     data: {
       pager: {
         message: content,
@@ -149,8 +152,7 @@ async function chooseReport(
     },
   });
 
-  const invalid =
-    conflict || proposal.currentLinkStatus === SpinLinkStatus.INVALID;
+  const invalid = conflict || proposal.currentLinkStatus === "invalid";
 
   function validateChoice() {
     const chosen = selectable.find((event) => event.id === proposal.incidentId);
@@ -173,5 +175,5 @@ async function chooseReport(
   logInfo(
     `SPIN evidence for call ${id}: addresses=${addresses.length}; proposed=${JSON.stringify(proposal)}; validated=${JSON.stringify({ incidentId: match?.id ?? null, invalid })}`,
   );
-  return { match, invalid };
+  return { match, invalid, ...review };
 }
