@@ -21,19 +21,18 @@ export class PagerLowPass extends Transform {
     callback: TransformCallback,
   ) {
     // The pipe can split a 16-bit sample across chunks.
-    const input = Buffer.concat([this.tail, chunk]);
-    const length = input.length - (input.length % 2);
-    this.tail = input.subarray(length);
-    const output = Buffer.allocUnsafe(length);
+    const pcm = Buffer.concat([this.tail, chunk]);
+    const length = pcm.length - (pcm.length % 2);
+    this.tail = pcm.subarray(length);
     for (let offset = 0; offset < length; offset += 2) {
-      let sample = input.readInt16LE(offset);
+      let sample = pcm.readInt16LE(offset);
       for (const stage of this.stages)
         sample = step(stage.coefficients, stage.memory, sample);
-      output.writeInt16LE(
+      pcm.writeInt16LE(
         Math.max(-32768, Math.min(32767, Math.round(sample))),
         offset,
       );
     }
-    callback(null, output);
+    callback(null, pcm.subarray(0, length));
   }
 }
