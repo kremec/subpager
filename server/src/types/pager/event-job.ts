@@ -1,6 +1,6 @@
 import type { DocumentReference, UpdateData } from "firebase-admin/firestore";
-import type { SpinEvent } from "@shared/events";
-import type { SpinPager } from "@/types/spin/pager";
+import type { PagerReception } from "@shared/events";
+import type { SpinReport } from "@/types/spin/catalog";
 
 export enum EventJobState {
   // Extract a location from the original message.
@@ -26,7 +26,12 @@ export interface EventJob {
   lastError?: string;
 }
 
-export interface EventClaim extends EventJob, SpinPager {
+export interface EventClaim extends EventJob {
+  id: string;
+  content: string;
+  receptions: PagerReception[];
+  location?: string | null;
+  spinRejectedEventIds?: string[];
   claimId: string;
   jobRef: DocumentReference;
   eventRef: DocumentReference;
@@ -35,7 +40,7 @@ export interface EventClaim extends EventJob, SpinPager {
 export interface SpinMatch {
   revision: string;
   checkedReports: string[];
-  match?: SpinEvent;
+  match?: SpinReport;
   invalid: boolean;
   retryLookup: boolean;
 }

@@ -49,9 +49,7 @@ async function main() {
         `Received call ${sourceId}; receivedAt=${call.receivedAt}; RIC=${String(call.ric).padStart(7, "0")}; function=${call.function}; type=${call.type}; content=${JSON.stringify(call.content)}`,
       );
     } catch (error) {
-      const reason =
-        error instanceof Error ? error.message : "Unexpected error";
-      logError(`Reception storage failed: ${reason}`);
+      logError(`Reception storage failed: ${errorMessage(error)}`);
       void stop(1);
     }
   }
@@ -97,6 +95,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  logError(error instanceof Error ? error.message : "Unexpected error");
+  logError(errorMessage(error));
   process.exitCode = 1;
 });

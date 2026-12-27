@@ -3,10 +3,10 @@ import {
   findHouseNumbers,
   isRegisteredPlace,
   normalizeAddress,
+  type GursPoint,
 } from "@/spin/gurs";
 import type { SpinAddress } from "@/types/spin/address";
-import type { GursPoint } from "@/types/spin/gurs";
-import type { SpinEvent } from "@shared/events";
+import type { SpinReport } from "@/types/spin/catalog";
 
 const cache = new Map<string, SpinAddress[]>();
 const reportError = createErrorReporter("GURS address lookup");
@@ -130,8 +130,7 @@ export async function geocodeSpinAddress(
   }
 }
 
-export function spinDistanceMetres(a: SpinEvent, b: SpinAddress): number {
-  if (a.latitude === undefined || a.longitude === undefined) return Infinity;
+export function spinDistanceMetres(a: SpinReport, b: SpinAddress): number {
   const radians = Math.PI / 180;
   const latitude = (b.latitude - a.latitude) * radians;
   const longitude = (b.longitude - a.longitude) * radians;

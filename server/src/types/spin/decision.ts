@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { SpinEvent } from "@shared/events";
+import type { SpinReport } from "@/types/spin/catalog";
 
 export enum SpinLinkStatus {
   ABSENT = "absent",
@@ -9,7 +9,7 @@ export enum SpinLinkStatus {
 }
 
 export function spinDecisionSchema(
-  candidates: SpinEvent[],
+  candidates: SpinReport[],
   addressCount: number,
   currentLinkId?: string,
 ) {

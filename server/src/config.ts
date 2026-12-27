@@ -51,15 +51,9 @@ export async function initConfig(
 ) {
   const file = resolve(path);
   await mkdir(dirname(file), { recursive: true });
-  try {
-    await writeFile(file, `${JSON.stringify(defaultConfig, null, 2)}\n`, {
-      flag: "wx",
-      mode: 0o600,
-    });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST")
-      throw new Error(`Refusing to overwrite ${file}`);
-    throw error;
-  }
+  await writeFile(file, `${JSON.stringify(defaultConfig, null, 2)}\n`, {
+    flag: "wx",
+    mode: 0o600,
+  });
   return file;
 }

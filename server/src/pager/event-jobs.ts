@@ -15,7 +15,6 @@ import {
   type QueuedEvent,
 } from "@/types/pager/event-job";
 import type { SpinCatalog } from "@/types/spin/catalog";
-import { isObject } from "@/validation";
 
 interface PendingCommit {
   job: EventClaim;
@@ -105,7 +104,7 @@ export function startEventJobs(
       const retryAt = Date.now() + 15_000;
       // Contention affects one page. During an outage, pause all claims.
       if (pending) pending.retryAt = retryAt;
-      else if (isObject(error) && error.code === GrpcStatus.ABORTED)
+      else if ((error as { code?: number }).code === GrpcStatus.ABORTED)
         contestedUntil.set(id, retryAt);
       else storagePausedUntil = retryAt;
       reportStorage(errorMessage(error));

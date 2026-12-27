@@ -1,10 +1,19 @@
-import type {
-  GursFeature,
-  GursHouseNumber,
-  GursPlaceLayer,
-  GursPoint,
-  GursQuery,
-} from "@/types/spin/gurs";
+type PlaceLayer = "NASELJA" | "OBCINE" | "ULICE";
+
+interface GursFeature<T> {
+  properties: T;
+  geometry: { coordinates: [number, number] };
+}
+
+interface HouseNumber {
+  ULICA_NAZIV: string | null;
+  NASELJE_NAZIV: string;
+  OBCINA_NAZIV: string;
+  HS_STEVILKA: number;
+  HS_DODATEK: string | null;
+}
+
+export type GursPoint = Awaited<ReturnType<typeof findHouseNumbers>>[number];
 
 export function normalizeAddress(text: string) {
   return text
@@ -22,8 +31,12 @@ function nameFilter(field: string, names: string[]) {
     .join(" OR ");
 }
 
-async function features<T>(query: GursQuery) {
-  const { layer, fields, filter, signal } = query;
+async function features<T>(
+  layer: PlaceLayer | "NASLOVI_HS",
+  fields: string,
+  filter: string,
+  signal: AbortSignal,
+) {
   const region = layer === "NASLOVI_HS" ? "KN" : "RPE";
   const url = new URL(
     `https://ipi.eprostor.gov.si/wfs-si-gurs-${region.toLowerCase()}/wfs`,
@@ -40,10 +53,7 @@ async function features<T>(query: GursQuery) {
     CQL_FILTER: filter,
   }).toString();
   const response = await fetch(url, { signal });
-  if (!response.ok) {
-    await response.body?.cancel();
-    throw new Error(`HTTP ${response.status}`);
-  }
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const data = await response.json();
   if (
     !Array.isArray(data.features) ||
@@ -54,16 +64,17 @@ async function features<T>(query: GursQuery) {
 }
 
 export async function isRegisteredPlace(
-  layer: GursPlaceLayer,
+  layer: PlaceLayer,
   names: string[],
   signal: AbortSignal,
 ) {
-  const rows = await features<{ NAZIV: string }>({
+  const filter = nameFilter("NAZIV", names);
+  const rows = await features<{ NAZIV: string }>(
     layer,
-    fields: "NAZIV",
-    filter: nameFilter("NAZIV", names),
+    "NAZIV",
+    filter,
     signal,
-  });
+  );
   return rows.some(({ properties }) =>
     names.includes(normalizeAddress(properties.NAZIV)),
   );
@@ -74,20 +85,22 @@ export async function findHouseNumbers(
   number: string,
   suffix: string,
   signal: AbortSignal,
-): Promise<GursPoint[]> {
+) {
   const street = nameFilter("ULICA_NAZIV", names);
   const town = nameFilter("NASELJE_NAZIV", names);
-  const rows = await features<GursHouseNumber>({
-    layer: "NASLOVI_HS",
-    fields:
-      "GEOM,ULICA_NAZIV,NASELJE_NAZIV,OBCINA_NAZIV,HS_STEVILKA,HS_DODATEK",
-    filter: [
-      `HS_STEVILKA=${number}`,
-      suffix ? `HS_DODATEK ILIKE '${suffix}'` : "HS_DODATEK IS NULL",
-      `(${street} OR (ULICA_NAZIV IS NULL AND (${town})))`,
-    ].join(" AND "),
+  const filter = [
+    `HS_STEVILKA=${number}`,
+    suffix ? `HS_DODATEK ILIKE '${suffix}'` : "HS_DODATEK IS NULL",
+    `(${street} OR (ULICA_NAZIV IS NULL AND (${town})))`,
+  ].join(" AND ");
+  const fields =
+    "GEOM,ULICA_NAZIV,NASELJE_NAZIV,OBCINA_NAZIV,HS_STEVILKA,HS_DODATEK";
+  const rows = await features<HouseNumber>(
+    "NASLOVI_HS",
+    fields,
+    filter,
     signal,
-  });
+  );
   return rows
     .filter(
       ({ properties }) =>

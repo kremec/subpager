@@ -1,29 +1,42 @@
-import { geocodeSpinAddress } from "@/spin/geocode";
+import { logInfo } from "@/log";
+import { requestOpenAI } from "@/openai";
 import { dispatchTime } from "@/pager/event-job";
-import {
-  isSpinCandidate,
-  matchSpinEvent,
-  requiresDistanceCheck,
-} from "@/spin/match";
+import { geocodeSpinAddress, spinDistanceMetres } from "@/spin/geocode";
+import instructions from "@/spin/instructions.txt" with { type: "text" };
 import {
   EventJobState,
-  type EventJob,
   type EventClaim,
+  type EventJob,
   type SpinMatch,
 } from "@/types/pager/event-job";
-import type { SpinCatalog } from "@/types/spin/catalog";
-import type { SpinEvent } from "@shared/events";
+import type { SpinAddress } from "@/types/spin/address";
+import type { SpinCatalog, SpinReport } from "@/types/spin/catalog";
+import { spinDecisionSchema, SpinLinkStatus } from "@/types/spin/decision";
 
-// A receiver that can't review the current link must leave alternatives
-// unchecked for a peer that has both reports.
-function reviewableReports(job: EventJob, catalog: SpinCatalog) {
+const dispatchWindowMs = 30 * 60_000;
+const provisionalDistanceMetres = 300;
+const narrativeDistanceMetres = 2_000;
+
+function withinWindow(event: SpinReport, dispatch: number) {
+  return Math.abs(dispatch - Date.parse(event.eventAt)) <= dispatchWindowMs;
+}
+
+function candidateReports(job: EventJob, catalog: SpinCatalog) {
+  const { reviewEventId } = job;
   const { reports } = catalog;
-  if (
-    job.reviewEventId &&
-    !reports.some(({ event }) => event.id === job.reviewEventId)
-  )
+  // A receiver without the current link must leave alternatives unchecked for
+  // a peer that has both reports.
+  if (reviewEventId && !reports.some(({ event }) => event.id === reviewEventId))
     return [];
-  return reports;
+
+  const dispatch = dispatchTime(job);
+  // Only written reports can explain a follow-up after the usual window.
+  return reports.filter(
+    ({ event }) =>
+      event.id === reviewEventId ||
+      withinWindow(event, dispatch) ||
+      (event.description && Date.parse(event.eventAt) <= dispatch),
+  );
 }
 
 export function hasNewReports(job: EventJob, catalog: SpinCatalog) {
@@ -32,12 +45,18 @@ export function hasNewReports(job: EventJob, catalog: SpinCatalog) {
     job.checkedRevision === catalog.revision
   )
     return false;
-
   const checked = new Set(job.checkedReports);
-  const dispatch = dispatchTime(job);
-  return reviewableReports(job, catalog).some(
-    ({ event, hash }) =>
-      !checked.has(hash) && isSpinCandidate(event, dispatch, job.reviewEventId),
+  return candidateReports(job, catalog).some(({ hash }) => !checked.has(hash));
+}
+
+function conflictsWithAddress(event: SpinReport, addresses: SpinAddress[]) {
+  if (!addresses.length) return false;
+  // A narrative can corroborate an approximate location or staging address.
+  const limit = event.description
+    ? narrativeDistanceMetres
+    : provisionalDistanceMetres;
+  return addresses.every(
+    (address) => spinDistanceMetres(event, address) > limit,
   );
 }
 
@@ -47,52 +66,123 @@ export async function reviewReports(
   key: string,
 ): Promise<SpinMatch> {
   const { revision } = catalog;
-  const dispatch = dispatchTime(job);
-  const reports = reviewableReports(job, catalog).filter(({ event }) =>
-    isSpinCandidate(event, dispatch, job.reviewEventId),
+  const { reviewEventId, spinRejectedEventIds, checkedReports = [] } = job;
+  const reports = candidateReports(job, catalog);
+  // Rejected links count as checked, but never go back to the model.
+  const eligible = reports.filter(
+    ({ event }) => !spinRejectedEventIds?.includes(event.id),
   );
-  const checked = new Set(job.checkedReports);
-  const declined = new Set<string>();
-  const events: SpinEvent[] = [];
-  for (const { event, hash } of reports) {
-    // Rejected links still count as checked, but never go back to the model.
-    if (job.spinRejectedEventIds?.includes(event.id)) continue;
-    events.push(event);
-    // When reviewing a link, allow alternatives in case that link is invalid.
-    if (!job.reviewEventId && checked.has(hash)) declined.add(event.id);
-  }
-
-  const needsLookup = events.some(
-    (event) => !declined.has(event.id) && requiresDistanceCheck(event),
-  );
-  const addresses =
-    job.location && needsLookup ? await geocodeSpinAddress(job.location) : [];
-
-  // Only a failed lookup defers a distance check. An empty result allows matching.
-  const available = (event: SpinEvent) =>
-    addresses !== null || !requiresDistanceCheck(event);
-  const review = await matchSpinEvent(
-    job,
-    events.filter(available),
-    addresses ?? [],
-    key,
-    declined,
+  // When reviewing a link, allow declined alternatives in case it is invalid.
+  const declined = new Set(
+    eligible
+      .filter(({ hash }) => !reviewEventId && checkedReports.includes(hash))
+      .map(({ event }) => event.id),
   );
 
-  // A blocked link means the model saw no alternatives either.
-  const blocked = !review && addresses === null;
-  if (!blocked) {
-    for (const { event, hash } of reports) {
-      if (available(event)) checked.add(hash);
-    }
-  }
+  const needsLookup = job.location && eligible.length > declined.size;
+  const addresses = needsLookup ? await geocodeSpinAddress(job.location!) : [];
+  if (!addresses)
+    return {
+      invalid: false,
+      revision,
+      checkedReports,
+      // After one retry, wait for the catalog to change.
+      retryLookup: job.state !== EventJobState.LOOKUP,
+    };
 
+  const events = eligible.map(({ event }) => event);
   return {
-    match: review?.match,
-    invalid: review?.invalid ?? false,
+    ...(await chooseReport(job, events, addresses, key, declined)),
     revision,
-    checkedReports: [...checked],
-    // After one retry, wait for the catalog to change.
-    retryLookup: addresses === null && job.state !== EventJobState.LOOKUP,
+    checkedReports: [
+      ...new Set([...checkedReports, ...reports.map(({ hash }) => hash)]),
+    ],
+    retryLookup: false,
   };
+}
+
+async function chooseReport(
+  job: EventClaim,
+  events: SpinReport[],
+  addresses: SpinAddress[],
+  key: string,
+  declined: ReadonlySet<string>,
+) {
+  const { id, content, receptions, location, reviewEventId } = job;
+  const receivedAt = receptions.at(-1)!.time;
+  const dispatch = Date.parse(receivedAt);
+  const candidates = events.filter(
+    (event) => !conflictsWithAddress(event, addresses),
+  );
+  // A proven distance conflict permits replacing the current link.
+  const conflict =
+    !!reviewEventId &&
+    events.length > 0 &&
+    !candidates.some((event) => event.id === reviewEventId);
+  const currentLinkId = conflict ? undefined : reviewEventId;
+
+  // Previously declined reports are for comparison only.
+  const selectable = candidates.filter((event) => !declined.has(event.id));
+  if (!selectable.length) return { invalid: conflict };
+
+  const units = receptions.map((row) => row.unitName).filter(Boolean);
+  const unitName = [...new Set(units)].join(", ");
+  const incidents = candidates.map((event) => {
+    const minutes = (dispatch - Date.parse(event.eventAt)) / 60_000;
+    const distancesMetres = addresses.map((address) =>
+      Math.round(spinDistanceMetres(event, address)),
+    );
+    return {
+      ...event,
+      ...(declined.has(event.id) && { previouslyDeclined: true }),
+      hasNarrative: !!event.description,
+      minutesFromDispatch: Number(minutes.toFixed(2)),
+      ...(addresses.length && { distancesMetres }),
+    };
+  });
+
+  const proposal = await requestOpenAI({
+    key,
+    maxOutputTokens: 1024,
+    instructions,
+    name: "pager_spin_incident",
+    schema: spinDecisionSchema(selectable, addresses.length, currentLinkId),
+    data: {
+      pager: {
+        message: content,
+        receivedAt,
+        location: location ?? null,
+        ...(unitName && { unitName }),
+        ...(addresses.length && { verifiedAddressCandidates: addresses }),
+      },
+      currentLinkId: currentLinkId ?? null,
+      incidents,
+    },
+  });
+
+  const invalid =
+    conflict || proposal.currentLinkStatus === SpinLinkStatus.INVALID;
+
+  function validateChoice() {
+    const chosen = selectable.find((event) => event.id === proposal.incidentId);
+    if (!chosen) return;
+    if (invalid && chosen.id === reviewEventId)
+      throw new Error("Rejected SPIN link cannot be selected again");
+    if (reviewEventId && chosen.id !== reviewEventId && !invalid) return;
+    if (!chosen.description && !withinWindow(chosen, dispatch)) return;
+
+    // A nearby namesake is not enough: the chosen address must fit.
+    if (addresses.length > 1) {
+      if (proposal.addressIndex === null) return;
+      const selected = addresses[proposal.addressIndex]!;
+      if (conflictsWithAddress(chosen, [selected])) return;
+    }
+    return chosen;
+  }
+
+  const match = validateChoice();
+  logInfo(
+    `SPIN evidence for call ${id}: addresses=${addresses.length}; proposed=${JSON.stringify(proposal)}; validated=${JSON.stringify({ incidentId: match?.id ?? null, invalid })}`,
+  );
+  return { match, invalid };
 }

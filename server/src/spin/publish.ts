@@ -8,15 +8,16 @@ import {
 } from "firebase-admin/firestore";
 
 import { matchingDeadline, newEventJob } from "@/pager/event-job";
-import { publicSpinEvent } from "@/spin/event";
-import { mergePeerReport } from "@/spin/merge-reports";
 import {
   EventJobState,
   type EventClaim,
   type SpinMatch,
 } from "@/types/pager/event-job";
-import type { StoredSpinEvent } from "@/types/spin/cache";
-import type { SpinEvent } from "@shared/events";
+import {
+  spinReport,
+  type CachedReport,
+  type SpinReport,
+} from "@/types/spin/catalog";
 
 // Return the next job only if this link still needs review.
 export async function publishSpinMatch(
@@ -65,36 +66,32 @@ export async function orphanedSpinEvent(
   if (links.size === 1) return db.collection("spinEvents").doc(id);
 }
 
-function publishedReport(doc: DocumentSnapshot) {
-  return publicSpinEvent({ ...doc.data(), id: doc.id } as SpinEvent);
-}
-
-export async function reconcileSpinReport(
+// The latest read of a report wins, whichever receiver made it.
+export async function syncSpinReport(
   doc: DocumentSnapshot,
-  local: StoredSpinEvent,
-  municipalities: ReadonlySet<string>,
+  local: CachedReport,
   previousRevision: string,
-) {
-  const merge = (peer: DocumentSnapshot) =>
-    mergePeerReport(
-      local,
-      publishedReport(peer),
-      peer.updateTime!.toMillis(),
-      municipalities,
-    );
+): Promise<CachedReport> {
+  const report = spinReport.parse(local);
 
-  const result = merge(doc);
-  if (!result.update) return result.cached;
+  function newerFrom(peer: DocumentSnapshot) {
+    const published = spinReport.safeParse(peer.data()).data;
+    if (isDeepStrictEqual(published, report)) return local;
+    const observedAt = peer.updateTime!.toMillis();
+    if (published && observedAt > local.observedAt)
+      return { ...published, observedAt };
+  }
 
-  // Only lock reports we intend to change. A peer may have corrected or
-  // unlinked this report since the catalog query.
+  const newer = newerFrom(doc);
+  if (newer) return newer;
   return doc.ref.firestore.runTransaction(async (tx) => {
+    // A peer may have corrected or unlinked this report since the query.
     const current = await tx.get(doc.ref);
     if (!current.exists) return local;
-    const { cached, update } = merge(current);
-    if (update)
-      await updateSpinReport(tx, current, update, { previousRevision });
-    return cached;
+    const newer = newerFrom(current);
+    if (newer) return newer;
+    await updateSpinReport(tx, current, report, { previousRevision });
+    return local;
   });
 }
 
@@ -107,7 +104,7 @@ interface PublicationOptions {
 async function updateSpinReport(
   tx: Transaction,
   previous: DocumentSnapshot,
-  report: SpinEvent,
+  report: SpinReport,
   options: PublicationOptions,
 ) {
   const { previousRevision, publishingId } = options;
@@ -156,7 +153,7 @@ export async function unlinkSpinEvent(db: Firestore, pagerEventId: string) {
 async function publishCandidate(
   tx: Transaction,
   pager: DocumentSnapshot,
-  candidate: SpinEvent,
+  candidate: SpinReport,
 ) {
   const ref = pager.ref.firestore.collection("spinEvents").doc(candidate.id);
   const event = await tx.get(ref);
@@ -165,30 +162,26 @@ async function publishCandidate(
     return candidate;
   }
 
-  const published = publishedReport(event);
-  if (!candidate.description || published.description) return published;
+  const published = spinReport.safeParse(event.data()).data;
+  if (published && (!candidate.description || published.description))
+    return published;
 
-  const report = { ...published, ...candidate };
-  await updateSpinReport(tx, event, report, { publishingId: pager.id });
-  return report;
+  await updateSpinReport(tx, event, candidate, { publishingId: pager.id });
+  return candidate;
 }
 
 // Omitting the replacement unlinks the event. Replaced IDs stay rejected.
 async function replaceSpinLink(
   tx: Transaction,
   pager: DocumentSnapshot,
-  candidate?: SpinEvent,
+  candidate?: SpinReport,
 ) {
   const oldId = pager.get("spinEvent.id");
   const changed = oldId !== candidate?.id;
   // Check other links before publishing: Firestore requires all reads first.
   const orphan = changed ? await orphanedSpinEvent(tx, pager) : undefined;
   const report = candidate && (await publishCandidate(tx, pager, candidate));
-  if (
-    !changed &&
-    report &&
-    isDeepStrictEqual(publicSpinEvent(pager.get("spinEvent")), report)
-  )
+  if (!changed && report && isDeepStrictEqual(pager.get("spinEvent"), report))
     return report;
   tx.update(pager.ref, {
     spinEvent: report ?? FieldValue.delete(),

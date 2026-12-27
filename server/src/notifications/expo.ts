@@ -73,10 +73,7 @@ export async function sendPush(
     ),
     signal: AbortSignal.timeout(10_000),
   });
-  if (!response.ok) {
-    await response.body?.cancel();
-    throw new Error(`Expo HTTP ${response.status}`);
-  }
+  if (!response.ok) throw new Error(`Expo HTTP ${response.status}`);
   const { data, errors } = await response.json();
   if (errors || !Array.isArray(data) || data.length !== devices.length)
     throw new Error("Invalid Expo response");
