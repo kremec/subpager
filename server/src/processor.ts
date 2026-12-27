@@ -1,8 +1,7 @@
 import type { Firestore } from "firebase-admin/firestore";
 
 import { startEventJobs } from "@/pager/event-jobs";
-import { watchSpin } from "@/spin/live";
-import { SpinSync } from "@/spin/sync";
+import { createSpinSync } from "@/spin/sync";
 
 export function startProcessor(db: Firestore, cachePath: string) {
   const {
@@ -11,16 +10,10 @@ export function startProcessor(db: Firestore, cachePath: string) {
     OPENAI_API_KEY,
   } = process.env;
   const spin = SPIN_RSS_URL
-    ? new SpinSync(db, SPIN_RSS_URL, cachePath)
+    ? createSpinSync(db, SPIN_RSS_URL, cachePath)
     : undefined;
-  const group = Number(SPIN_GROUP_ID);
-  const jobs = startEventJobs(db, spin, OPENAI_API_KEY);
+  const jobs = startEventJobs(db, spin?.catalog, OPENAI_API_KEY);
+  const stopSpin = spin?.start(Number(SPIN_GROUP_ID), jobs.wake);
 
-  spin?.start(jobs.wake);
-  const disconnect = spin && group ? watchSpin(group, spin) : undefined;
-
-  return () => {
-    disconnect?.();
-    return [jobs.stop(), spin?.stop()];
-  };
+  return () => [jobs.stop(), stopSpin?.()];
 }

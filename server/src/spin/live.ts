@@ -1,5 +1,4 @@
 import { createErrorReporter, errorMessage, logInfo } from "@/log";
-import type { SpinSync } from "@/spin/sync";
 
 // SignalR JSON protocol message types.
 const INVOCATION = 1;
@@ -14,7 +13,10 @@ interface HubMessage {
   arguments?: { lokacijaId?: number }[];
 }
 
-export function watchSpin(groupId: number, sync: SpinSync) {
+export function watchSpin(
+  groupId: number,
+  sync: { notify(id: string): void; recover(): void },
+) {
   const report = createErrorReporter("SPIN live");
   let socket: WebSocket;
   let ping: ReturnType<typeof setInterval> | undefined;

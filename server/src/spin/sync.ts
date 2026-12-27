@@ -5,6 +5,7 @@ import type { Firestore } from "firebase-admin/firestore";
 import { SPIN_MATCHING_HORIZON } from "@/pager/event-job";
 import { schedule } from "@/schedule";
 import { fetchIncidentIds, fetchReport } from "@/spin/client";
+import { watchSpin } from "@/spin/live";
 import { syncSpinReport } from "@/spin/publish";
 import { readCache, writeJson } from "@/storage";
 import {
@@ -13,7 +14,6 @@ import {
   storedNotice,
   type CachedReport,
   type CatalogEntry,
-  type SpinCatalog,
   type SpinReport,
 } from "@/types/spin/catalog";
 
@@ -31,105 +31,84 @@ function hash(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
-export class SpinSync implements SpinCatalog {
-  reports: CatalogEntry[] = [];
-  revision = "";
+export function createSpinSync(db: Firestore, url: string, cachePath: string) {
+  const catalog = { reports: [] as CatalogEntry[], revision: "" };
+  const cached = new Map<string, CachedReport>();
+  const pending = new Map<string, PendingRead>();
+  const queuePath = `${cachePath}.pending`;
+  for (const report of readCache(cachePath, cachedReport))
+    cached.set(report.id, report);
+  for (const { id, expiresAt } of readCache(queuePath, storedNotice))
+    pending.set(id, { due: 0, attempts: 0, expiresAt });
 
-  private cached = new Map<string, CachedReport>();
-  private pending = new Map<string, PendingRead>();
-  private pollAt = 0;
-  private changed = true;
-  private onChange?: () => void;
-  private abort = new AbortController();
-  private timer = schedule(
-    "SPIN sync",
-    () => {
-      // Retry a failed publication.
-      if (this.changed) return { at: 0 };
-      const due = [...this.pending.values()].map((read) => read.due);
-      return { at: Math.min(this.pollAt, ...due) };
-    },
-    () => this.run(),
-  );
+  const abort = new AbortController();
+  let pollAt = 0;
+  let changed = true;
 
-  private queuePath: string;
-
-  constructor(
-    private db: Firestore,
-    private url: string,
-    private cachePath: string,
-  ) {
-    this.queuePath = `${cachePath}.pending`;
-    for (const report of readCache(cachePath, cachedReport))
-      this.cached.set(report.id, report);
-    for (const { id, expiresAt } of readCache(this.queuePath, storedNotice))
-      this.pending.set(id, { due: 0, attempts: 0, expiresAt });
+  function next() {
+    // Retry a failed publication.
+    if (changed) return { at: 0 };
+    const due = [...pending.values()].map((read) => read.due);
+    return { at: Math.min(pollAt, ...due) };
   }
 
-  start(onChange: () => void) {
-    this.onChange = onChange;
-    this.timer.wake();
+  function start(group: number, onChange: () => void) {
+    const timer = schedule("SPIN sync", next, () => run(onChange));
+    timer.wake();
+
+    function recover() {
+      pollAt = 0;
+      timer.wake();
+    }
+
+    function notify(id: string) {
+      const now = Date.now();
+      // Group repeated notices for the same incident.
+      pending.set(id, {
+        due: now + 1000,
+        attempts: 0,
+        expiresAt: now + SPIN_MATCHING_HORIZON,
+      });
+      timer.wake();
+    }
+
+    const disconnect = group
+      ? watchSpin(group, { recover, notify })
+      : undefined;
+    return async () => {
+      disconnect?.();
+      abort.abort();
+      await timer.stop();
+      save();
+    };
   }
 
-  // Refresh everything, including notices missed while disconnected.
-  recover() {
-    this.pollAt = 0;
-    this.timer.wake();
-  }
-
-  notify(id: string) {
-    const now = Date.now();
-    // Group repeated notices for the same incident.
-    this.pending.set(id, {
-      due: now + 1000,
-      attempts: 0,
-      expiresAt: now + SPIN_MATCHING_HORIZON,
-    });
-    this.timer.wake();
-  }
-
-  async stop() {
-    this.abort.abort();
-    await this.timer.stop();
-    this.save();
-  }
-
-  private save() {
-    writeJson(this.cachePath, [...this.cached.values()]);
+  function save() {
+    writeJson(cachePath, [...cached.values()]);
     writeJson(
-      this.queuePath,
-      [...this.pending].map(([id, { expiresAt }]) => ({ id, expiresAt })),
+      queuePath,
+      [...pending].map(([id, { expiresAt }]) => ({ id, expiresAt })),
     );
   }
 
-  private async run() {
-    this.save();
-    const feedError = await this.poll();
-    const detailError = await this.readPending();
-    this.save();
-    if (this.changed) await this.publish();
-    const failure = detailError ?? feedError;
-    if (failure) throw failure;
-  }
-
-  private async poll() {
+  async function poll() {
     const now = Date.now();
-    if (this.pollAt > now) return;
-    this.pollAt = now + pollInterval;
+    if (pollAt > now) return;
+    pollAt = now + pollInterval;
     // Compare with peers even if SPIN has no updates.
-    this.changed = true;
+    changed = true;
 
     let ids = new Set<string>();
     let failure: unknown;
     try {
-      ids = await fetchIncidentIds(this.url, this.abort.signal);
+      ids = await fetchIncidentIds(url, abort.signal);
     } catch (error) {
       failure = error;
-      this.pollAt = now + retryDelay;
+      pollAt = now + retryDelay;
     }
-    for (const id of [...ids, ...this.cached.keys()]) {
-      if (!this.pending.has(id))
-        this.pending.set(id, {
+    for (const id of [...ids, ...cached.keys()]) {
+      if (!pending.has(id))
+        pending.set(id, {
           due: now,
           attempts: briefRetries,
           expiresAt: now + pollInterval,
@@ -139,73 +118,76 @@ export class SpinSync implements SpinCatalog {
   }
 
   // The newest read goes first, so live notices don't wait for a full refresh.
-  private nextRead(failed: ReadonlySet<PendingRead>) {
+  function nextRead(failed: ReadonlySet<PendingRead>) {
     const now = Date.now();
-    return [...this.pending]
+    return [...pending]
       .filter(([, read]) => read.due <= now && !failed.has(read))
       .sort(([, a], [, b]) => b.due - a.due)[0];
   }
 
-  private async readPending() {
+  async function run(onChange: () => void) {
+    save();
+    let failure = await poll();
+
     // Leave failed reads for a later run, so an outage can't hold up matching.
     const failed = new Set<PendingRead>();
-    let failure: unknown;
-    for (let next; (next = this.nextRead(failed));) {
-      const [id, read] = next;
-      let done = read.attempts >= briefRetries;
+    for (let entry; (entry = nextRead(failed));) {
+      const [id, read] = entry;
+      let done = false;
       try {
-        const report = await fetchReport(id, this.abort.signal);
-        if (report) {
-          this.update(report);
-          done = true;
-        }
+        const report = await fetchReport(id, abort.signal);
+        if (report) update(report);
+        done = !!report || read.attempts >= briefRetries;
       } catch (error) {
-        this.abort.signal.throwIfAborted();
+        abort.signal.throwIfAborted();
         failure = error;
         failed.add(read);
-        done = false;
       }
       // Keep a newer notice that arrived during the request.
-      if (this.pending.get(id) !== read) continue;
+      if (pending.get(id) !== read) continue;
       const now = Date.now();
-      if (done || read.expiresAt <= now) this.pending.delete(id);
+      if (done || read.expiresAt <= now) pending.delete(id);
       else
         read.due = now + (read.attempts++ < briefRetries ? 5000 : retryDelay);
     }
-    return failure;
+
+    save();
+    if (changed) {
+      await publish();
+      onChange();
+    }
+    if (failure) throw failure;
   }
 
-  private update(report: SpinReport) {
-    const previous = this.cached.get(report.id);
-    this.cached.set(report.id, { ...report, observedAt: Date.now() });
+  function update(report: SpinReport) {
+    const previous = cached.get(report.id);
+    cached.set(report.id, { ...report, observedAt: Date.now() });
     if (!previous || !isDeepStrictEqual(spinReport.parse(previous), report))
-      this.changed = true;
+      changed = true;
   }
 
-  private async publish() {
+  async function publish() {
     const cutoff = new Date(Date.now() - SPIN_MATCHING_HORIZON).toISOString();
-    for (const [id, { eventAt }] of this.cached)
-      if (eventAt < cutoff) this.cached.delete(id);
+    for (const [id, { eventAt }] of cached)
+      if (eventAt < cutoff) cached.delete(id);
 
-    const published = await this.db
+    const published = await db
       .collection("spinEvents")
       .where("eventAt", ">=", cutoff)
       .get();
     for (const doc of published.docs) {
-      const local = this.cached.get(doc.id);
+      const local = cached.get(doc.id);
       if (local)
-        this.cached.set(
-          doc.id,
-          await syncSpinReport(doc, local, this.revision),
-        );
+        cached.set(doc.id, await syncSpinReport(doc, local, catalog.revision));
     }
 
-    const events = [...this.cached.values()]
+    const events = [...cached.values()]
       .sort((a, b) => a.id.localeCompare(b.id))
       .map((report) => spinReport.parse(report));
-    this.reports = events.map((event) => ({ event, hash: hash(event) }));
-    this.revision = hash(events);
-    this.changed = false;
-    this.onChange?.();
+    catalog.reports = events.map((event) => ({ event, hash: hash(event) }));
+    catalog.revision = hash(events);
+    changed = false;
   }
+
+  return { catalog, start };
 }
