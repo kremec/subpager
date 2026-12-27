@@ -1,7 +1,7 @@
-import { HubPhase, type HubFrame } from "@/types/spin/hub-frame";
-import { isObject } from "@/validation";
 import { createErrorReporter, logInfo } from "@/log";
 import type { SpinSync } from "@/spin/sync";
+import { HubMessage, HubPhase, type HubFrame } from "@/types/spin/hub-frame";
+import { isObject } from "@/validation";
 
 const report = createErrorReporter("SPIN live");
 const decoder = new TextDecoder();
@@ -10,7 +10,7 @@ const separator = "\x1e";
 function incidentIds(message: HubFrame) {
   const ids = new Set<string>();
   if (
-    message.type !== 1 ||
+    message.type !== HubMessage.INVOCATION ||
     typeof message.target !== "string" ||
     message.target.toLowerCase() !== "action" ||
     !Array.isArray(message.arguments)
@@ -85,44 +85,55 @@ function subscribe(
     }
   }
 
+  function ping() {
+    if (Date.now() - lastReceived >= 45_000)
+      return fail("Server stopped responding");
+    send({ type: HubMessage.PING });
+  }
+
+  // The phase doubles as the invocation ID, so unrelated replies are ignored.
+  function invoke(
+    next: HubPhase.CONNECTION | HubPhase.SUBSCRIPTION,
+    target: string,
+    args: number[],
+  ) {
+    phase = next;
+    timeout.refresh();
+    send({
+      type: HubMessage.INVOCATION,
+      invocationId: phase,
+      target,
+      arguments: args,
+    });
+  }
+
   function receive(message: HubFrame) {
-    if (message.type === 7) return fail("Server closed the connection");
+    if (message.type === HubMessage.CLOSE)
+      return fail("Server closed the connection");
+
     if (phase === HubPhase.READY) {
       for (const id of incidentIds(message)) sync.notify(id);
       return;
     }
+
     if (phase === HubPhase.HANDSHAKE) {
       if (message.error || message.type !== undefined)
         return fail("Handshake rejected");
-      heartbeat = setInterval(() => {
-        if (Date.now() - lastReceived >= 45_000)
-          return fail("Server stopped responding");
-        send({ type: 6 });
-      }, 15_000);
-      phase = HubPhase.CONNECTION;
-      timeout.refresh();
-      send({
-        type: 1,
-        invocationId: phase,
-        target: "ConnectionId",
-        arguments: [],
-      });
-      return;
+      heartbeat = setInterval(ping, 15_000);
+      return invoke(HubPhase.CONNECTION, "ConnectionId", []);
     }
-    if (message.type !== 3 || message.invocationId !== phase) return;
+
+    if (
+      message.type !== HubMessage.COMPLETION ||
+      message.invocationId !== phase
+    )
+      return;
     if (phase === HubPhase.CONNECTION) {
       if (message.error || typeof message.result !== "string")
         return fail("Connection check rejected");
-      phase = HubPhase.SUBSCRIPTION;
-      timeout.refresh();
-      send({
-        type: 1,
-        invocationId: phase,
-        target: "AddToGroup",
-        arguments: [groupId],
-      });
-      return;
+      return invoke(HubPhase.SUBSCRIPTION, "AddToGroup", [groupId]);
     }
+
     if (message.error || message.result != null)
       return fail("Subscription rejected");
     clearTimeout(timeout);
