@@ -91,8 +91,7 @@ export async function findHouseNumbers(
     suffix ? `HS_DODATEK ILIKE '${suffix}'` : "HS_DODATEK IS NULL",
     `(${street} OR (ULICA_NAZIV IS NULL AND (${town})))`,
   ].join(" AND ");
-  const fields =
-    "GEOM,ULICA_NAZIV,NASELJE_NAZIV,OBCINA_NAZIV,HS_STEVILKA,HS_DODATEK";
+  const fields = "GEOM,ULICA_NAZIV,NASELJE_NAZIV,OBCINA_NAZIV";
   const rows = await features<HouseNumber>(
     "NASLOVI_HS",
     fields,
