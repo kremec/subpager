@@ -103,6 +103,7 @@ export class SpinSync {
   private async refresh() {
     if (!this.municipalities.size) await this.load();
     this.prune();
+    const batch = new Map<string, SpinNotice | undefined>();
     let feedError: unknown;
     if (this.pollAt <= Date.now()) {
       const recover = this.recoverAll;
@@ -119,10 +120,12 @@ export class SpinSync {
       for (const { id, eventAt, nextDetailAt } of this.archived.values()) {
         if (!recover && (!nextDetailAt || nextDetailAt > due)) continue;
         const notice = this.notices.get(id);
-        if (notice) {
-          // End long backoff on recovery, but keep the live debounce and fast retries.
+        if (notice && notice.expiresAt > due) {
+          // Fetch coordinates before publishing RSS, without spending a
+          // pending live debounce or fast retry on the scheduled lookup.
           if (notice.attempts > 2 || notice.due > due + fastRetry)
             notice.due = due;
+          else batch.set(id, undefined);
         } else
           this.notices.set(id, {
             due,
@@ -131,19 +134,24 @@ export class SpinSync {
           });
       }
     }
-    const batch = [...this.notices].filter(([, { due }]) => due <= Date.now());
-    if (batch.length) await this.persistPending();
+    for (const [id, notice] of this.notices)
+      if (notice.due <= Date.now()) batch.set(id, notice);
+    if (batch.size) await this.persistPending();
     let failure = feedError;
     for (const [id, notice] of batch) {
       if (this.abort.signal.aborted) return;
+      if (notice && notice.expiresAt <= Date.now()) {
+        if (this.notices.get(id) === notice) this.notices.delete(id);
+        continue;
+      }
       let done = false;
       try {
-        done = (await this.refreshDetail(id)) || notice.attempts >= 2;
+        done = (await this.refreshDetail(id)) || (notice?.attempts ?? 0) >= 2;
       } catch (error) {
         failure = error;
       }
       // Never consume a newer notice received during this request.
-      if (this.notices.get(id) !== notice) continue;
+      if (!notice || this.notices.get(id) !== notice) continue;
       if (done || notice.expiresAt <= Date.now()) this.notices.delete(id);
       else {
         notice.attempts++;
@@ -152,8 +160,8 @@ export class SpinSync {
     }
     if (this.abort.signal.aborted) return;
     this.prune();
-    if (this.changed || batch.length) await this.commit();
-    if (batch.length) await this.persistPending();
+    if (this.changed || batch.size) await this.commit();
+    if (batch.size) await this.persistPending();
     if (feedError) this.pollAt = Math.min(this.pollAt, Date.now() + retry);
     return failure;
   }
