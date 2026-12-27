@@ -95,7 +95,7 @@ export async function reviewReports(
       declined.add(event.id);
     events.push(event);
   }
-  const review = { revision: catalog.revision, checkedReports: [...checked] };
+  const checkedReports = [...checked];
   const addresses =
     location && events.length > declined.size
       ? await geocodeSpinAddress(location)
@@ -115,7 +115,7 @@ export async function reviewReports(
 
   // Previously declined reports are for comparison only.
   const selectable = candidates.filter((event) => !declined.has(event.id));
-  if (!selectable.length) return { invalid: conflict, ...review };
+  if (!selectable.length) return { invalid: conflict, checkedReports };
 
   const units = receptions.map((row) => row.unitName).filter(Boolean);
   const unitName = [...new Set(units)].join(", ");
@@ -175,5 +175,5 @@ export async function reviewReports(
   logInfo(
     `SPIN evidence for call ${id}: addresses=${addresses.length}; proposed=${JSON.stringify(proposal)}; validated=${JSON.stringify({ incidentId: match?.id ?? null, invalid })}`,
   );
-  return { match, invalid, ...review };
+  return { match, invalid, checkedReports };
 }

@@ -17,7 +17,7 @@ export interface EventJob {
   leaseUntil: number; // Zero when unclaimed.
   failures: number; // Counted on claim, so a crashed worker counts too.
   reviewEventId?: string;
-  checkedRevision?: string; // Last catalog checked for this dispatch time.
+  checkedRevision?: string; // Outdated catalog that must not trigger a review.
   checkedReports?: string[]; // Individual report hashes, retained across catalog changes.
 }
 
@@ -32,7 +32,6 @@ export interface EventClaim extends EventJob {
 }
 
 export interface SpinMatch {
-  revision: string;
   checkedReports: string[];
   match?: SpinReport;
   invalid: boolean;

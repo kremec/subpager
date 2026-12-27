@@ -34,8 +34,6 @@ export async function publishSpinMatch(
 
   return {
     ...newEventJob(expiresAt, link),
-    // A later unit may have moved the matching window during inference.
-    ...(expiresAt === job.expiresAt && { checkedRevision: result.revision }),
     checkedReports: result.checkedReports,
   };
 }
