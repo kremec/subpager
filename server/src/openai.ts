@@ -5,31 +5,9 @@ import { isObject } from "@/validation";
 
 const model = "gpt-6-luna";
 export class OpenAIError extends Error {
-  get blocked() {
-    return [401, 403, 429].includes(this.status);
-  }
-
   constructor(readonly status: number) {
     super(`OpenAI HTTP ${status}`);
   }
-}
-
-export function openAIRetry(failures: number, error: unknown) {
-  const blocked = error instanceof OpenAIError && error.blocked;
-  const count = failures + (blocked ? 0 : 1);
-  const active =
-    !(error instanceof OpenAIError && error.status === 400) &&
-    (blocked || count < 5);
-  return {
-    failures: count,
-    active,
-    leaseUntil: 0,
-    nextAttempt:
-      Date.now() +
-      (blocked
-        ? 3_600_000
-        : Math.min(300_000, 15_000 * 2 ** Math.min(count - 1, 5))),
-  };
 }
 
 function readOpenAIResponse(payload: unknown): string {

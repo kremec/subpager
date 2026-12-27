@@ -42,7 +42,3 @@ export type EventResult =
   | { retry: UpdateData<EventJob> };
 
 export type QueuedEvent = EventJob & { id: string };
-export interface ScheduledJob {
-  id: string;
-  at: number;
-}

@@ -1,4 +1,8 @@
-import { FieldValue, type Firestore } from "firebase-admin/firestore";
+import {
+  FieldValue,
+  GrpcStatus,
+  type Firestore,
+} from "firebase-admin/firestore";
 import {
   EventJobState,
   type EventJob,
@@ -7,9 +11,10 @@ import {
   type EventResult,
   type SpinMatch,
 } from "@/types/pager/event-job";
+import { isObject } from "@/validation";
 import { extractLocation } from "@/location";
 import { createErrorReporter } from "@/log";
-import { OpenAIError, openAIRetry } from "@/openai";
+import { OpenAIError } from "@/openai";
 import { eventJob, publishSpinMatch, SPIN_MATCHING_HORIZON } from "@/spin";
 import {
   isSpinCandidate,
@@ -20,7 +25,10 @@ import type { SpinSync } from "@/spin/sync";
 
 export class EventJobs {
   private pausedUntil = 0;
-  private pending?: { job: EventClaim; result: EventResult };
+  private pending?: { job: EventClaim; result: EventResult; at: number };
+  private offlineUntil = 0;
+  private contention = new Map<string, number>();
+  private storage = createErrorReporter("eventJobs");
   private report = createErrorReporter("Event processing");
 
   constructor(
@@ -30,10 +38,17 @@ export class EventJobs {
   ) {}
 
   next(jobs: QueuedEvent[]) {
+    if (this.pending) return { id: this.pending.job.id, at: this.pending.at };
     let next;
     const now = Date.now();
+    for (const [id, at] of this.contention)
+      if (at <= now) this.contention.delete(id);
     for (const job of jobs) {
-      const at = this.dueAt(job);
+      const at = Math.max(
+        this.dueAt(job),
+        this.offlineUntil,
+        this.contention.get(job.id) ?? 0,
+      );
       if (job.state === EventJobState.LOCATION && at <= now)
         return { id: job.id, at };
       if (at < (next?.at ?? Infinity)) next = { id: job.id, at };
@@ -110,24 +125,35 @@ export class EventJobs {
   }
 
   private retry(job: EventJob, error: unknown) {
-    const retry = openAIRetry(job.failures, error);
-    const failure = {
+    const status = error instanceof OpenAIError ? error.status : undefined;
+    const blocked = status === 401 || status === 403 || status === 429;
+    const failures = blocked ? job.failures : job.failures + 1;
+    const active = blocked || (status !== 400 && failures < 5);
+    const release = {
       lastError: error instanceof Error ? error.message : String(error),
       claimId: FieldValue.delete(),
+      leaseUntil: 0,
     };
     // A bad extraction must not permanently prevent matching the original text.
-    if (job.state === EventJobState.LOCATION && !retry.active)
+    if (!active && job.state === EventJobState.LOCATION)
       return {
+        ...release,
         state: EventJobState.WAITING,
         failures: 0,
-        leaseUntil: 0,
         nextAttempt: Date.now(),
-        ...failure,
       };
+
+    const delay = blocked
+      ? 3_600_000
+      : Math.min(300_000, 15_000 * 2 ** (failures - 1));
+    const nextAttempt = Date.now() + delay;
+    if (blocked) this.pausedUntil = nextAttempt;
     return {
-      ...retry,
-      state: retry.active ? job.state : EventJobState.FAILED,
-      ...failure,
+      ...release,
+      active,
+      failures,
+      state: active ? job.state : EventJobState.FAILED,
+      nextAttempt,
     };
   }
 
@@ -204,21 +230,30 @@ export class EventJobs {
       return result;
     } catch (error) {
       const retry = this.retry(job, error);
-      if (error instanceof OpenAIError && error.blocked)
-        this.pausedUntil = retry.nextAttempt;
       this.report(retry.lastError);
       return { retry };
     }
   }
 
   async run(id: string) {
-    // When Firestore fails, persist the previous result before paying again.
-    if (!this.pending) {
-      const job = await this.claim(id);
-      if (!job) return;
-      this.pending = { job, result: await this.process(job) };
+    try {
+      if (!this.pending) {
+        const job = await this.claim(id);
+        if (!job) return this.storage(null);
+        this.pending = { job, result: await this.process(job), at: 0 };
+      }
+      await this.commit(this.pending.job, this.pending.result);
+      this.pending = undefined;
+      this.storage(null);
+    } catch (error) {
+      // Keep paid results. Contention delays just one page; an outage
+      // must not cause another transaction for every other due page.
+      const at = Date.now() + 15_000;
+      if (this.pending) this.pending.at = at;
+      else if (isObject(error) && error.code === GrpcStatus.ABORTED)
+        this.contention.set(id, at);
+      else this.offlineUntil = at;
+      this.storage(error instanceof Error ? error.message : String(error));
     }
-    await this.commit(this.pending.job, this.pending.result);
-    this.pending = undefined;
   }
 }

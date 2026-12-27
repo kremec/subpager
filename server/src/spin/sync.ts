@@ -3,6 +3,7 @@ import type { SpinNotice, StoredSpinEvent } from "@/types/spin/cache";
 import type { SpinEvent } from "@shared/events";
 import { readEvents, readNotices, writeCache } from "@/spin/cache";
 import type { Firestore } from "firebase-admin/firestore";
+import { schedule } from "@/schedule";
 import { createErrorReporter } from "@/log";
 import { SPIN_MATCHING_HORIZON, updateSpinReport } from "@/spin";
 import {
@@ -20,9 +21,14 @@ const retry = 300_000;
 export class SpinSync {
   private archived = new Map<string, StoredSpinEvent>();
   private municipalities = new Set<string>();
-  private timer: ReturnType<typeof setTimeout> | undefined;
-  private running: Promise<void> | undefined;
-
+  private timer = schedule(
+    () => {
+      let at = this.pollAt;
+      for (const { due } of this.notices.values()) at = Math.min(at, due);
+      return { at };
+    },
+    () => this.run(),
+  );
   private notices = new Map<string, SpinNotice>();
   private pollAt = 0;
   private recoverAll = false;
@@ -40,13 +46,13 @@ export class SpinSync {
   ) {}
 
   start() {
-    this.schedule();
+    this.timer.wake();
   }
 
   recover() {
     this.recoverAll = true;
     this.pollAt = 0;
-    this.schedule();
+    this.timer.wake();
   }
 
   notify(id: string) {
@@ -57,28 +63,12 @@ export class SpinSync {
       attempts: 0,
       expiresAt: now + SPIN_MATCHING_HORIZON,
     });
-    this.schedule();
+    this.timer.wake();
   }
 
-  async stop() {
+  stop() {
     this.abort.abort();
-    clearTimeout(this.timer);
-    await this.running;
-  }
-
-  // One timer serializes live lookups, hourly polls and all cache writes.
-  private schedule() {
-    if (this.abort.signal.aborted || this.running) return;
-    clearTimeout(this.timer);
-    let next = this.pollAt;
-    for (const notice of this.notices.values())
-      next = Math.min(next, notice.due);
-    this.timer = setTimeout(
-      () => {
-        this.running = this.run();
-      },
-      Math.max(0, next - Date.now()),
-    );
+    return this.timer.stop();
   }
 
   private async run() {
@@ -93,9 +83,6 @@ export class SpinSync {
         this.pollAt <= Date.now() ? retryAt : Math.min(this.pollAt, retryAt);
       for (const notice of this.notices.values())
         if (notice.due <= Date.now()) notice.due = retryAt;
-    } finally {
-      this.running = undefined;
-      this.schedule();
     }
   }
 
