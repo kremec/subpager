@@ -30,8 +30,11 @@ export function startReceiver(config: Config, onCall: (call: Page) => void) {
   const { device, frequencyHz, ppm, gain, rtlFmPath, multimonPath } =
     config.radio;
   const gainArgs = gain === "auto" ? "" : ` -g ${gain}`;
-  const rtlFmArgs = `-d ${device} -f ${frequencyHz} -M fm -s ${SAMPLE_RATE} -E dc -p ${ppm}${gainArgs} -`;
-  const multimonArgs = "-q -c -a POCSAG1200 -t raw -f alpha -C SI --json -";
+  const tuning = `-f ${frequencyHz} -M fm -s ${SAMPLE_RATE} -E dc -p ${ppm}${gainArgs} -`;
+  // A device name can contain spaces.
+  const rtlFmArgs = ["-d", device, ...tuning.split(" ")];
+  const multimonArgs =
+    "-q -c -a POCSAG1200 -t raw -f alpha -C SI --json -".split(" ");
 
   const shutdown = new AbortController();
   const report = createErrorReporter("Receiver");
@@ -53,8 +56,8 @@ export function startReceiver(config: Config, onCall: (call: Page) => void) {
     );
 
     const children: ChildProcessWithoutNullStreams[] = [];
-    function start(name: string, path: string, args: string) {
-      const child = spawn(path, args.split(" "));
+    function start(name: string, path: string, args: string[]) {
+      const child = spawn(path, args);
       children.push(child);
       child.on("error", (error) => fail(`${name}: ${error.message}`));
       child.on("close", (code, signal) =>
