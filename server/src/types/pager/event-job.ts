@@ -14,7 +14,7 @@ export interface EventJob {
   state: EventJobState;
   expiresAt: number;
   nextAttempt: number;
-  leaseUntil: number; // Zero when unclaimed.
+  leaseUntil: number; // Zero when unclaimed. Identifies the claim.
   failures: number; // Counted on claim, so a crashed worker counts too.
   reviewEventId?: string;
   checkedRevision?: string; // Outdated catalog that must not trigger a review.
@@ -27,7 +27,6 @@ export interface EventClaim extends EventJob {
   receptions: PagerReception[];
   location?: string | null;
   spinRejectedEventIds?: string[];
-  claimId: string;
   eventRef: DocumentReference;
 }
 

@@ -89,7 +89,6 @@ export function startEventJobs(
       }
 
       const lease = {
-        claimId: crypto.randomUUID(),
         // Leaves time to retry a failed write before another receiver pays again.
         leaseUntil: now + 180_000,
         failures: job.failures + 1,
@@ -139,14 +138,10 @@ export function startEventJobs(
     await db.runTransaction(async (tx) => {
       const current = await tx.get(ref);
       // Another receiver, a manual edit or a deletion can invalidate the claim.
-      if (current.get("claimId") !== job.claimId) return;
+      if (current.get("leaseUntil") !== job.leaseUntil) return;
 
       if ("nextAttempt" in result) {
-        tx.update(ref, {
-          claimId: FieldValue.delete(),
-          leaseUntil: 0,
-          ...result,
-        });
+        tx.update(ref, { leaseUntil: 0, ...result });
         return;
       }
 
