@@ -71,9 +71,8 @@ export function createSpinSync(db: Firestore, url: string, cachePath: string) {
       timer.wake();
     }
 
-    const disconnect = group
-      ? watchSpin(group, { recover, notify })
-      : undefined;
+    const disconnect =
+      group !== 0 ? watchSpin(group, { recover, notify }) : undefined;
     return () => {
       disconnect?.();
       abort.abort();

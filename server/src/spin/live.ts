@@ -22,6 +22,7 @@ export function watchSpin(
   let ping: ReturnType<typeof setInterval> | undefined;
   let watchdog: ReturnType<typeof setTimeout>;
   let reconnect: ReturnType<typeof setTimeout>;
+  let subscribed = false;
 
   function send(message: object) {
     socket.send(JSON.stringify(message) + separator);
@@ -30,6 +31,7 @@ export function watchSpin(
   function receive(message: HubMessage) {
     if (message.error) throw new Error(message.error);
     if (message.type === COMPLETION) {
+      subscribed = true;
       report(null);
       logInfo(`SPIN live subscribed to public group ${groupId}`);
       // Catch up on reports that arrived while disconnected.
@@ -55,6 +57,7 @@ export function watchSpin(
   }
 
   function connect() {
+    subscribed = false;
     socket = new WebSocket("wss://spin3.sos112.si/api/hub/lokacija");
     watchdog = setTimeout(disconnect, 45_000, "Server stopped responding");
     socket.onclose = () => disconnect("Connection closed");
@@ -69,10 +72,11 @@ export function watchSpin(
       ping = setInterval(send, 15_000, { type: PING });
     };
     socket.onmessage = ({ data }) => {
-      watchdog.refresh();
       try {
         for (const frame of String(data).split(separator))
           if (frame) receive(JSON.parse(frame));
+        // Reconnect if the server never confirms the subscription.
+        if (subscribed) watchdog.refresh();
       } catch (error) {
         disconnect(errorMessage(error));
       }
