@@ -30,6 +30,8 @@ export class SpinSync implements SpinCatalog {
   reports: CatalogEntry[] = [];
   revision = "";
 
+  // RSS changes must be checked together even if saving the live queue fails.
+  private fresh = new Set<string>();
   private archived = new Map<string, StoredSpinEvent>();
   private municipalities = new Set<string>();
   private notices: SpinNotices;
@@ -96,10 +98,10 @@ export class SpinSync implements SpinCatalog {
     if (!this.municipalities.size) await this.load();
     this.prune();
     const started = Date.now();
-    const fresh = new Set<string>();
+    const { fresh } = this;
     const backlog = new Set<string>();
     const poll = this.pollAt <= started;
-    let failure = poll ? await this.pollFeed(fresh, backlog) : undefined;
+    let failure = poll ? await this.pollFeed(backlog) : undefined;
 
     const check = async (id: string): Promise<NoticeResult> => {
       this.abort.signal.throwIfAborted();
@@ -153,6 +155,7 @@ export class SpinSync implements SpinCatalog {
     const municipalities = await fetchMunicipalities(this.abort.signal);
     const events = await readCache(this.cachePath, storedSpinEvent);
     this.municipalities = municipalities;
+    this.pollAt = 0;
     for (const event of events)
       this.archived.set(event.id, normalizeReport(event, municipalities));
   }
@@ -162,12 +165,13 @@ export class SpinSync implements SpinCatalog {
     for (const [id, event] of this.archived) {
       if (Date.parse(event.eventAt) < oldest) {
         this.archived.delete(id);
+        this.fresh.delete(id);
         this.changed = true;
       }
     }
   }
 
-  private async pollFeed(fresh: Set<string>, backlog: Set<string>) {
+  private async pollFeed(backlog: Set<string>) {
     // A reconnect during the fetch must trigger another recovery pass.
     const recover = this.recoverAll;
     this.recoverAll = false;
@@ -177,7 +181,7 @@ export class SpinSync implements SpinCatalog {
 
     let error: unknown;
     try {
-      await this.readFeed(fresh);
+      await this.readFeed();
     } catch (cause) {
       error = cause;
     }
@@ -193,7 +197,7 @@ export class SpinSync implements SpinCatalog {
     return error;
   }
 
-  private async readFeed(fresh: Set<string>) {
+  private async readFeed() {
     const items = await fetchFeed(this.url, this.abort.signal);
     const now = Date.now();
     for (const item of items) {
@@ -206,7 +210,7 @@ export class SpinSync implements SpinCatalog {
       );
       if (!event) continue;
       this.archived.set(item.id, event);
-      fresh.add(item.id);
+      this.fresh.add(item.id);
       this.changed = true;
     }
   }
