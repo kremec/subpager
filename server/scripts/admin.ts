@@ -33,15 +33,17 @@ export async function deleteEvent(db: Firestore, eventId: string) {
 
 async function replaceRicUnits(db: Firestore, units: RicUnit[]) {
   const collection = db.collection("ricUnits");
-  const rics = new Set(units.map(({ ric }) => String(ric)));
   const { docs } = await collection.get();
+  const stored = new Map(docs.map((doc) => [doc.id, doc]));
   const writer = db.bulkWriter();
-  const writes = [
-    ...docs
-      .filter(({ id }) => !rics.has(id))
-      .map(({ ref }) => writer.delete(ref)),
-    ...units.map((unit) => writer.set(collection.doc(String(unit.ric)), unit)),
-  ];
+  const writes = [];
+  for (const unit of units) {
+    const id = String(unit.ric);
+    if (!isDeepStrictEqual(stored.get(id)?.data(), unit))
+      writes.push(writer.set(collection.doc(id), unit));
+    stored.delete(id);
+  }
+  for (const { ref } of stored.values()) writes.push(writer.delete(ref));
   // Closing sends the last writes.
   await Promise.all([...writes, writer.close()]);
 }
