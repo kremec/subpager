@@ -7,7 +7,7 @@ import {
 } from "@/types/spin/cache";
 
 const briefRetryLimit = 2;
-export const noticeDelay = 1000;
+const noticeDelay = 1000;
 export const retryDelay = 300_000;
 
 export class SpinNotices {
@@ -34,9 +34,10 @@ export class SpinNotices {
     return next;
   }
 
-  due() {
-    return new Map(
-      [...this.pending].filter(([, notice]) => notice.due <= Date.now()),
+  due(completed: ReadonlyMap<string, SpinNotice>) {
+    const now = Date.now();
+    return [...this.pending].filter(
+      ([id, notice]) => notice.due <= now && !completed.has(id),
     );
   }
 
@@ -45,19 +46,23 @@ export class SpinNotices {
       if (notice.due <= Date.now()) notice.due = until;
   }
 
-  settle(id: string, notice: SpinNotice, result: NoticeResult) {
-    // A newer notice for the same ID may have arrived during the fetch.
-    if (this.pending.get(id) !== notice) return;
-
+  retry(notice: SpinNotice, result: NoticeResult) {
     // Empty details get brief retries. Failed requests retry until expiry.
     const exhausted = result === "empty" && notice.attempts >= briefRetryLimit;
-    if (result === "available" || exhausted || notice.expiresAt <= Date.now()) {
-      this.pending.delete(id);
-      return;
-    }
+    if (result === "available" || exhausted || notice.expiresAt <= Date.now())
+      return false;
     notice.attempts++;
     notice.due =
       Date.now() + (notice.attempts <= briefRetryLimit ? 5000 : retryDelay);
+    return true;
+  }
+
+  async removeCompleted(completed: ReadonlyMap<string, SpinNotice>) {
+    if (!completed.size) return;
+    // A newer notice for the same ID may have arrived during the fetch.
+    for (const [id, notice] of completed)
+      if (this.pending.get(id) === notice) this.pending.delete(id);
+    await this.save();
   }
 
   async syncWithDisk() {

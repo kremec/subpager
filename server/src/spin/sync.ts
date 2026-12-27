@@ -13,11 +13,12 @@ import {
   mergeFeedItem,
   normalizeReport,
 } from "@/spin/merge-reports";
-import { noticeDelay, retryDelay, SpinNotices } from "@/spin/notices";
+import { retryDelay, SpinNotices } from "@/spin/notices";
 import { reconcileSpinReport } from "@/spin/publish";
 import {
   storedSpinEvent,
   type NoticeResult,
+  type SpinNotice,
   type StoredSpinEvent,
 } from "@/types/spin/cache";
 import type { CatalogEntry, SpinCatalog } from "@/types/spin/catalog";
@@ -30,8 +31,8 @@ export class SpinSync implements SpinCatalog {
   reports: CatalogEntry[] = [];
   revision = "";
 
-  // RSS changes must be checked together even if saving the live queue fails.
-  private fresh = new Set<string>();
+  // Retain unfinished checks if a queue write interrupts recovery.
+  private details = new Set<string>();
   private archived = new Map<string, StoredSpinEvent>();
   private municipalities = new Set<string>();
   private notices: SpinNotices;
@@ -97,54 +98,48 @@ export class SpinSync implements SpinCatalog {
   private async refresh() {
     if (!this.municipalities.size) await this.load();
     this.prune();
-    const started = Date.now();
-    const { fresh } = this;
-    const backlog = new Set<string>();
-    const poll = this.pollAt <= started;
-    let failure = poll ? await this.pollFeed(backlog) : undefined;
+    const poll = this.pollAt <= Date.now();
+    let failure = poll ? await this.pollFeed() : undefined;
+
+    const completed = new Map<string, SpinNotice>();
+    let checked = false;
 
     const check = async (id: string): Promise<NoticeResult> => {
       this.abort.signal.throwIfAborted();
-      backlog.delete(id);
+      checked = true;
+      this.details.delete(id);
       try {
         return (await this.refreshDetail(id)) ? "available" : "empty";
       } catch (error) {
         failure = error;
         const previous = this.archived.get(id);
-        if (previous) previous.nextDetailAt = Date.now() + retryDelay;
+        // The poll timer controls retries. Include this report at the next poll.
+        if (previous) previous.nextDetailAt = Date.now();
         return "failed";
       }
     };
 
-    do {
-      // Persist the live batch before fetching. Never publish a partial RSS
-      // update: a competing report may still be missing its coordinates.
-      const batch = this.notices.due();
-      if (batch.size) await this.notices.save();
-      const results = new Map<string, NoticeResult>();
-      const hadWork = batch.size || fresh.size || backlog.size;
-      for (const id of batch.keys()) {
-        fresh.delete(id);
-        results.set(id, await check(id));
+    const checkLive = async () => {
+      const due = this.notices.due(completed);
+      if (!due.length) return;
+      await this.notices.save();
+      for (const [id, notice] of due) {
+        const result = await check(id);
+        if (!this.notices.retry(notice, result)) completed.set(id, notice);
       }
-      for (const id of fresh) await check(id);
-      fresh.clear();
+    };
 
-      // Long scans of retained reports yield to live notices.
-      for (const id of backlog) {
-        if (batch.size && Date.now() - started >= noticeDelay) break;
-        if (!batch.size && this.notices.nextDue() <= Date.now()) break;
-        await check(id);
-      }
-      this.abort.signal.throwIfAborted();
-      if (backlog.size && !batch.size) continue;
-      this.prune();
-      if (this.changed || hadWork) await this.commit();
-      for (const [id, result] of results)
-        this.notices.settle(id, batch.get(id)!, result);
-      if (batch.size) await this.notices.save();
-    } while (backlog.size);
+    // Live reports get the next request, but matching needs the entire update.
+    await checkLive();
+    for (const id of this.details) {
+      await check(id);
+      await checkLive();
+    }
 
+    this.abort.signal.throwIfAborted();
+    this.prune();
+    if (this.changed || checked) await this.commit();
+    await this.notices.removeCompleted(completed);
     if (failure && poll)
       this.pollAt = Math.min(this.pollAt, Date.now() + retryDelay);
     return failure;
@@ -165,13 +160,13 @@ export class SpinSync implements SpinCatalog {
     for (const [id, event] of this.archived) {
       if (Date.parse(event.eventAt) < oldest) {
         this.archived.delete(id);
-        this.fresh.delete(id);
+        this.details.delete(id);
         this.changed = true;
       }
     }
   }
 
-  private async pollFeed(backlog: Set<string>) {
+  private async pollFeed() {
     // A reconnect during the fetch must trigger another recovery pass.
     const recover = this.recoverAll;
     this.recoverAll = false;
@@ -189,10 +184,8 @@ export class SpinSync implements SpinCatalog {
     // Cached details can still be refreshed when RSS is unavailable.
     const now = Date.now();
     for (const event of this.archived.values()) {
-      // Persist unfinished recovery work across failed writes and restarts.
-      if (recover) event.nextDetailAt = now;
-      if (event.nextDetailAt && event.nextDetailAt <= now)
-        backlog.add(event.id);
+      if (recover || (event.nextDetailAt && event.nextDetailAt <= now))
+        this.details.add(event.id);
     }
     return error;
   }
@@ -210,7 +203,6 @@ export class SpinSync implements SpinCatalog {
       );
       if (!event) continue;
       this.archived.set(item.id, event);
-      this.fresh.add(item.id);
       this.changed = true;
     }
   }
