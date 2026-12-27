@@ -1,4 +1,4 @@
-import { receptionSchema, type Page } from "@/types/pager/page";
+import { receptionSchema, type Page, type Reception } from "@/types/pager/page";
 import {
   closeSync,
   fsyncSync,
@@ -12,7 +12,6 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import type { FirebaseBackend } from "@/firestore/backend";
 import { FirebaseInputError } from "@/firestore/events";
 import { createErrorReporter, logError } from "@/log";
 
@@ -25,7 +24,7 @@ export class Outbox {
 
   constructor(
     private directory: string,
-    private backend: FirebaseBackend,
+    private ingest: (page: Reception) => Promise<void>,
   ) {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     for (const name of readdirSync(directory)) {
@@ -93,7 +92,7 @@ export class Outbox {
     const reception = this.read(name);
     if (!reception) return;
     try {
-      await this.backend.ingest(reception);
+      await this.ingest(reception);
       rmSync(join(this.directory, name));
       this.sync();
     } catch (error) {

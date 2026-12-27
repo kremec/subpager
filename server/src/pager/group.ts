@@ -59,17 +59,15 @@ function comparison(page: PageBody) {
   return { text, key, allowedErrors };
 }
 
-export function pageKey(page: PageBody) {
-  return comparison(page).key;
-}
-
-export function canGroupPages(anchor: PageBody, page: PageBody) {
-  const a = comparison(anchor);
-  const b = comparison(page);
-  if (a.key !== b.key) return false;
-  if (a.text === b.text) return true;
-  const allowedErrors = Math.min(a.allowedErrors, b.allowedErrors);
-  return (
-    leven(a.text, b.text, { maxDistance: allowedErrors + 1 }) <= allowedErrors
-  );
+// A page is compared with several possible anchors, sometimes across midnight.
+export function pageMatcher(page: PageBody) {
+  const { text, key, allowedErrors } = comparison(page);
+  function matches(anchor: PageBody) {
+    const other = comparison(anchor);
+    if (key !== other.key) return false;
+    if (text === other.text) return true;
+    const limit = Math.min(allowedErrors, other.allowedErrors);
+    return leven(text, other.text, { maxDistance: limit + 1 }) <= limit;
+  }
+  return { key, matches };
 }

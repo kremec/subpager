@@ -1,15 +1,16 @@
 import { ricUnitSchema } from "@/types/pager/ric-unit";
 import { initConfig, loadConfig } from "@/config";
-import { FirebaseBackend } from "@/firestore/backend";
+import type { Firestore } from "firebase-admin/firestore";
+import { openFirestore } from "@/firestore";
 import { deleteEvent, syncRicUnits } from "@scripts/admin";
 import { unlinkSpinEvent } from "@/spin";
 
-async function withFirebase<T>(run: (client: FirebaseBackend) => Promise<T>) {
-  const client = await FirebaseBackend.open((await loadConfig()).firebase);
+async function withFirebase<T>(run: (db: Firestore) => Promise<T>) {
+  const db = await openFirestore((await loadConfig()).firebase);
   try {
-    return await run(client);
+    return await run(db);
   } finally {
-    await client.db.terminate();
+    await db.terminate();
   }
 }
 
@@ -31,7 +32,7 @@ switch (command) {
       throw new Error(`Usage: bun run ${command} DEVICE_UID [LABEL]`);
     const approved = command === "member:approve";
     const name = label?.trim();
-    await withFirebase(({ db }) =>
+    await withFirebase((db) =>
       db
         .collection("users")
         .doc(arg)
@@ -43,9 +44,7 @@ switch (command) {
     break;
   }
   case "member:list": {
-    const devices = await withFirebase(({ db }) =>
-      db.collection("users").get(),
-    );
+    const devices = await withFirebase((db) => db.collection("users").get());
     for (const device of devices.docs)
       console.log(
         `${device.id}\t${device.get("label") ?? ""}\t${device.get("approved") === true ? "approved" : "revoked"}\t${device.get("expoPushToken") ? "push enabled" : "push disabled"}`,
@@ -56,16 +55,14 @@ switch (command) {
     if (!arg || label)
       throw new Error("Usage: bun run ric:sync FILE | --refresh");
     const units = arg === "--refresh" ? undefined : await readUnits(arg);
-    const updated = await withFirebase(({ db }) => syncRicUnits(db, units));
+    const updated = await withFirebase((db) => syncRicUnits(db, units));
     console.log(`RIC mappings: refreshed ${updated} events.`);
     break;
   }
   case "spin:unlink": {
     if (!arg || !/^[A-Za-z0-9_-]+$/.test(arg))
       throw new Error("Usage: bun run spin:unlink EVENT_ID");
-    const removed = await withFirebase((client) =>
-      unlinkSpinEvent(client.db, arg),
-    );
+    const removed = await withFirebase((db) => unlinkSpinEvent(db, arg));
     console.log(
       removed
         ? "SPIN link removed; recent pager queued for rematching."
@@ -76,7 +73,7 @@ switch (command) {
   case "event:delete":
     if (!arg || !/^[A-Za-z0-9_-]+$/.test(arg))
       throw new Error("Usage: bun run event:delete EVENT_ID");
-    await withFirebase(({ db }) => deleteEvent(db, arg));
+    await withFirebase((db) => deleteEvent(db, arg));
     console.log("Pager deleted; its deletion will sync to cached phones.");
     break;
   default:
