@@ -65,33 +65,24 @@ export function createSpinSync(db: Firestore, url: string, cachePath: string) {
     const disconnect = group
       ? watchSpin(group, { recover, notify })
       : undefined;
-    return async () => {
+    return () => {
       disconnect?.();
       abort.abort();
-      await timer.stop();
-      save();
+      return timer.stop();
     };
   }
 
-  function save() {
-    writeJson(cachePath, [...cached.values()]);
-  }
-
   async function run(onChange: () => void) {
-    let failure: unknown;
     try {
       await refresh();
-    } catch (error) {
-      abort.signal.throwIfAborted();
-      failure = error;
+    } finally {
+      // An outage must not hold up matching against the reports already read.
+      writeJson(cachePath, [...cached.values()]);
+      if (changed && !abort.signal.aborted) {
+        await publish();
+        onChange();
+      }
     }
-    // An outage must not hold up matching against the reports already read.
-    save();
-    if (changed) {
-      await publish();
-      onChange();
-    }
-    if (failure) throw failure;
   }
 
   async function refresh() {
