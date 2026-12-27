@@ -14,6 +14,10 @@ export function logError(message: string): void {
   console.error(line("ERROR", message));
 }
 
+export function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 export function createErrorReporter(label: string) {
   let previous: string | null = null;
   let loggedAt = 0;

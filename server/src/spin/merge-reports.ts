@@ -1,4 +1,4 @@
-import { hasSpinReport, publicSpinEvent, spinRevision } from "@/spin/feed";
+import { hasNarrative, publicSpinEvent, spinRevision } from "@/spin/event";
 import type { StoredSpinEvent } from "@/types/spin/cache";
 import type { SpinEvent } from "@shared/events";
 
@@ -15,7 +15,7 @@ export function normalizeReport<T extends SpinEvent>(
       municipality: event.municipality || name,
       description: "",
     };
-  if (!hasSpinReport(event)) return { ...event, description: "" };
+  if (!hasNarrative(event)) return { ...event, description: "" };
   return event;
 }
 
@@ -87,7 +87,7 @@ export function mergePeerReport(
   const report = publicSpinEvent({ ...source, description: local.description });
 
   // Compare narratives separately, against the final municipality.
-  const peerHasText = hasSpinReport(
+  const peerHasText = hasNarrative(
     { ...report, description: peer.description },
     municipalities,
   );

@@ -1,4 +1,10 @@
-import type { GursFeature, GursHouseNumber } from "@/types/spin/gurs";
+import type {
+  GursFeature,
+  GursHouseNumber,
+  GursPlaceLayer,
+  GursPoint,
+  GursQuery,
+} from "@/types/spin/gurs";
 
 export function normalizeAddress(text: string) {
   return text
@@ -16,12 +22,8 @@ function nameFilter(field: string, names: string[]) {
     .join(" OR ");
 }
 
-async function features<T>(
-  layer: string,
-  fields: string,
-  filter: string,
-  signal: AbortSignal,
-) {
+async function features<T>(query: GursQuery) {
+  const { layer, fields, filter, signal } = query;
   const region = layer === "NASLOVI_HS" ? "KN" : "RPE";
   const url = new URL(
     `https://ipi.eprostor.gov.si/wfs-si-gurs-${region.toLowerCase()}/wfs`,
@@ -52,16 +54,16 @@ async function features<T>(
 }
 
 export async function isRegisteredPlace(
-  layer: "NASELJA" | "OBCINE" | "ULICE",
+  layer: GursPlaceLayer,
   names: string[],
   signal: AbortSignal,
 ) {
-  const rows = await features<{ NAZIV: string }>(
+  const rows = await features<{ NAZIV: string }>({
     layer,
-    "NAZIV",
-    nameFilter("NAZIV", names),
+    fields: "NAZIV",
+    filter: nameFilter("NAZIV", names),
     signal,
-  );
+  });
   return rows.some(({ properties }) =>
     names.includes(normalizeAddress(properties.NAZIV)),
   );
@@ -72,19 +74,20 @@ export async function findHouseNumbers(
   number: string,
   suffix: string,
   signal: AbortSignal,
-) {
+): Promise<GursPoint[]> {
   const street = nameFilter("ULICA_NAZIV", names);
   const town = nameFilter("NASELJE_NAZIV", names);
-  const rows = await features<GursHouseNumber>(
-    "NASLOVI_HS",
-    "GEOM,ULICA_NAZIV,NASELJE_NAZIV,OBCINA_NAZIV,HS_STEVILKA,HS_DODATEK",
-    [
+  const rows = await features<GursHouseNumber>({
+    layer: "NASLOVI_HS",
+    fields:
+      "GEOM,ULICA_NAZIV,NASELJE_NAZIV,OBCINA_NAZIV,HS_STEVILKA,HS_DODATEK",
+    filter: [
       `HS_STEVILKA=${number}`,
       suffix ? `HS_DODATEK ILIKE '${suffix}'` : "HS_DODATEK IS NULL",
       `(${street} OR (ULICA_NAZIV IS NULL AND (${town})))`,
     ].join(" AND "),
     signal,
-  );
+  });
   return rows
     .filter(
       ({ properties }) =>

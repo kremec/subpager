@@ -11,9 +11,13 @@ export const storedSpinEvent = z.object({
   reportedAtLocal: z.string().optional(),
   latitude: z.number().optional(),
   longitude: z.number().optional(),
+  // Next detail check in epoch milliseconds. Zero ends scheduled checks.
   nextDetailAt: z.number(),
+  // Hash of the parsed RSS item before merging details or peer corrections.
   rssRevision: z.string().optional(),
+  // Last observation of event fields, including corrections from a peer.
   observedAt: z.number().optional(),
+  // Last narrative update. A newer location can arrive without new text.
   descriptionAt: z.number().optional(),
 }) satisfies z.ZodType<SpinEvent>;
 
@@ -23,6 +27,8 @@ export const storedNotice = z.object({
   id: z.string().regex(/^[1-9]\d*$/),
   expiresAt: z.number(),
 });
+
+export type NoticeResult = "available" | "empty" | "failed";
 
 export interface SpinNotice {
   due: number;

@@ -1,8 +1,9 @@
 import { FieldValue, type Firestore } from "firebase-admin/firestore";
 
-import type { EventJobSchedule } from "@/pager/event-job-schedule";
-import { eventJob, publishSpinMatch } from "@/spin";
-import type { SpinSync } from "@/spin/sync";
+import { retryUpdate, type EventJobSchedule } from "@/pager/event-job-schedule";
+import { newEventJob } from "@/pager/event-job";
+import { publishSpinMatch } from "@/spin/publish";
+import type { SpinCatalog } from "@/types/spin/catalog";
 import {
   EventJobState,
   type EventClaim,
@@ -28,7 +29,11 @@ export async function claimEventJob(
       return;
     }
     if (job.leaseUntil) {
-      const retry = schedule.retry(job, new Error("Worker lease expired"));
+      const { retry } = retryUpdate(
+        job,
+        new Error("Worker lease expired"),
+        now,
+      );
       tx.update(ref, { ...releasedLease, ...retry });
       return;
     }
@@ -49,8 +54,8 @@ export async function claimEventJob(
       ...job,
       ...lease,
       id,
-      ref,
-      pager: event.ref,
+      jobRef: ref,
+      eventRef: event.ref,
       content: event.get("content"),
       receptions: event.get("receptions"),
       location: event.get("location"),
@@ -63,16 +68,16 @@ export async function commitEventJob(
   db: Firestore,
   job: EventClaim,
   result: EventResult,
-  catalog: SpinSync | undefined,
+  catalog: SpinCatalog,
 ) {
-  const { ref, pager } = job;
+  const { jobRef, eventRef } = job;
   await db.runTransaction(async (tx) => {
-    const current = await tx.get(ref);
+    const current = await tx.get(jobRef);
     // Another receiver, a manual edit or a deletion can invalidate the claim.
     if (current.get("claimId") !== job.claimId) return;
 
     if ("retry" in result) {
-      tx.update(ref, { ...releasedLease, ...result.retry });
+      tx.update(jobRef, { ...releasedLease, ...result.retry });
       return;
     }
 
@@ -80,23 +85,23 @@ export async function commitEventJob(
     const expired = expiresAt <= Date.now();
     if ("location" in result) {
       if ((job.location ?? null) !== result.location)
-        tx.update(pager, {
+        tx.update(eventRef, {
           ...result,
           updatedAt: FieldValue.serverTimestamp(),
         });
-      if (expired) tx.delete(ref);
-      else tx.set(ref, eventJob(expiresAt));
+      if (expired) tx.delete(jobRef);
+      else tx.set(jobRef, newEventJob(expiresAt));
       return;
     }
 
     // Release a stale decision without resetting retry history.
-    if (!expired && result.revision !== catalog?.revision) {
-      tx.update(ref, releasedLease);
+    if (!expired && result.revision !== catalog.revision) {
+      tx.update(jobRef, releasedLease);
       return;
     }
 
     const next = await publishSpinMatch(tx, job, result, expiresAt);
-    if (next) tx.set(ref, next);
-    else tx.delete(ref);
+    if (next) tx.set(jobRef, next);
+    else tx.delete(jobRef);
   });
 }

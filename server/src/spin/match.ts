@@ -1,10 +1,14 @@
 import { logInfo } from "@/log";
 import { requestOpenAI } from "@/openai";
-import { hasSpinReport } from "@/spin/feed";
+import { hasNarrative } from "@/spin/event";
 import { geocodeSpinAddress, spinDistanceMetres } from "@/spin/geocode";
 import instructions from "@/spin/instructions.txt" with { type: "text" };
 import type { SpinAddress } from "@/types/spin/address";
-import { spinDecisionSchema, SpinLinkStatus } from "@/types/spin/decision";
+import {
+  spinDecisionSchema,
+  SpinLinkStatus,
+  type SpinDecision,
+} from "@/types/spin/decision";
 import type { SpinPager } from "@/types/spin/pager";
 import type { SpinEvent } from "@shared/events";
 
@@ -24,22 +28,21 @@ export function isSpinCandidate(
   // Always include the existing link for review. Only written reports
   // can explain a follow-up beyond the usual dispatch window.
   if (event.id === currentId) return true;
-  if (hasSpinReport(event) && Date.parse(event.eventAt) <= dispatch)
-    return true;
+  if (hasNarrative(event) && Date.parse(event.eventAt) <= dispatch) return true;
   return withinWindow(event, dispatch);
 }
 
 // A written report without coordinates can stand on its own.
-export function needsSpinAddress(event: SpinEvent) {
-  if (!hasSpinReport(event)) return true;
+export function requiresDistanceCheck(event: SpinEvent) {
+  if (!hasNarrative(event)) return true;
   return event.latitude !== undefined && event.longitude !== undefined;
 }
 
 function conflictsWithAddress(event: SpinEvent, addresses: SpinAddress[]) {
-  if (!addresses.length || !needsSpinAddress(event)) return false;
+  if (!addresses.length || !requiresDistanceCheck(event)) return false;
 
   // A narrative can corroborate an approximate location or staging address.
-  const limit = hasSpinReport(event)
+  const limit = hasNarrative(event)
     ? narrativeDistanceMetres
     : provisionalDistanceMetres;
   return addresses.every(
@@ -61,25 +64,25 @@ async function findCandidates(
   );
 
   const needsLookup = eligible.some(
-    (event) => !declined.has(event.id) && needsSpinAddress(event),
+    (event) => !declined.has(event.id) && requiresDistanceCheck(event),
   );
   const points =
     location && needsLookup ? await geocodeSpinAddress(location) : [];
   // An empty result allows matching. Only a failed lookup defers reports.
-  const deferred = points === null;
+  const lookupFailed = points === null;
   const addresses = points ?? [];
 
   let conflict = false;
   const candidates: SpinEvent[] = [];
   for (const event of eligible) {
-    if (deferred && needsSpinAddress(event)) continue;
+    if (lookupFailed && requiresDistanceCheck(event)) continue;
     if (conflictsWithAddress(event, addresses)) {
       if (event.id === reviewEventId) conflict = true;
       continue;
     }
     candidates.push(event);
   }
-  return { candidates, addresses, conflict, deferred };
+  return { candidates, addresses, conflict, lookupFailed };
 }
 
 function pagerEvidence(
@@ -112,10 +115,36 @@ function incidentEvidence(
   return {
     ...event,
     ...(declined.has(event.id) && { previouslyDeclined: true }),
-    hasNarrative: hasSpinReport(event),
+    hasNarrative: hasNarrative(event),
     minutesFromDispatch: Number(minutes.toFixed(2)),
     ...(addresses.length && { distancesMetres }),
   };
+}
+
+interface ChoiceContext {
+  selectable: SpinEvent[];
+  addresses: SpinAddress[];
+  dispatch: number;
+  reviewEventId?: string;
+  invalid: boolean;
+}
+
+function validateChoice(proposal: SpinDecision, context: ChoiceContext) {
+  const { selectable, addresses, dispatch, reviewEventId, invalid } = context;
+  const chosen = selectable.find((event) => event.id === proposal.incidentId);
+  if (!chosen) return;
+  if (invalid && chosen.id === reviewEventId)
+    throw new Error("Rejected SPIN link cannot be selected again");
+  if (reviewEventId && chosen.id !== reviewEventId && !invalid) return;
+  if (!hasNarrative(chosen) && !withinWindow(chosen, dispatch)) return;
+
+  // A nearby namesake is not enough: the chosen address must fit.
+  if (addresses.length > 1 && requiresDistanceCheck(chosen)) {
+    if (proposal.addressIndex === null) return;
+    const selected = addresses[proposal.addressIndex]!;
+    if (conflictsWithAddress(chosen, [selected])) return;
+  }
+  return chosen;
 }
 
 export async function matchSpinEvent(
@@ -126,21 +155,17 @@ export async function matchSpinEvent(
 ) {
   const receivedAt = pager.receptions.at(-1)!.time;
   const dispatch = Date.parse(receivedAt);
-  const { candidates, addresses, conflict, deferred } = await findCandidates(
-    pager,
-    events,
-    dispatch,
-    declined,
-  );
+  const { candidates, addresses, conflict, lookupFailed } =
+    await findCandidates(pager, events, dispatch, declined);
 
   // A proven distance conflict permits replacement. A missing report doesn't.
   const currentLinkId = conflict ? undefined : pager.reviewEventId;
   if (currentLinkId && !candidates.some((event) => event.id === currentLinkId))
-    return { invalid: false, deferred };
+    return { invalid: false, lookupFailed };
 
   // Previously declined reports are for comparison only.
   const selectable = candidates.filter((event) => !declined.has(event.id));
-  if (!selectable.length) return { invalid: conflict, deferred };
+  if (!selectable.length) return { invalid: conflict, lookupFailed };
 
   const proposal = await requestOpenAI({
     key,
@@ -160,26 +185,15 @@ export async function matchSpinEvent(
   const invalid =
     conflict || proposal.currentLinkStatus === SpinLinkStatus.INVALID;
 
-  function validateChoice() {
-    const chosen = selectable.find((event) => event.id === proposal.incidentId);
-    if (!chosen) return;
-    if (invalid && chosen.id === pager.reviewEventId)
-      throw new Error("Rejected SPIN link cannot be selected again");
-    if (currentLinkId && chosen.id !== currentLinkId && !invalid) return;
-    if (!hasSpinReport(chosen) && !withinWindow(chosen, dispatch)) return;
-
-    // A nearby namesake is not enough: the chosen address must fit.
-    if (addresses.length > 1 && needsSpinAddress(chosen)) {
-      if (proposal.addressIndex === null) return;
-      const selected = addresses[proposal.addressIndex]!;
-      if (conflictsWithAddress(chosen, [selected])) return;
-    }
-    return chosen;
-  }
-
-  const match = validateChoice();
+  const match = validateChoice(proposal, {
+    selectable,
+    addresses,
+    dispatch,
+    reviewEventId: pager.reviewEventId,
+    invalid,
+  });
   logInfo(
     `SPIN evidence for call ${pager.id}: addresses=${addresses.length}; proposed=${JSON.stringify(proposal)}; validated=${JSON.stringify({ incidentId: match?.id ?? null, invalid })}`,
   );
-  return { match, invalid, deferred };
+  return { match, invalid, lookupFailed };
 }

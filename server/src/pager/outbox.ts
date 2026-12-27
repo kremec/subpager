@@ -1,4 +1,3 @@
-import { receptionSchema, type Page, type Reception } from "@/types/pager/page";
 import {
   closeSync,
   fsyncSync,
@@ -12,11 +11,32 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+
 import { FirebaseInputError } from "@/firestore/events";
-import { createErrorReporter, logError } from "@/log";
+import { createErrorReporter, errorMessage, logError } from "@/log";
+import { receptionSchema, type Page, type Reception } from "@/types/pager/page";
+
+function writeSynced(path: string, page: Reception) {
+  const descriptor = openSync(path, "wx", 0o600);
+  try {
+    writeFileSync(descriptor, `${JSON.stringify(page)}\n`);
+    fsyncSync(descriptor);
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
+function syncPath(path: string) {
+  const descriptor = openSync(path, "r");
+  try {
+    fsyncSync(descriptor);
+  } finally {
+    closeSync(descriptor);
+  }
+}
 
 export class Outbox {
-  private report = createErrorReporter("Firestore sync");
+  private reportError = createErrorReporter("Firestore sync");
   private failures = 0;
   private running?: Promise<void>;
   private retry?: ReturnType<typeof setTimeout>;
@@ -27,10 +47,21 @@ export class Outbox {
     private ingest: (page: Reception) => Promise<void>,
   ) {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
-    for (const name of readdirSync(directory)) {
-      if (!name.endsWith(".tmp") || !this.read(name)) continue;
-      this.commit(name.slice(0, -4));
+    this.recoverTemporaryFiles();
+  }
+
+  private recoverTemporaryFiles() {
+    for (const name of readdirSync(this.directory)) {
+      if (!name.endsWith(".tmp") || !this.readOrRetain(name)) continue;
+      syncPath(join(this.directory, name));
+      this.publish(name.slice(0, -4));
     }
+  }
+
+  private publish(name: string) {
+    const path = join(this.directory, name);
+    renameSync(path + ".tmp", path);
+    syncPath(this.directory);
   }
 
   private retain(name: string, message: string) {
@@ -38,21 +69,11 @@ export class Outbox {
     const path = join(this.directory, name);
     const retained = `${path}.${reason}`;
     renameSync(path, retained);
-    this.sync();
+    syncPath(this.directory);
     logError(`Outbox reception retained: ${retained} (${message})`);
   }
 
-  private sync(path = this.directory, page?: Reception) {
-    const descriptor = openSync(path, page ? "wx" : "r", 0o600);
-    try {
-      if (page) writeFileSync(descriptor, `${JSON.stringify(page)}\n`);
-      fsyncSync(descriptor);
-    } finally {
-      closeSync(descriptor);
-    }
-  }
-
-  private read(name: string) {
+  private readOrRetain(name: string) {
     const json = readFileSync(join(this.directory, name), "utf8");
     try {
       return receptionSchema.parse(JSON.parse(json));
@@ -64,39 +85,33 @@ export class Outbox {
     }
   }
 
-  // Recovery and new receptions use the same durable rename.
-  private commit(name: string, page?: Reception) {
-    const path = join(this.directory, name);
-    this.sync(path + ".tmp", page);
-    renameSync(path + ".tmp", path);
-    this.sync();
-  }
-
   save(page: Page, sourceId: string) {
     const time = String(Date.parse(page.receivedAt)).padStart(16, "0");
-    this.commit(`${time}-${sourceId}.json`, { ...page, sourceId });
+    const name = `${time}-${sourceId}.json`;
+    writeSynced(join(this.directory, name + ".tmp"), { ...page, sourceId });
+    this.publish(name);
     this.upload();
   }
 
   upload() {
     if (this.stopped || this.retry || this.running) return;
-    // Register the upload before checking for work, even at an empty startup.
+    // Defer drain so an empty outbox can't clear this.running before we set it.
     this.running = Promise.resolve().then(() => this.drain());
   }
 
   private async uploadFile(name: string) {
-    const reception = this.read(name);
+    const reception = this.readOrRetain(name);
     if (!reception) return;
     try {
       await this.ingest(reception);
       rmSync(join(this.directory, name));
-      this.sync();
+      syncPath(this.directory);
     } catch (error) {
       if (!(error instanceof FirebaseInputError)) throw error;
       this.retain(name, error.message);
     }
     this.failures = 0;
-    this.report(null);
+    this.reportError(null);
   }
 
   private async drain() {
@@ -113,7 +128,7 @@ export class Outbox {
       }
     } catch (error) {
       if (this.stopped) return;
-      this.report(error instanceof Error ? error.message : String(error));
+      this.reportError(errorMessage(error));
       const delay = Math.min(300_000, 15_000 * 2 ** this.failures++);
       this.retry = setTimeout(() => {
         this.retry = undefined;

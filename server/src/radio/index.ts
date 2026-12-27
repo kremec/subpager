@@ -1,6 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 
-import { createErrorReporter, logInfo } from "@/log";
+import { createErrorReporter, errorMessage, logInfo } from "@/log";
 import { ClipRecorder } from "@/radio/clip";
 import { runDecoderSession } from "@/radio/decoder-session";
 import { RadioStatus, type RadioState } from "@/types/radio/radio-state";
@@ -9,7 +9,7 @@ import type { ReceiverOptions } from "@/types/radio/receiver-options";
 export class RadioReceiver {
   private shutdown = new AbortController();
   private running?: Promise<void>;
-  private report = createErrorReporter("Receiver");
+  private reportError = createErrorReporter("Receiver");
   private diagnostic = createErrorReporter("Radio diagnostic");
   private clips?: ClipRecorder;
   private state: RadioState = {
@@ -48,7 +48,7 @@ export class RadioReceiver {
       this.state.error = null;
       this.state.lastAudioAt = null;
       try {
-        await runDecoderSession(this.options, signal, {
+        await runDecoderSession(this.options.radio, signal, {
           diagnostic: this.diagnostic,
           onReady: () => {
             this.state.state = RadioStatus.RUNNING;
@@ -74,8 +74,8 @@ export class RadioReceiver {
 
   private async waitForRestart(error: unknown) {
     this.state.state = RadioStatus.RESTARTING;
-    this.state.error = error instanceof Error ? error.message : String(error);
-    this.report(this.state.error);
+    this.state.error = errorMessage(error);
+    this.reportError(this.state.error);
 
     this.state.restartCount++;
     const retryMs = Math.min(30_000, 1000 * 2 ** this.state.restartCount);
@@ -88,7 +88,7 @@ export class RadioReceiver {
     this.state.lastAudioAt = new Date().toISOString();
     if (firstAudio) {
       this.state.restartCount = 0;
-      this.report(null);
+      this.reportError(null);
       logInfo(`Receiver PCM resumed: ${this.state.lastAudioAt}`);
     }
     this.clips?.push(pcm, this.state.lastAudioAt);

@@ -3,31 +3,43 @@ import {
   type PushNotification,
 } from "@/types/notifications/push-notification";
 import type { PushSession } from "@/types/notifications/push-session";
-import {
-  NotificationBatch,
-  type EventTarget,
-} from "@/types/pager/event-target";
+import { SessionPosition, type EventChange } from "@/types/pager/event-change";
 import type { PagerReception } from "@shared/events";
 import { regionOf } from "@shared/event-filters";
 
-const notificationBatchMs = 3 * 60_000;
+const sessionWindowMs = 3 * 60_000;
 export const notificationTtlMs = 5 * 60_000;
 
-// Classify against the fixed three-minute windows in reception order.
-export function notificationBatch(
+// Each paging session starts at its first reception. Later calls never extend it.
+export function sessionPosition(
   receptions: PagerReception[],
   receivedAt: number,
-): NotificationBatch {
+): SessionPosition {
   let start = -Infinity;
   for (const { time } of receptions) {
     const at = Date.parse(time);
-    if (at > receivedAt) return NotificationBatch.EARLIER;
-    if (at - start <= notificationBatchMs) continue;
+    if (at > receivedAt) return SessionPosition.EARLIER;
+    if (at - start <= sessionWindowMs) continue;
     start = at;
-    if (receivedAt - start <= notificationBatchMs)
-      return NotificationBatch.EXISTING;
+    if (receivedAt - start <= sessionWindowMs) return SessionPosition.EXISTING;
   }
-  return NotificationBatch.NEW;
+  return SessionPosition.NEW;
+}
+
+function sessionRows(change: EventChange, start: number) {
+  const end = start + sessionWindowMs;
+  const firstByRic = new Map<number, PagerReception>();
+  for (const row of change.receptions) {
+    const time = Date.parse(row.time);
+    if (time < start || time > end) continue;
+    if (firstByRic.has(row.ric)) {
+      // Suppress the alert only if the incoming RIC repeats in this session.
+      if (row.ric === change.reception.ric) return;
+      continue;
+    }
+    firstByRic.set(row.ric, row);
+  }
+  return [...firstByRic.values()];
 }
 
 const receivedAtFormatter = new Intl.DateTimeFormat("en-GB", {
@@ -44,46 +56,37 @@ function notificationTitle(reception: PagerReception) {
 }
 
 export function pagerNotification(
-  target: EventTarget,
+  change: EventChange,
   sourceId: string,
   now: number,
   previous?: PushSession,
 ) {
-  const { batch, receptions, reception, receivedTime: time } = target;
-  if (!previous && batch !== NotificationBatch.NEW) return;
-  const fresh = !previous || time > previous.start + notificationBatchMs;
-  const start = fresh ? time : Math.min(time, previous.start);
+  const { receptions, reception, receivedTime } = change;
+  if (!previous && change.sessionPosition !== SessionPosition.NEW) return;
+
+  const startsSession =
+    !previous || receivedTime > previous.start + sessionWindowMs;
+  const start = startsSession
+    ? receivedTime
+    : Math.min(receivedTime, previous.start);
   const expiresAt = start + notificationTtlMs;
   if (expiresAt <= now) return;
 
-  let rows = [reception];
-  if (!fresh) {
-    // A late unit must not push the latest call outside the batch.
-    const end = start + notificationBatchMs;
-    if (
-      time < previous.start &&
-      (batch !== NotificationBatch.EARLIER ||
-        Date.parse(receptions.at(-1)!.time) > end)
-    )
-      return;
-
-    // Keep the first call for each unit, and suppress repeat calls.
-    const units = new Map<number, PagerReception>();
-    for (const row of receptions) {
-      const at = Date.parse(row.time);
-      if (at < start || at > end) continue;
-      if (!units.has(row.ric)) units.set(row.ric, row);
-      else if (row.ric === reception.ric) return;
-    }
-    rows = [...units.values()];
+  // A late unit can move the start back only if the latest call still fits.
+  if (previous && start < previous.start) {
+    if (change.sessionPosition !== SessionPosition.EARLIER) return;
+    if (Date.parse(receptions.at(-1)!.time) > start + sessionWindowMs) return;
   }
+
+  const rows = startsSession ? [reception] : sessionRows(change, start);
+  if (!rows) return;
   return {
     kind: PushKind.PAGER,
-    eventId: target.event.id,
+    eventId: change.eventId,
     region: regionOf(reception),
-    body: target.content,
+    body: change.content,
     session: {
-      id: fresh ? sourceId : previous.id,
+      id: startsSession ? sourceId : previous.id,
       start,
       title: rows.map(notificationTitle).join("\n"),
       rowRegions: rows.map(regionOf),

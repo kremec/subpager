@@ -6,7 +6,7 @@ import {
 import type { PagerReception } from "@shared/events";
 import { isDeepStrictEqual } from "node:util";
 import { unitDetails, type RicUnit } from "@/types/pager/ric-unit";
-import { orphanedSpinEvent } from "@/spin";
+import { orphanedSpinEvent } from "@/spin/publish";
 
 export async function deleteEvent(db: Firestore, eventId: string) {
   await db.runTransaction(async (transaction) => {

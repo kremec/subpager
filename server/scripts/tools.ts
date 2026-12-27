@@ -3,7 +3,7 @@ import { initConfig, loadConfig } from "@/config";
 import type { Firestore } from "firebase-admin/firestore";
 import { openFirestore } from "@/firestore";
 import { deleteEvent, syncRicUnits } from "@scripts/admin";
-import { unlinkSpinEvent } from "@/spin";
+import { unlinkSpinEvent } from "@/spin/publish";
 
 async function withFirebase<T>(run: (db: Firestore) => Promise<T>) {
   const db = await openFirestore((await loadConfig()).firebase);

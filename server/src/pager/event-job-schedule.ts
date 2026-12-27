@@ -1,9 +1,9 @@
 import { GrpcStatus } from "firebase-admin/firestore";
 
 import { OpenAIError } from "@/openai";
-import { SPIN_MATCHING_HORIZON } from "@/spin";
-import { isSpinCandidate } from "@/spin/match";
-import type { SpinSync } from "@/spin/sync";
+import { errorMessage } from "@/log";
+import { hasNewReports } from "@/spin/review";
+import type { SpinCatalog } from "@/types/spin/catalog";
 import {
   EventJobState,
   type EventJob,
@@ -17,7 +17,7 @@ export class EventJobSchedule {
   private contestedUntil = new Map<string, number>();
 
   constructor(
-    private catalog: SpinSync | undefined,
+    private catalog: SpinCatalog,
     private hasApiKey: boolean,
   ) {}
 
@@ -59,21 +59,11 @@ export class EventJobSchedule {
     if (!this.hasApiKey) return false;
     if (job.state === EventJobState.LOCATION) return true;
 
-    const catalog = this.catalog;
-    if (!catalog) return false;
-    if (
-      job.state === EventJobState.WAITING &&
-      job.checkedRevision === catalog.revision
-    )
-      return false;
+    return hasNewReports(job, this.catalog);
+  }
 
-    const checked = new Set(job.checkedReports);
-    const dispatch = job.expiresAt - SPIN_MATCHING_HORIZON;
-    return catalog.reports.some(
-      ({ event, hash }) =>
-        !checked.has(hash) &&
-        isSpinCandidate(event, dispatch, job.reviewEventId),
-    );
+  pauseApi(until: number) {
+    this.apiPausedUntil = until;
   }
 
   deferClaim(id: string, error: unknown, until: number) {
@@ -82,35 +72,41 @@ export class EventJobSchedule {
       this.contestedUntil.set(id, until);
     else this.storagePausedUntil = until;
   }
+}
 
-  retry(job: EventJob, error: unknown) {
-    const status = error instanceof OpenAIError ? error.status : undefined;
-    const blocked = status === 401 || status === 403 || status === 429;
-    const failures = blocked ? job.failures : job.failures + 1;
-    const active = blocked || (status !== 400 && failures < 5);
-    const lastError = error instanceof Error ? error.message : String(error);
+// A transaction may evaluate this policy more than once. Only the worker
+// handling an actual API response can pause other jobs.
+export function retryUpdate(job: EventJob, error: unknown, now: number) {
+  const status = error instanceof OpenAIError ? error.status : undefined;
+  const pauseApi = status === 401 || status === 403 || status === 429;
+  const failures = pauseApi ? job.failures : job.failures + 1;
+  const active = pauseApi || (status !== 400 && failures < 5);
+  const lastError = errorMessage(error);
 
-    // A bad extraction must not permanently prevent matching the original text.
-    if (!active && job.state === EventJobState.LOCATION)
-      return {
+  // Failed extraction still allows matching against the original text.
+  if (!active && job.state === EventJobState.LOCATION) {
+    return {
+      pauseApi,
+      retry: {
         lastError,
         state: EventJobState.WAITING,
         failures: 0,
-        nextAttempt: Date.now(),
-      };
+        nextAttempt: now,
+      },
+    };
+  }
 
-    const delay = blocked
-      ? 3_600_000
-      : Math.min(300_000, 15_000 * 2 ** (failures - 1));
-    const nextAttempt = Date.now() + delay;
-    if (blocked) this.apiPausedUntil = nextAttempt;
-
-    return {
+  const delay = pauseApi
+    ? 3_600_000
+    : Math.min(300_000, 15_000 * 2 ** (failures - 1));
+  return {
+    pauseApi,
+    retry: {
       lastError,
       active,
       failures,
       state: active ? job.state : EventJobState.FAILED,
-      nextAttempt,
-    };
-  }
+      nextAttempt: now + delay,
+    },
+  };
 }

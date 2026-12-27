@@ -1,29 +1,7 @@
-import { isObject } from "@/validation";
-import { createHash } from "node:crypto";
 import { XMLParser, XMLValidator } from "fast-xml-parser";
+
+import { isObject } from "@/validation";
 import type { SpinEvent } from "@shared/events";
-
-export function spinRevision(value: unknown): string {
-  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
-}
-
-export function publicSpinEvent(event: SpinEvent): SpinEvent {
-  return {
-    id: event.id,
-    title: event.title,
-    description: hasSpinReport(event) ? event.description : "",
-    eventAt: event.eventAt,
-    ...(event.category !== undefined ? { category: event.category } : {}),
-    ...(event.municipality !== undefined
-      ? { municipality: event.municipality }
-      : {}),
-    ...(event.reportedAtLocal !== undefined
-      ? { reportedAtLocal: event.reportedAtLocal }
-      : {}),
-    ...(event.latitude !== undefined ? { latitude: event.latitude } : {}),
-    ...(event.longitude !== undefined ? { longitude: event.longitude } : {}),
-  };
-}
 
 function record(value: unknown): Record<string, unknown> {
   if (!isObject(value)) {
@@ -137,18 +115,6 @@ export function parseSpinDetail(payload: unknown): Partial<SpinEvent> {
     event[target] = coordinate;
   }
   return event;
-}
-
-export function hasSpinReport(
-  event: SpinEvent,
-  municipalities?: ReadonlySet<string>,
-): boolean {
-  const description = event.description.trim();
-  return (
-    description !== "" &&
-    description.toLowerCase() !== event.municipality?.trim().toLowerCase() &&
-    !municipalities?.has(description.toLowerCase())
-  );
 }
 
 // SPIN's local times use the later occurrence when the autumn hour repeats.

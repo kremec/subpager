@@ -64,7 +64,7 @@ export class ClipRecorder {
     this.active ??= this.startClip();
     const { wav, bytes, calls } = this.active;
     calls.push(call);
-    // Extend the current clip only as far as the latest call's post-roll.
+    // wav.length follows the buffer resize. Each call extends the post-roll.
     wav.buffer.resize(
       Math.min(bytes + this.postBytes, wav.buffer.maxByteLength),
     );
@@ -108,9 +108,7 @@ export class ClipRecorder {
     }
     writeWavHeader(clip.wav, clip.bytes - headerBytes);
 
-    const { frequencyHz, device, gain, ppm, rtlFmPath, multimonPath, clips } =
-      this.options;
-    const radio = { frequencyHz, device, gain, ppm, rtlFmPath, multimonPath };
+    const { radio, clips } = this.options;
     const { directory } = clips;
     this.queued++;
     this.queue = this.queue

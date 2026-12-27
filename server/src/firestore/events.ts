@@ -7,18 +7,15 @@ import {
 } from "firebase-admin/firestore";
 
 import {
-  notificationBatch,
   notificationTtlMs,
   pagerNotification,
+  sessionPosition,
 } from "@/notifications/pager-notification";
-import { pageMatcher, type PageMatcher } from "@/pager/group";
-import { eventJob, SPIN_MATCHING_HORIZON } from "@/spin";
+import { matchingDeadline, newEventJob } from "@/pager/event-job";
+import { pageMatcher, type PageMatcher } from "@/pager/page-matcher";
 import type { PushSession } from "@/types/notifications/push-session";
+import { SessionPosition, type EventChange } from "@/types/pager/event-change";
 import { EventJobState } from "@/types/pager/event-job";
-import {
-  NotificationBatch,
-  type EventTarget,
-} from "@/types/pager/event-target";
 import { PageType, type PagerEvent, type Reception } from "@/types/pager/page";
 import { unitDetails } from "@/types/pager/ric-unit";
 import type { PagerReception } from "@shared/events";
@@ -29,11 +26,6 @@ interface EventDocuments {
   event: DocumentSnapshot;
   unit: DocumentSnapshot;
   dayIndex: DocumentReference;
-}
-
-interface EventChange extends EventTarget {
-  event: DocumentSnapshot;
-  dayIndex: DocumentReference;
   key: string;
 }
 
@@ -42,7 +34,7 @@ export async function ingest(db: Firestore, page: Reception) {
 
   const now = Date.now();
   const matcher = pageMatcher(page);
-  const fresh = matcher.receivedTime + notificationTtlMs > now;
+  const canNotify = matcher.receivedTime + notificationTtlMs > now;
 
   return db.runTransaction(async (tx) => {
     const target = await findTarget(db, tx, page, matcher);
@@ -53,15 +45,15 @@ export async function ingest(db: Firestore, page: Reception) {
     const jobRef = db.collection("eventJobs").doc(event.id);
     const sessionRef = db.collection("pushSessions").doc(event.id);
     const [job, session] = event.exists
-      ? await tx.getAll(jobRef, ...(fresh ? [sessionRef] : []))
+      ? await tx.getAll(jobRef, ...(canNotify ? [sessionRef] : []))
       : [];
 
-    const change = addReception(target, page, matcher);
-    saveEvent(tx, change, page);
-    updateMatchingJob(tx, change, jobRef, job);
+    const change = buildEventChange(target, page, matcher);
+    saveEvent(tx, target, change, page);
+    updateMatchingJob(tx, event, change, jobRef, job);
 
     // A transaction can retry. Only the caller sends the committed alert.
-    if (!fresh) return;
+    if (!canNotify) return;
     const previous = session?.data() as PushSession | undefined;
     const alert = pagerNotification(change, page.sourceId, now, previous);
     if (alert) tx.set(sessionRef, alert.session);
@@ -69,6 +61,8 @@ export async function ingest(db: Firestore, page: Reception) {
   });
 }
 
+// Choose an existing event or the incoming source ID for a new one.
+// Replays and echoes need no writes, even when a transaction retries.
 async function findTarget(
   db: Firestore,
   tx: Transaction,
@@ -117,29 +111,32 @@ async function findTarget(
       a.firstTime.localeCompare(b.firstTime) ||
       a.event.id.localeCompare(b.event.id),
   );
-  return { event: matches[0]?.event ?? source, unit, dayIndex: index.ref };
+  return {
+    event: matches[0]?.event ?? source,
+    unit,
+    dayIndex: index.ref,
+    key: matcher.key,
+  };
 }
 
-function addReception(
+function buildEventChange(
   target: EventDocuments,
   page: Reception,
   matcher: PageMatcher,
 ): EventChange {
-  const { event, unit, dayIndex } = target;
+  const { event, unit } = target;
   const previous: PagerReception[] = event.get("receptions") ?? [];
-  const { receivedTime, key } = matcher;
+  const { receivedTime } = matcher;
   const reception = {
     ric: page.ric,
     time: new Date(receivedTime).toISOString(),
     ...unitDetails.safeParse(unit.data()).data,
   };
   return {
-    event,
-    dayIndex,
-    key,
+    eventId: event.id,
     content: event.get("content") ?? matcher.content,
     receivedTime,
-    batch: notificationBatch(previous, receivedTime),
+    sessionPosition: sessionPosition(previous, receivedTime),
     reception,
     receptions: [...previous, reception].sort((a, b) =>
       a.time.localeCompare(b.time),
@@ -147,8 +144,14 @@ function addReception(
   };
 }
 
-function saveEvent(tx: Transaction, change: EventChange, page: Reception) {
-  const { event, dayIndex, key, content, receptions } = change;
+function saveEvent(
+  tx: Transaction,
+  target: EventDocuments,
+  change: EventChange,
+  page: Reception,
+) {
+  const { event, dayIndex, key } = target;
+  const { content, receptions } = change;
   const update = { receptions, updatedAt: FieldValue.serverTimestamp() };
   if (event.exists) {
     tx.update(event.ref, update);
@@ -170,17 +173,17 @@ function saveEvent(tx: Transaction, change: EventChange, page: Reception) {
 
 function updateMatchingJob(
   tx: Transaction,
+  event: DocumentSnapshot,
   change: EventChange,
   jobRef: DocumentReference,
   job: DocumentSnapshot | undefined,
 ) {
-  const { event, receivedTime, content, batch } = change;
-  const expiresAt = receivedTime + SPIN_MATCHING_HORIZON;
-  const newSession = batch === NotificationBatch.NEW;
+  const expiresAt = matchingDeadline(change.receivedTime);
+  const startsSession = change.sessionPosition === SessionPosition.NEW;
   const locating = job?.get("state") === EventJobState.LOCATION;
-  if (content && newSession && !locating) {
+  if (change.content && startsSession && !locating) {
     const state = event.exists ? EventJobState.WAITING : EventJobState.LOCATION;
-    tx.set(jobRef, eventJob(expiresAt, event.get("spinEvent.id"), state));
+    tx.set(jobRef, newEventJob(expiresAt, event.get("spinEvent.id"), state));
     return;
   }
 

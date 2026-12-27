@@ -31,7 +31,7 @@ interface SessionHandlers {
   diagnostic: (message: string) => void;
 }
 
-// One decoder and tuner pair. The receiver decides whether to restart them.
+// Runs until shutdown or failure. Both abort the session and reject after cleanup.
 export async function runDecoderSession(
   radio: RadioConfig,
   shutdown: AbortSignal,

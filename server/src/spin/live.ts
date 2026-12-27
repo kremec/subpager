@@ -140,6 +140,7 @@ function subscribe(
     phase = HubPhase.READY;
     report(null);
     logInfo(`SPIN live subscribed to public group ${groupId}`);
+    // Catch up on reports that arrived while the socket was disconnected.
     sync.recover();
   }
 

@@ -5,8 +5,8 @@ import {
   type Transaction,
 } from "firebase-admin/firestore";
 
-import type { FirestoreUsers } from "@/firestore/users";
-import { createErrorReporter } from "@/log";
+import { createErrorReporter, errorMessage } from "@/log";
+import type { PushSender } from "@/notifications/push-sender";
 import { PushKind } from "@/types/notifications/push-notification";
 import { RadioStatus, type RadioState } from "@/types/radio/radio-state";
 
@@ -33,11 +33,11 @@ const alerts = {
 export class ReceptionMonitor {
   private timer?: ReturnType<typeof setInterval>;
   private running?: Promise<void>;
-  private report = createErrorReporter("Reception monitoring");
+  private reportError = createErrorReporter("Reception monitoring");
 
   constructor(
     private db: Firestore,
-    private users: FirestoreUsers,
+    private pushes: PushSender,
     private receiverId: string,
   ) {}
 
@@ -57,16 +57,16 @@ export class ReceptionMonitor {
   private async runCheck(getStatus: () => RadioState | undefined) {
     try {
       await this.check(getStatus());
-      this.report(null);
+      this.reportError(null);
     } catch (error) {
-      this.report(error instanceof Error ? error.message : String(error));
+      this.reportError(errorMessage(error));
     } finally {
       this.running = undefined;
     }
   }
 
   private async check(radio?: RadioState) {
-    const { db, users, receiverId } = this;
+    const { db, pushes, receiverId } = this;
     const now = Date.now();
     const health = db.collection("receiverHealth");
     const cutoff = Timestamp.fromMillis(now - OFFLINE_AFTER_MS);
@@ -79,7 +79,7 @@ export class ReceptionMonitor {
         if (alert) pending.set(receiverId, alert);
       }
 
-      if (!users.hasMaintainers) return pending;
+      if (!pushes.roster.hasMaintainers) return pending;
       for (const peer of stale.docs) {
         if (radio && peer.id === receiverId) continue;
         if (peer.get("notified") === "offline") continue;
@@ -91,7 +91,7 @@ export class ReceptionMonitor {
     });
     for (const [id, cause] of notifications) {
       const { title, body } = alerts[cause];
-      users.send({
+      pushes.send({
         kind: PushKind.DOWNTIME,
         title: `${title}: ${id}`,
         body,
@@ -113,7 +113,7 @@ export class ReceptionMonitor {
       now - Date.parse(radio.lastAudioAt) < AUDIO_STALE_MS;
 
     // Keep an outstanding outage until we can deliver its recovery alert.
-    if (notified && (!healthy || !this.users.isConnected)) {
+    if (notified && (!healthy || !this.pushes.roster.isConnected)) {
       tx.update(ref, { lastSeen });
       return;
     }
@@ -125,7 +125,8 @@ export class ReceptionMonitor {
 
     const outageSince: number = previous.get("outageSince") ?? now;
     const notify =
-      now - outageSince >= AUDIO_ALERT_AFTER_MS && this.users.hasMaintainers;
+      now - outageSince >= AUDIO_ALERT_AFTER_MS &&
+      this.pushes.roster.hasMaintainers;
     tx.set(ref, {
       lastSeen,
       outageSince,

@@ -1,30 +1,56 @@
-import { createErrorReporter } from "@/log";
+import { createErrorReporter, errorMessage } from "@/log";
 import {
   findHouseNumbers,
   isRegisteredPlace,
   normalizeAddress,
 } from "@/spin/gurs";
 import type { SpinAddress } from "@/types/spin/address";
+import type { GursPoint } from "@/types/spin/gurs";
 import type { SpinEvent } from "@shared/events";
 
 const cache = new Map<string, SpinAddress[]>();
-const report = createErrorReporter("GURS address lookup");
+const reportError = createErrorReporter("GURS address lookup");
+const addressPattern =
+  /(?:^|, *)(?<source>(?<name>[a-z0-9. -]+?) \/?(?<number>\d{1,4})(?<suffix>[a-z]| [a-z](?=,|$))?)(?=,|$| (?<note>[a-z. ()-]+)$)/;
 
-function parseAddress(text: string) {
-  const match =
-    /(?:^|, *)(([a-z0-9. -]+?) \/?(\d{1,4})([a-z]| [a-z](?=,|$))?)(?=,|$| ([a-z. ()-]+)$)/.exec(
-      text,
-    );
-  if (!match) return;
-  const [, source, rawName, number, rawSuffix, note] = match;
+interface ParsedAddress {
+  text: string;
+  source: string;
+  fullName: string;
+  names: string[];
+  number: string;
+  suffix: string;
+}
+
+function parseAddress(text: string): ParsedAddress | undefined {
+  const { source, name, number, suffix, note } =
+    addressPattern.exec(text)?.groups ?? {};
+  if (!source || !name || !number) return;
   // Don't mistake a house suffix or distance for a note. "v" means "in".
   if (note && !note.startsWith("v ") && /^(?:[a-z]|km)\b/.test(note)) return;
 
-  const fullName = rawName!.trim();
-  const suffix = rawSuffix?.trim() ?? "";
+  const fullName = name.trim();
   const words = fullName.split(" ").slice(-5);
   const names = words.map((_, i) => words.slice(i).join(" "));
-  return { source: source!, fullName, names, number: number!, suffix };
+  return {
+    text,
+    source,
+    fullName,
+    names,
+    number,
+    suffix: suffix?.trim() ?? "",
+  };
+}
+
+// For "Lidl Nova vas 12, Krško", try "Lidl Nova vas", "Nova vas", then
+// "vas". If "Nova vas" matches, keep "Lidl" and "Krško" as town clues.
+function chooseStreet(names: string[], points: GursPoint[]) {
+  for (const name of names) {
+    const matches = points.filter(
+      ({ street }) => normalizeAddress(street) === name,
+    );
+    if (name && matches.length) return { name, points: matches };
+  }
 }
 
 // A landmark and town often share one clause ("LIDL KRANJ").
@@ -56,56 +82,61 @@ async function hasConflictingPlace(
   return conflicts.some(Boolean);
 }
 
-async function lookup(
-  text: string,
+async function resolveTown(
+  address: ParsedAddress,
+  street: { name: string; points: GursPoint[] },
   signal: AbortSignal,
-): Promise<SpinAddress[]> {
-  const address = parseAddress(text);
-  if (!address) return [];
-  const { source, fullName, names, number, suffix } = address;
-  const points = await findHouseNumbers(names, number, suffix, signal);
-
-  // Prefer "Nova vas" over "Vas", then use a stated town to disambiguate.
-  const name = names.find((candidate) =>
-    points.some(({ street }) => normalizeAddress(street) === candidate),
-  );
-  if (!name) return [];
-  const exact = points.filter(
-    ({ street }) => normalizeAddress(street) === name,
-  );
-
-  const prefix = fullName.slice(0, -name.length).trim();
+) {
+  const { text, source, fullName } = address;
+  const prefix = fullName.slice(0, -street.name.length).trim();
   const context = text
     .replace(source, prefix)
     .split(/[,()]/)
     .map((part) => part.trim())
     .filter(Boolean);
   const surroundingText = " " + context.join(" ") + " ";
-  const local = exact.filter(({ town, municipality }) =>
+  const local = street.points.filter(({ town, municipality }) =>
     [town, municipality].some((place) =>
       surroundingText.includes(" " + normalizeAddress(place) + " "),
     ),
   );
 
-  if (!local.length && context.length) {
-    const longerName = prefix ? fullName : undefined;
-    if (await hasConflictingPlace(context, longerName, signal)) return [];
-  }
-  const candidates = local.length ? local : exact;
-  return candidates.map(
-    ({ street, town, municipality, latitude, longitude }) => {
-      if (!Number.isFinite(latitude) || !Number.isFinite(longitude))
-        throw new Error("Missing GURS coordinates");
-      const places = [...new Set([town, municipality])].filter(
-        (place) => place !== street,
-      );
-      return {
-        address: [street + " " + number + suffix, ...places].join(", "),
-        latitude,
-        longitude,
-      };
-    },
+  if (local.length) return local;
+  if (!context.length) return street.points;
+
+  const longerName = prefix ? fullName : undefined;
+  if (await hasConflictingPlace(context, longerName, signal)) return [];
+  return street.points;
+}
+
+function formatAddress(point: GursPoint, houseNumber: string): SpinAddress {
+  const { street, town, municipality, latitude, longitude } = point;
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude))
+    throw new Error("Missing GURS coordinates");
+  const places = [...new Set([town, municipality])].filter(
+    (place) => place !== street,
   );
+  return {
+    address: [street + " " + houseNumber, ...places].join(", "),
+    latitude,
+    longitude,
+  };
+}
+
+async function lookup(
+  text: string,
+  signal: AbortSignal,
+): Promise<SpinAddress[]> {
+  const address = parseAddress(text);
+  if (!address) return [];
+
+  const { names, number, suffix } = address;
+  const points = await findHouseNumbers(names, number, suffix, signal);
+  const street = chooseStreet(names, points);
+  if (!street) return [];
+
+  const candidates = await resolveTown(address, street, signal);
+  return candidates.map((point) => formatAddress(point, number + suffix));
 }
 
 export async function geocodeSpinAddress(
@@ -118,10 +149,10 @@ export async function geocodeSpinAddress(
     const result = await lookup(text, AbortSignal.timeout(10_000));
     if (cache.size >= 200) cache.delete(cache.keys().next().value!);
     cache.set(text, result);
-    report(null);
+    reportError(null);
     return result;
   } catch (error) {
-    report(error instanceof Error ? error.message : String(error));
+    reportError(errorMessage(error));
     return null;
   }
 }
