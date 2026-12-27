@@ -209,7 +209,11 @@ export class SpinSync {
       description: fields.description ?? "",
     };
     const description = this.normalize(event);
-    event.description ||= previous?.description ?? "";
+    // A detail can identify a municipality the RSS catalog didn't know.
+    if (!description && previous?.description) {
+      event.description = previous.description;
+      if (!this.normalize(event)) delete event.descriptionAt;
+    }
     const now = Date.now();
     this.archived.set(id, {
       ...event,
@@ -328,12 +332,21 @@ export class SpinSync {
       const updatedAt = doc.updateTime.toMillis();
       const newer = updatedAt > (event.observedAt ?? 0);
       const peer = { ...current };
-      const published = this.normalize(peer);
-      const report = publicSpinEvent(newer ? peer : { ...peer, ...event });
+      this.normalize(peer);
+      const report = publicSpinEvent({
+        ...peer,
+        ...(!newer && event),
+        description: event.description,
+      });
+      // Validate both texts against the final municipality before comparing ages.
+      const published = this.normalize({
+        ...report,
+        description: peer.description,
+      });
       const usePublished =
         published &&
-        (!event.description || updatedAt > (event.descriptionAt ?? 0));
-      report.description = usePublished ? published : event.description;
+        (!report.description || updatedAt > (event.descriptionAt ?? 0));
+      if (usePublished) report.description = published;
       // Preserve cache scheduling, but don't mix stale coordinates into a newer report.
       this.archived.set(doc.id, {
         ...report,
