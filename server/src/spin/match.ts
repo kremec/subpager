@@ -1,5 +1,13 @@
 import { spinDecisionSchema, SpinLinkStatus } from "@/types/spin/decision";
-import type { SpinPager } from "@/types/spin/pager";
+import {
+  EventJobState,
+  type EventJob,
+  type EventClaim,
+  type SpinMatch,
+} from "@/types/pager/event-job";
+import { SPIN_MATCHING_HORIZON } from "@/spin";
+import type { SpinReport } from "@/types/spin/catalog";
+import type { SpinSync } from "@/spin/sync";
 import type { SpinEvent } from "@shared/events";
 import { requestOpenAI } from "@/openai";
 import { logInfo } from "@/log";
@@ -16,7 +24,7 @@ function withinWindow(event: SpinEvent, dispatch: number) {
 }
 
 // Always retain the current link for review, even outside the provisional window.
-export function isSpinCandidate(
+function isSpinCandidate(
   event: SpinEvent,
   dispatch: number,
   currentId?: string,
@@ -29,29 +37,74 @@ export function isSpinCandidate(
 }
 
 // Only written reports can stand on their own without coordinates.
-export function needsSpinAddress(event: SpinEvent) {
+function needsSpinAddress(event: SpinEvent) {
   return (
     !hasSpinReport(event) ||
     (event.latitude !== undefined && event.longitude !== undefined)
   );
 }
 
+export function hasNewReports(job: EventJob, catalog: SpinSync) {
+  if (
+    job.state === EventJobState.WAITING &&
+    job.checkedRevision === catalog.revision
+  )
+    return false;
+  const checked = new Set(job.checkedReports);
+  const dispatch = job.expiresAt - SPIN_MATCHING_HORIZON;
+  return catalog.reports.some(
+    ({ event, hash }) =>
+      !checked.has(hash) && isSpinCandidate(event, dispatch, job.reviewEventId),
+  );
+}
+
 export async function matchSpinEvent(
-  pager: SpinPager,
-  events: SpinEvent[],
+  pager: EventClaim,
+  catalog: SpinSync,
   key: string,
-  declined: ReadonlySet<string>,
+): Promise<SpinMatch> {
+  const { reports, revision } = catalog;
+  const checked = new Set(pager.checkedReports);
+  const decision = await decide(pager, reports, checked, key);
+  // Don't mark a report checked when a failed address lookup excluded it.
+  const dispatch = pager.expiresAt - SPIN_MATCHING_HORIZON;
+  for (const { event, hash } of reports) {
+    if (decision.deferred && needsSpinAddress(event)) continue;
+    if (isSpinCandidate(event, dispatch, pager.reviewEventId))
+      checked.add(hash);
+  }
+  return {
+    ...decision,
+    revision,
+    deferred: decision.deferred && pager.state !== EventJobState.LOOKUP,
+    checkedReports: [...checked],
+  };
+}
+
+async function decide(
+  pager: EventClaim,
+  reports: SpinReport[],
+  checked: ReadonlySet<string>,
+  key: string,
 ) {
   const { reviewEventId } = pager;
+  const declined = new Set<string>();
+  const eligible: SpinEvent[] = [];
   const receivedAt = pager.receptions.at(-1)!.time;
   const dispatch = Date.parse(receivedAt);
+  for (const { event, hash } of reports) {
+    if (
+      pager.spinRejectedEventIds?.includes(event.id) ||
+      !isSpinCandidate(event, dispatch, pager.reviewEventId)
+    )
+      continue;
+    eligible.push(event);
+    // Declined reports remain available for comparison. Reviews can replace a bad link.
+    if (!pager.reviewEventId && checked.has(hash)) declined.add(event.id);
+  }
+
   const minutesFromDispatch = (event: SpinEvent) =>
     (dispatch - Date.parse(event.eventAt)) / 60_000;
-  const eligible = events.filter(
-    (event) =>
-      !pager.spinRejectedEventIds?.includes(event.id) &&
-      isSpinCandidate(event, dispatch, reviewEventId),
-  );
   const points =
     pager.location &&
     eligible.some((event) => !declined.has(event.id) && needsSpinAddress(event))
