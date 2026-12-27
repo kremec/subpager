@@ -116,18 +116,19 @@ export function createSpinSync(db: Firestore, url: string, cachePath: string) {
     for (let read = nextRead(started); read; read = nextRead(started)) {
       const { id, attempts } = read;
       const brief = attempts < briefRetries;
+      let report;
       let retry;
       try {
-        const report = await fetchReport(id, abort.signal);
-        if (report) update(report);
+        report = await fetchReport(id, abort.signal);
         retry = !report && brief;
       } catch (error) {
         abort.signal.throwIfAborted();
         failure = error;
         retry = attempts < maxRetries;
       }
-      // Keep a newer notice that arrived during the request.
+      // A newer notice arrived during the request. Read the report again.
       if (pending.get(id) !== read) continue;
+      if (report) update(report);
       const due = Date.now() + (brief ? 5000 : retryDelay);
       if (retry) pending.set(id, { id, due, attempts: attempts + 1 });
       else pending.delete(id);
