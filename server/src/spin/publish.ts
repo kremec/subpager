@@ -111,8 +111,7 @@ export async function unlinkSpinEvent(db: Firestore, pagerEventId: string) {
   return db.runTransaction(async (tx) => {
     const root = await tx.get(db.collection("pagerEvents").doc(pagerEventId));
     if (!root.exists) throw new Error("Pager event not found");
-    if (root.get("deleted") === true) return false;
-    if (typeof root.get("spinEvent.id") !== "string") return false;
+    if (!root.get("spinEvent")) return false;
     const expiresAt = reviewDeadline(root);
     const jobRef = db.collection("eventJobs").doc(pagerEventId);
     await replaceSpinLink(tx, root);
@@ -154,7 +153,7 @@ async function replaceSpinLink(
   // Check other links before publishing: Firestore requires all reads first.
   const orphan = changed ? await orphanedSpinEvent(tx, pager) : undefined;
   const report = candidate && (await publishCandidate(tx, pager, candidate));
-  if (!changed && report && isDeepStrictEqual(pager.get("spinEvent"), report))
+  if (!changed && isDeepStrictEqual(pager.get("spinEvent"), report))
     return report;
   tx.update(pager.ref, {
     spinEvent: report ?? FieldValue.delete(),
