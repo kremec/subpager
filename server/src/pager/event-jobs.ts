@@ -44,16 +44,12 @@ export function startEventJobs(
 
   function next() {
     if (pending) return { id: pending.job.id, at: 0 };
-    const now = Date.now();
-    let earliest;
-    for (const job of jobs) {
-      const at = dueAt(job);
-      // Ready location extractions take precedence over report matching.
-      if (job.state === EventJobState.LOCATION && at <= now)
-        return { id: job.id, at };
-      if (at < (earliest?.at ?? Infinity)) earliest = { id: job.id, at };
-    }
-    return earliest;
+    const work = jobs.map((job) => ({ ...job, at: dueAt(job) }));
+    // Ready location extractions take precedence over report matching.
+    const ready = work.find(
+      ({ state, at }) => state === EventJobState.LOCATION && at <= Date.now(),
+    );
+    return ready ?? work.sort((a, b) => a.at - b.at)[0];
   }
 
   async function claim(id: string): Promise<EventClaim | undefined> {
