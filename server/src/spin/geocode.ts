@@ -5,8 +5,13 @@ import {
   normalizeAddress,
   type GursPoint,
 } from "@/spin/gurs";
-import type { SpinAddress } from "@/types/spin/address";
 import type { SpinReport } from "@/types/spin/catalog";
+
+export interface SpinAddress {
+  address: string;
+  latitude: number;
+  longitude: number;
+}
 
 const cache = new Map<string, SpinAddress[]>();
 const addressPattern =

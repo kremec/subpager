@@ -42,5 +42,3 @@ export type EventResult =
   | { location: string | null }
   | SpinMatch
   | { nextAttempt: number; failures: number };
-
-export type QueuedEvent = EventJob & { id: string };

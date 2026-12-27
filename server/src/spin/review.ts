@@ -1,14 +1,17 @@
 import { logInfo } from "@/log";
 import { requestOpenAI } from "@/openai";
 import { dispatchTime } from "@/pager/event-job";
-import { geocodeSpinAddress, spinDistanceMetres } from "@/spin/geocode";
+import {
+  geocodeSpinAddress,
+  spinDistanceMetres,
+  type SpinAddress,
+} from "@/spin/geocode";
 import instructions from "@/spin/instructions.txt" with { type: "text" };
 import {
   type EventClaim,
   type EventJob,
   type SpinMatch,
 } from "@/types/pager/event-job";
-import type { SpinAddress } from "@/types/spin/address";
 import type { SpinCatalog, SpinReport } from "@/types/spin/catalog";
 import { spinDecisionSchema, SpinLinkStatus } from "@/types/spin/decision";
 

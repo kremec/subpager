@@ -3,7 +3,7 @@ import { Transform, type TransformCallback } from "node:stream";
 
 export const SAMPLE_RATE = 22_050;
 export const BYTES_PER_SECOND = SAMPLE_RATE * 2;
-export const POCSAG_LOW_PASS_HZ = 1_200;
+const POCSAG_LOW_PASS_HZ = 1_200;
 
 // The two section Q values for a fourth-order Butterworth low-pass.
 const butterworthQ = [0.541196100146197, 1.306562964876377];
