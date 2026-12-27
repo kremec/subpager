@@ -136,6 +136,9 @@ export class SpinSync implements SpinCatalog {
       await checkLive();
     }
 
+    // Include corrections from the last live batch. Take one snapshot
+    // so a continuous stream of notices cannot hold up publication.
+    await checkLive();
     this.abort.signal.throwIfAborted();
     this.prune();
     if (this.changed || checked) await this.commit();

@@ -36,9 +36,11 @@ export class SpinNotices {
 
   due(completed: ReadonlyMap<string, SpinNotice>) {
     const now = Date.now();
-    return [...this.pending].filter(
-      ([id, notice]) => notice.due <= now && completed.get(id) !== notice,
-    );
+    const due = [];
+    for (const [id, notice] of this.pending)
+      if (notice.due <= now && completed.get(id) !== notice)
+        due.push([id, notice] as const);
+    return due;
   }
 
   deferDue(until: number) {
