@@ -71,10 +71,7 @@ export class PushSender {
   }
 
   get hasMaintainers() {
-    return (
-      this.devices &&
-      [...this.devices.values()].some((device) => device.maintainer)
-    );
+    return this.devices?.values().some((device) => device.maintainer);
   }
 
   private async ready() {

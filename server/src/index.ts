@@ -5,7 +5,7 @@ import { openFirestore } from "@/firestore";
 import { ingest } from "@/firestore/events";
 import { errorMessage, logError, logInfo } from "@/log";
 import { PushSender } from "@/notifications/push-sender";
-import { ReceptionMonitor } from "@/notifications/reception-monitor";
+import { startReceptionMonitor } from "@/notifications/reception-monitor";
 import { Outbox } from "@/pager/outbox";
 import { startProcessor } from "@/processor";
 import { RadioReceiver } from "@/radio";
@@ -38,7 +38,7 @@ async function main() {
         clips: config.clips,
         onCall: receive,
       });
-  const monitor = new ReceptionMonitor(db, pushes, receiverId);
+  let stopMonitor: ReturnType<typeof startReceptionMonitor> | undefined;
   let stopping = false;
 
   function receive(call: Page) {
@@ -67,7 +67,7 @@ async function main() {
       outbox.stop(),
       stopProcessor(),
       receiver?.stop(),
-      monitor.stop(),
+      stopMonitor?.(),
     ]);
     await pushes.stop();
     await db.terminate();
@@ -92,7 +92,9 @@ async function main() {
   }
 
   if (stopping) return;
-  monitor.start(() => receiver?.status());
+  stopMonitor = startReceptionMonitor(db, pushes, receiverId, () =>
+    receiver?.status(),
+  );
 }
 
 main().catch((error) => {

@@ -30,52 +30,26 @@ const alerts = {
   },
 };
 
-export class ReceptionMonitor {
-  private timer?: ReturnType<typeof setInterval>;
-  private running?: Promise<void>;
-  private reportError = createErrorReporter("Reception monitoring");
+export function startReceptionMonitor(
+  db: Firestore,
+  pushes: PushSender,
+  receiverId: string,
+  getStatus: () => RadioState | undefined,
+) {
+  const health = db.collection("receiverHealth");
+  const reportError = createErrorReporter("Reception monitoring");
+  let running: Promise<void> | undefined;
 
-  constructor(
-    private db: Firestore,
-    private pushes: PushSender,
-    private receiverId: string,
-  ) {}
-
-  start(getStatus: () => RadioState | undefined) {
-    const tick = () => {
-      if (!this.running) this.running = this.runCheck(getStatus);
-    };
-    this.timer = setInterval(tick, 60_000);
-    tick();
-  }
-
-  stop() {
-    clearInterval(this.timer);
-    return this.running;
-  }
-
-  private async runCheck(getStatus: () => RadioState | undefined) {
-    try {
-      await this.check(getStatus());
-      this.reportError(null);
-    } catch (error) {
-      this.reportError(errorMessage(error));
-    } finally {
-      this.running = undefined;
-    }
-  }
-
-  private async check(radio?: RadioState) {
-    const { db, pushes, receiverId } = this;
+  async function check() {
+    const radio = getStatus();
     const now = Date.now();
-    const health = db.collection("receiverHealth");
     const cutoff = Timestamp.fromMillis(now - OFFLINE_AFTER_MS);
     const notifications = await db.runTransaction(async (tx) => {
       const pending = new Map<string, keyof typeof alerts>();
       // Read and mark stale receivers in one transaction so only one peer alerts.
       const stale = await tx.get(health.where("lastSeen", "<=", cutoff));
       if (radio) {
-        const alert = await this.heartbeat(tx, radio, now);
+        const alert = await heartbeat(tx, radio, now);
         if (alert) pending.set(receiverId, alert);
       }
 
@@ -100,8 +74,8 @@ export class ReceptionMonitor {
     }
   }
 
-  private async heartbeat(tx: Transaction, radio: RadioState, now: number) {
-    const ref = this.db.collection("receiverHealth").doc(this.receiverId);
+  async function heartbeat(tx: Transaction, radio: RadioState, now: number) {
+    const ref = health.doc(receiverId);
     const previous = await tx.get(ref);
     const notified = previous.get("notified");
     const lastSeen = FieldValue.serverTimestamp();
@@ -112,7 +86,7 @@ export class ReceptionMonitor {
       now - Date.parse(radio.lastAudioAt) < AUDIO_STALE_MS;
 
     // Keep an outstanding outage until we can deliver its recovery alert.
-    if (notified && (!healthy || !this.pushes.isConnected)) {
+    if (notified && (!healthy || !pushes.isConnected)) {
       tx.update(ref, { lastSeen });
       return;
     }
@@ -124,7 +98,7 @@ export class ReceptionMonitor {
 
     const outageSince: number = previous.get("outageSince") ?? now;
     const notify =
-      now - outageSince >= AUDIO_ALERT_AFTER_MS && this.pushes.hasMaintainers;
+      now - outageSince >= AUDIO_ALERT_AFTER_MS && pushes.hasMaintainers;
     tx.set(ref, {
       lastSeen,
       outageSince,
@@ -133,4 +107,23 @@ export class ReceptionMonitor {
     });
     if (notify) return "audio" as const;
   }
+
+  function tick() {
+    if (running) return;
+    running = check()
+      .then(
+        () => reportError(null),
+        (error) => reportError(errorMessage(error)),
+      )
+      .finally(() => {
+        running = undefined;
+      });
+  }
+
+  const timer = setInterval(tick, 60_000);
+  tick();
+  return () => {
+    clearInterval(timer);
+    return running;
+  };
 }
