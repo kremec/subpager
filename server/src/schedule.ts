@@ -39,6 +39,7 @@ export function schedule<T extends { at: number }>(
           wake();
         });
       },
+      // The longest delay setTimeout supports. A longer one fires immediately.
       Math.min(2_147_483_647, Math.max(0, delay)),
     );
   }
