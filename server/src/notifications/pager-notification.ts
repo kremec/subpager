@@ -1,3 +1,7 @@
+import {
+  PushKind,
+  type PushNotification,
+} from "@/types/notifications/push-notification";
 import type { PushSession } from "@/types/notifications/push-session";
 import {
   NotificationBatch,
@@ -74,7 +78,7 @@ export function pagerNotification(
     rows = [...units.values()];
   }
   return {
-    kind: "pager" as const,
+    kind: PushKind.PAGER,
     eventId: target.event.id,
     region: regionOf(reception),
     body: target.content,
@@ -84,7 +88,7 @@ export function pagerNotification(
       title: rows.map(notificationTitle).join("\n"),
       rowRegions: rows.map(regionOf),
       revision: rows.length,
-    } satisfies PushSession,
+    },
     expiresAt,
-  };
+  } satisfies PushNotification;
 }

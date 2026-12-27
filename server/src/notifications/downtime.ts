@@ -4,12 +4,13 @@ import {
   type Firestore,
 } from "firebase-admin/firestore";
 import type { FirestoreUsers } from "@/firestore/users";
-import { notificationTtlMs } from "@/notifications/pager-notification";
+import { PushKind } from "@/types/notifications/push-notification";
 import { RadioStatus, type RadioState } from "@/types/radio/radio-state";
 
 const OFFLINE_AFTER_MS = 5 * 60_000;
 const AUDIO_ALERT_AFTER_MS = 2 * 60_000;
 const AUDIO_STALE_MS = 30_000;
+const ALERT_TTL_MS = 5 * 60_000;
 
 const alerts = {
   offline: {
@@ -84,10 +85,10 @@ export class ReceptionMonitor {
     for (const [id, cause] of notifications) {
       const { title, body } = alerts[cause];
       users.send({
-        kind: "downtime",
+        kind: PushKind.DOWNTIME,
         title: `${title}: ${id}`,
         body,
-        expiresAt: now + notificationTtlMs,
+        expiresAt: now + ALERT_TTL_MS,
       });
     }
   }

@@ -1,19 +1,29 @@
-import {
-  deviceSchema,
-  sendPush,
-  type Device,
-  type PushNotification,
-} from "@/notifications/expo";
+import { sendPush } from "@/notifications/expo";
 import { logError } from "@/log";
 import type { PushSession } from "@/types/notifications/push-session";
 import { watchQuery } from "@/firestore/watch-query";
 import { showsContent } from "@shared/event-filters";
-import type { Firestore } from "firebase-admin/firestore";
+import { deviceSchema, type Device } from "@/types/notifications/device";
+import type {
+  Firestore,
+  QueryDocumentSnapshot,
+} from "firebase-admin/firestore";
+import {
+  PushKind,
+  type PushNotification,
+} from "@/types/notifications/push-notification";
 
-type Roster = Map<string, Device>;
+function approvedDevices(docs: QueryDocumentSnapshot[]) {
+  const devices = new Map<string, Device>();
+  for (const doc of docs) {
+    const { data } = deviceSchema.safeParse(doc.data());
+    if (data) devices.set(doc.id, data);
+  }
+  return devices;
+}
 
 function subscribed(device: Device, alert: PushNotification) {
-  if (alert.kind === "downtime") return device.maintainer;
+  if (alert.kind === PushKind.DOWNTIME) return device.maintainer;
   return (
     !device.disabledRegions.includes(alert.region) &&
     showsContent(alert.body, device)
@@ -24,8 +34,8 @@ function subscribed(device: Device, alert: PushNotification) {
 export class FirestoreUsers {
   private sending = new Set<Promise<void>>();
   private nextBatchAt = 0;
-  private roster?: Roster;
-  private waiting?: PromiseWithResolvers<Roster>;
+  private documents?: Map<string, Device>;
+  private waiting?: PromiseWithResolvers<Map<string, Device>>;
   private unsubscribe?: () => void;
 
   constructor(private db: Firestore) {}
@@ -35,13 +45,8 @@ export class FirestoreUsers {
       "users",
       this.db.collection("users").where("approved", "==", true),
       (docs) => {
-        const roster: Roster = new Map();
-        for (const doc of docs ?? []) {
-          const { data } = deviceSchema.safeParse(doc.data());
-          if (data) roster.set(doc.id, data);
-        }
-        this.roster = docs && roster;
-        if (this.roster) this.waiting?.resolve(this.roster);
+        this.documents = docs && approvedDevices(docs);
+        if (this.documents) this.waiting?.resolve(this.documents);
         else this.waiting?.reject(new Error("User listener disconnected"));
         this.waiting = undefined;
       },
@@ -54,22 +59,25 @@ export class FirestoreUsers {
     this.waiting?.reject(new Error("User registry stopped"));
     this.waiting = undefined;
     await Promise.all(this.sending);
-    this.roster = undefined;
+    this.documents = undefined;
   }
 
   get isConnected() {
-    return !!this.roster;
+    return !!this.documents;
   }
 
   private async ready() {
-    if (this.roster) return this.roster;
+    if (this.documents) return this.documents;
     if (!this.unsubscribe) throw new Error("User registry stopped");
-    this.waiting ??= Promise.withResolvers<Roster>();
+    this.waiting ??= Promise.withResolvers<Map<string, Device>>();
     return this.waiting.promise;
   }
 
   get hasMaintainers() {
-    return this.roster?.values().some((device) => device.maintainer);
+    return (
+      this.documents &&
+      [...this.documents.values()].some((device) => device.maintainer)
+    );
   }
 
   send(alert: PushNotification) {
@@ -83,14 +91,13 @@ export class FirestoreUsers {
   private async deliver(alert: PushNotification) {
     const roster = await this.ready();
     if (Date.now() >= alert.expiresAt) return;
-    const recipients = roster
-      .entries()
-      .filter(([, device]) => subscribed(device, alert))
-      .toArray();
+    const recipients = [...roster].filter(([, device]) =>
+      subscribed(device, alert),
+    );
     if (!recipients.length) return;
 
     let latest: PushSession | undefined;
-    if (alert.kind === "pager" && alert.session.revision > 1) {
+    if (alert.kind === PushKind.PAGER && alert.session.revision > 1) {
       // Give Android time to display the first card. A peer may have added more rows.
       await Bun.sleep(2000);
       if (Date.now() >= alert.expiresAt) return;
@@ -107,13 +114,15 @@ export class FirestoreUsers {
       if (start >= alert.expiresAt) return;
       this.nextBatchAt = start + 167;
       if (start > now) await Bun.sleep(start - now);
-      const devices = recipients.slice(i, i + 100).flatMap(([id, previous]) => {
-        const current = this.roster?.get(id);
-        return current?.expoPushToken === previous.expoPushToken &&
+      const devices: Device[] = [];
+      for (const [id, previous] of recipients.slice(i, i + 100)) {
+        const current = this.documents?.get(id);
+        if (
+          current?.expoPushToken === previous.expoPushToken &&
           subscribed(current, alert)
-          ? current
-          : [];
-      });
+        )
+          devices.push(current);
+      }
       await sendPush(alert, devices, latest).catch((error) =>
         logError("Expo: " + error.message),
       );
