@@ -12,7 +12,7 @@ The [University of Ljubljana receiver study](https://www.lait.fe.uni-lj.si/gradi
 
 ## Install and run on Linux
 
-On Debian or Ubuntu, install [Bun](https://bun.sh/docs/installation) 1.4 or newer, then run from the repository root:
+On Debian or Ubuntu, install [Bun](https://bun.sh/docs/installation) 1.4.3 or newer, then run from the repository root:
 
 ```sh
 bun install
@@ -101,7 +101,7 @@ Set `SUBPAGER_USB_RECOVERY=1` in the box's existing `.env` and deploy the server
 
 Every receiver connects directly to the same Firestore project; none is primary. Update all of them together, keep their clocks synchronized, and give each its own `receiverId`, radio settings and data directory. Run only one process per outbox. Receivers without `OPENAI_API_KEY` leave matching to the others.
 
-Each receiver writes a heartbeat once a minute. Maintainers get an alert after two minutes without radio audio or five minutes offline, and another on recovery. Quiet pager traffic is normal, and a disconnected antenna that still produces audio samples cannot be detected. Another receiver must be online to report an outage, so with only one radio, run `bun run start:sync` on a separate always-on machine. When retiring or renaming a receiver, stop it and delete its old `receiverHealth` document.
+Each receiver writes a heartbeat once a minute. Maintainers get an alert after two minutes without radio audio or five minutes offline, and another on recovery. Quiet pager traffic is normal, and a disconnected antenna that still produces audio samples cannot be detected. Another receiver must be online to report one that is offline, so with only one radio, run `bun run start:sync` on a separate always-on machine. When retiring or renaming a receiver, stop it and delete its old `receiverHealth` document.
 
 ## Data and recovery
 
