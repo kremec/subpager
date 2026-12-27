@@ -74,15 +74,15 @@ export function pagerNotification(stored: StoredReception) {
     if (Date.parse(receptions.at(-1)!.time) > end) return;
   }
 
-  const calls = receptions.filter(({ time }) => {
-    const at = Date.parse(time);
-    return at >= start && at <= end;
-  });
-  // A unit called again in the same session does not alert again.
-  if (calls.filter(({ ric }) => ric === reception.ric).length > 1) return;
-  const rows = calls.filter(
-    ({ ric }, i) => calls.findIndex((call) => call.ric === ric) === i,
-  );
+  // Keep the first call of each unit. A repeated call does not alert again.
+  const firstCalls = new Map<number, PagerReception>();
+  for (const call of receptions) {
+    const at = Date.parse(call.time);
+    if (at < start || at > end) continue;
+    if (!firstCalls.has(call.ric)) firstCalls.set(call.ric, call);
+    else if (call.ric === reception.ric) return;
+  }
+  const rows = [...firstCalls.values()];
   return {
     kind: PushKind.PAGER,
     eventId: stored.eventId,
