@@ -1,3 +1,4 @@
+import { pipeline } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { createErrorReporter, logInfo } from "@/log";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
@@ -12,21 +13,16 @@ import { RadioStatus, type RadioState } from "@/types/radio/radio-state";
 const RTL_STARTUP_LINE =
   /^(?:Found \d+ device\(s\):|\s+\d+: .+|Using device \d+: .+|Found .+ tuner|Tuner gain set to (?:automatic|[-\d.]+ dB)\.|Tuned to \d+ Hz\.|Oversampling (?:input|output) by: \d+x\.|Buffer size: [\d.]+ms|Exact sample rate is: [\d.]+ Hz|Sampling at \d+ S\/s\.|Output at \d+ Hz\.)$/;
 
-async function terminate(
-  child: ChildProcessWithoutNullStreams | undefined,
-): Promise<void> {
+async function terminate(child?: ChildProcessWithoutNullStreams) {
   if (!child?.pid || child.exitCode !== null || child.signalCode !== null)
     return;
-  await new Promise<void>((resolve) => {
-    const timeout = setTimeout(() => {
-      child.kill("SIGKILL");
-    }, 2_000);
-    child.once("close", () => {
-      clearTimeout(timeout);
-      resolve();
-    });
-    child.kill();
-  });
+  const closed = new Promise<void>((resolve) =>
+    child.once("close", () => resolve()),
+  );
+  const timeout = setTimeout(() => child.kill("SIGKILL"), 2_000);
+  child.kill();
+  await closed;
+  clearTimeout(timeout);
 }
 
 export class RadioReceiver {
@@ -91,60 +87,57 @@ export class RadioReceiver {
     this.state.lastAudioAt = null;
     const decoder = spawn(this.options.multimonPath, multimonArgs());
     let rtl: ChildProcessWithoutNullStreams | undefined;
-    const done = Promise.withResolvers<string>();
-    const stop = () => done.resolve("");
+    const session = new AbortController();
+    const stop = () => session.abort();
     signal.addEventListener("abort", stop, { once: true });
+    const fail = (reason: string) => session.abort(new Error(reason));
+    const watch = (name: string, child: ChildProcessWithoutNullStreams) => {
+      child.on("error", (error) => fail(`${name}: ${error.message}`));
+      child.on("close", (code, signal) =>
+        fail(`${name} exited (${code ?? signal})`),
+      );
+      createInterface({ input: child.stderr }).on("line", (line) => {
+        if (!line.trim() || (name === "rtl_fm" && RTL_STARTUP_LINE.test(line)))
+          return;
+        this.diagnostic(`${name}: ${line.slice(0, 2000)}`);
+      });
+    };
     const watchdog = setTimeout(
-      () => done.resolve("Receiver audio stalled: no PCM samples received"),
+      () => fail("Receiver audio stalled: no PCM samples received"),
       30_000,
     );
-    let active = true;
     try {
       rtl = spawn(this.options.rtlFmPath, rtlFmArgs(this.options));
-      const audio = rtl.stdout.pipe(new PagerLowPass());
+      watch("multimon-ng", decoder);
+      watch("rtl_fm", rtl);
+      await Promise.all([once(decoder, "spawn"), once(rtl, "spawn")]);
+      session.signal.throwIfAborted();
+      const audio = new PagerLowPass();
       audio.on("data", (pcm: Buffer) => {
-        if (!active || !pcm.length) return;
+        if (session.signal.aborted || !pcm.length) return;
         watchdog.refresh();
         this.audio(pcm);
       });
-      audio.on("error", (error) =>
-        done.resolve("Audio filter: " + error.message),
-      );
-      decoder.stdin.on("error", (error) =>
-        done.resolve("Decoder input: " + error.message),
-      );
-      audio.pipe(decoder.stdin);
+      pipeline(rtl.stdout, audio, decoder.stdin, (error) => {
+        if (!error || session.signal.aborted) return;
+        // The input pipe can break before the final decoded lines arrive.
+        // Let the decoder's close event end the session after stdout drains.
+        this.diagnostic("Receiver audio: " + error.message);
+        void terminate(decoder);
+      });
       createInterface({ input: decoder.stdout }).on("line", (line) => {
-        if (!active) return;
+        if (session.signal.aborted) return;
         const call = parseDecoderLine(line);
         if (!call) return;
         this.clips?.record(call);
         this.options.onCall(call);
       });
-      for (const [name, child] of [
-        ["rtl_fm", rtl],
-        ["multimon-ng", decoder],
-      ] as const) {
-        createInterface({ input: child.stderr }).on("line", (line) => {
-          if (
-            !line.trim() ||
-            (name === "rtl_fm" && RTL_STARTUP_LINE.test(line))
-          )
-            return;
-          this.diagnostic(`${name}: ${line.slice(0, 2000)}`);
-        });
-        child.on("error", (error) => done.resolve(`${name}: ${error.message}`));
-        child.on("close", (code, signal) =>
-          done.resolve(`${name} exited (${code ?? signal})`),
-        );
-      }
-      await Promise.all([once(decoder, "spawn"), once(rtl, "spawn")]);
       this.state.state = RadioStatus.RUNNING;
       started();
-      const reason = await done.promise;
-      if (reason) throw new Error(reason);
+      if (!session.signal.aborted) await once(session.signal, "abort");
+      session.signal.throwIfAborted();
     } finally {
-      active = false;
+      session.abort();
       clearTimeout(watchdog);
       signal.removeEventListener("abort", stop);
       this.clips?.reset(this.state.lastAudioAt);
