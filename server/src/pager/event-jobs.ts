@@ -155,12 +155,6 @@ export function startEventJobs(
         return;
       }
 
-      // Release a stale decision without resetting retry history.
-      if (!expired && result.revision !== catalog.revision) {
-        tx.update(ref, { ...release, failures: job.failures - 1 });
-        return;
-      }
-
       const next = await publishSpinMatch(tx, job, result, expiresAt);
       if (next) tx.set(ref, next);
       else tx.delete(ref);
