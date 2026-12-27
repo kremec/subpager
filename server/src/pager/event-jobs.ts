@@ -1,4 +1,4 @@
-import { GrpcStatus, type Firestore } from "firebase-admin/firestore";
+import type { Firestore } from "firebase-admin/firestore";
 
 import { watchQuery } from "@/firestore/watch-query";
 import { extractLocation } from "@/location";
@@ -19,7 +19,6 @@ import type { SpinCatalog } from "@/types/spin/catalog";
 interface PendingCommit {
   job: EventClaim;
   result: EventResult;
-  retryAt: number;
 }
 
 export function startEventJobs(
@@ -29,7 +28,6 @@ export function startEventJobs(
 ) {
   const reportStorage = createErrorReporter("eventJobs");
   const reportProcessing = createErrorReporter("Event processing");
-  const contestedUntil = new Map<string, number>();
   let apiPausedUntil = 0;
   let storagePausedUntil = 0;
   let jobs: QueuedEvent[] | undefined;
@@ -50,20 +48,12 @@ export function startEventJobs(
 
   function next() {
     if (!jobs) return;
-    if (pending) return { id: pending.job.id, at: pending.retryAt };
+    if (pending) return { id: pending.job.id, at: storagePausedUntil };
 
     const now = Date.now();
-    for (const [id, until] of contestedUntil) {
-      if (until <= now) contestedUntil.delete(id);
-    }
-
     let earliest;
     for (const job of jobs) {
-      const at = Math.max(
-        dueAt(job),
-        storagePausedUntil,
-        contestedUntil.get(job.id) ?? 0,
-      );
+      const at = Math.max(dueAt(job), storagePausedUntil);
       // Ready location extractions take precedence over report matching.
       if (job.state === EventJobState.LOCATION && at <= now)
         return { id: job.id, at };
@@ -95,18 +85,13 @@ export function startEventJobs(
         const job = await claimEventJob(db, id, dueAt);
         if (!job) return reportStorage(null);
         const result = await processJob(job);
-        pending = { job, result, retryAt: 0 };
+        pending = { job, result };
       }
       await commitEventJob(db, pending.job, pending.result, catalog);
       pending = undefined;
       reportStorage(null);
     } catch (error) {
-      const retryAt = Date.now() + 15_000;
-      // Contention affects one page. During an outage, pause all claims.
-      if (pending) pending.retryAt = retryAt;
-      else if ((error as { code?: number }).code === GrpcStatus.ABORTED)
-        contestedUntil.set(id, retryAt);
-      else storagePausedUntil = retryAt;
+      storagePausedUntil = Date.now() + 15_000;
       reportStorage(errorMessage(error));
     }
   }

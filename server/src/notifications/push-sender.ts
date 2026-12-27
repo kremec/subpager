@@ -1,7 +1,4 @@
-import type {
-  Firestore,
-  QueryDocumentSnapshot,
-} from "firebase-admin/firestore";
+import type { Firestore } from "firebase-admin/firestore";
 
 import { watchQuery } from "@/firestore/watch-query";
 import { logError } from "@/log";
@@ -14,20 +11,8 @@ import {
 import type { PushSession } from "@/types/notifications/push-session";
 import { showsContent } from "@shared/event-filters";
 
-// Expo allows 100 messages per request and 600 per second across all alerts.
+// Expo's limit per request.
 const BATCH_SIZE = 100;
-const BATCH_INTERVAL_MS = 167;
-
-type DeviceSnapshot = ReadonlyMap<string, Device>;
-
-function approvedDevices(docs: QueryDocumentSnapshot[]) {
-  const devices = new Map<string, Device>();
-  for (const doc of docs) {
-    const { data } = deviceSchema.safeParse(doc.data());
-    if (data) devices.set(doc.id, data);
-  }
-  return devices;
-}
 
 function subscribed(device: Device, alert: PushNotification) {
   if (alert.kind === PushKind.DOWNTIME) return device.maintainer;
@@ -41,65 +26,48 @@ export type PushSender = ReturnType<typeof startPushSender>;
 
 export function startPushSender(db: Firestore) {
   const sending = new Set<Promise<void>>();
-  let devices: DeviceSnapshot | undefined;
-  let waiting: PromiseWithResolvers<DeviceSnapshot> | undefined;
-  let nextBatchAt = 0;
+  let devices: Device[] | undefined;
+  let waiting: PromiseWithResolvers<void> | undefined;
   let stopped = false;
 
   const approved = db.collection("users").where("approved", "==", true);
   const unsubscribe = watchQuery("users", approved, (docs) => {
-    devices = docs && approvedDevices(docs);
-    if (devices) waiting?.resolve(devices);
+    devices = docs?.flatMap(
+      (doc) => deviceSchema.safeParse(doc.data()).data ?? [],
+    );
+    if (devices) waiting?.resolve();
     else waiting?.reject(new Error("User listener disconnected"));
     waiting = undefined;
   });
 
   async function ready() {
-    if (devices) return devices;
-    waiting ??= Promise.withResolvers<DeviceSnapshot>();
-    return waiting.promise;
-  }
-
-  async function latestSession(eventId: string, expiresAt: number) {
-    await Bun.sleep(2000);
-    if (Date.now() >= expiresAt) return;
-    const ref = db.collection("pushSessions").doc(eventId);
-    return (await ref.get()).data() as PushSession | undefined;
+    if (devices) return;
+    waiting ??= Promise.withResolvers();
+    await waiting.promise;
   }
 
   async function deliver(alert: PushNotification) {
-    const roster = await ready();
-    if (Date.now() >= alert.expiresAt) return;
-    const recipients = [...roster].filter(([, device]) =>
-      subscribed(device, alert),
-    );
-    if (!recipients.length) return;
-
+    await ready();
     let latest: PushSession | undefined;
     // Revision 1 opens the Android card. Delay only updates to that card.
     if (alert.kind === PushKind.PAGER && alert.session.revision > 1) {
-      latest = await latestSession(alert.eventId, alert.expiresAt);
+      await Bun.sleep(2000);
+      const ref = db.collection("pushSessions").doc(alert.eventId);
+      latest = (await ref.get()).data() as PushSession | undefined;
       if (latest?.id !== alert.session.id) return;
     }
 
-    for (let i = 0; i < recipients.length; i += BATCH_SIZE) {
-      const now = Date.now();
-      const start = Math.max(now, nextBatchAt);
-      if (start >= alert.expiresAt) return;
-      nextBatchAt = start + BATCH_INTERVAL_MS;
-      if (start > now) await Bun.sleep(start - now);
-
-      // While a batch waits, users can revoke access, switch devices or opt out.
-      const current: Device[] = [];
-      for (const [id, previous] of recipients.slice(i, i + BATCH_SIZE)) {
-        const device = devices?.get(id);
-        if (device?.expoPushToken !== previous.expoPushToken) continue;
-        if (subscribed(device, alert)) current.push(device);
-      }
-      await sendPush(alert, current, latest).catch((error) =>
-        logError("Expo: " + error.message),
+    // Read the roster last. Users can revoke access or opt out while we wait.
+    const recipients =
+      devices?.filter((device) => subscribed(device, alert)) ?? [];
+    const requests = [];
+    for (let i = 0; i < recipients.length; i += BATCH_SIZE)
+      requests.push(
+        sendPush(alert, recipients.slice(i, i + BATCH_SIZE), latest).catch(
+          (error) => logError("Expo: " + error.message),
+        ),
       );
-    }
+    await Promise.all(requests);
   }
 
   return {
@@ -107,7 +75,7 @@ export function startPushSender(db: Firestore) {
       return !!devices;
     },
     get hasMaintainers() {
-      return devices?.values().some((device) => device.maintainer);
+      return devices?.some((device) => device.maintainer);
     },
     send(alert: PushNotification) {
       if (stopped) return;
@@ -121,9 +89,7 @@ export function startPushSender(db: Firestore) {
       stopped = true;
       unsubscribe();
       waiting?.reject(new Error("User registry stopped"));
-      // Retain the last roster for in-flight batches.
       await Promise.all(sending);
-      devices = undefined;
     },
   };
 }
