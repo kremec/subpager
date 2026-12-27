@@ -44,8 +44,6 @@ async function hasConflictingPlace(
 
 function formatAddress(point: GursPoint, houseNumber: string) {
   const { street, town, municipality, latitude, longitude } = point;
-  if (!Number.isFinite(latitude) || !Number.isFinite(longitude))
-    throw new Error("Missing GURS coordinates");
   const places = new Set([town, municipality]);
   places.delete(street);
   return {
@@ -122,5 +120,5 @@ export function spinDistanceMetres(a: SpinReport, b: SpinAddress): number {
     Math.cos(a.latitude * radians) *
       Math.cos(b.latitude * radians) *
       Math.sin(longitude / 2) ** 2;
-  return 2 * 6_371_000 * Math.asin(Math.sqrt(Math.min(1, h)));
+  return 2 * 6_371_000 * Math.asin(Math.sqrt(h));
 }

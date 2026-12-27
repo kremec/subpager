@@ -9,8 +9,6 @@ interface HouseNumber {
   ULICA_NAZIV: string | null;
   NASELJE_NAZIV: string;
   OBCINA_NAZIV: string;
-  HS_STEVILKA: number;
-  HS_DODATEK: string | null;
 }
 
 export type GursPoint = Awaited<ReturnType<typeof findHouseNumbers>>[number];
@@ -101,17 +99,11 @@ export async function findHouseNumbers(
     filter,
     signal,
   );
-  return rows
-    .filter(
-      ({ properties }) =>
-        String(properties.HS_STEVILKA) === number &&
-        normalizeAddress(properties.HS_DODATEK ?? "") === suffix,
-    )
-    .map(({ properties, geometry }) => ({
-      street: properties.ULICA_NAZIV ?? properties.NASELJE_NAZIV,
-      town: properties.NASELJE_NAZIV,
-      municipality: properties.OBCINA_NAZIV,
-      longitude: geometry.coordinates[0],
-      latitude: geometry.coordinates[1],
-    }));
+  return rows.map(({ properties, geometry }) => ({
+    street: properties.ULICA_NAZIV ?? properties.NASELJE_NAZIV,
+    town: properties.NASELJE_NAZIV,
+    municipality: properties.OBCINA_NAZIV,
+    longitude: geometry.coordinates[0],
+    latitude: geometry.coordinates[1],
+  }));
 }
