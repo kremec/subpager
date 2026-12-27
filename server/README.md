@@ -81,13 +81,7 @@ doas install -d -o root -g root -m 755 /usr/local/lib/subpager
 doas install -o root -g root -m 644 server/scripts/recover-usb.ts /usr/local/lib/subpager/recover-usb.ts
 ```
 
-The trusted `/usr/local/bin/bun` and `/usr/bin/timeout` must also be root-owned. The server invokes this exact command without a shell, from `/`, with project configuration and dotenv loading disabled:
-
-```sh
-doas -n /usr/bin/timeout -s TERM -k 2 8 /usr/local/bin/bun --cwd=/ --no-env-file --config=/dev/null /usr/local/lib/subpager/recover-usb.ts
-```
-
-For a restricted doas policy, allow only that invocation, without `keepenv` or extra arguments:
+The trusted `/usr/local/bin/bun` and `/usr/bin/timeout` must also be root-owned. The server runs the helper through `doas -n` without a shell, from `/`, with project configuration and dotenv loading disabled. For a restricted doas policy, allow only that exact command, without `keepenv` or extra arguments:
 
 ```text
 permit nopass subpager-server as root cmd /usr/bin/timeout args -s TERM -k 2 8 /usr/local/bin/bun --cwd=/ --no-env-file --config=/dev/null /usr/local/lib/subpager/recover-usb.ts
@@ -95,7 +89,7 @@ permit nopass subpager-server as root cmd /usr/bin/timeout args -s TERM -k 2 8 /
 
 The helper restores the root port's power policy when it finishes, but a forced kill after ten seconds cannot guarantee that.
 
-Set `SUBPAGER_USB_RECOVERY=1` in the box's existing `.env` and deploy the server to activate it. Activation requires the normal service restart. Leave the SDR in the separately powered hub. The helper remains outside the writable checkout and must be updated explicitly when its implementation changes.
+Set `SUBPAGER_USB_RECOVERY=1` in the box's existing `.env` and deploy the server to activate it. Leave the SDR in the separately powered hub. The helper remains outside the writable checkout and must be updated explicitly when its implementation changes.
 
 ## Multiple receivers
 
