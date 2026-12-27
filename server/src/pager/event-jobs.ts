@@ -72,14 +72,14 @@ export function startEventJobs(
         !event!.exists ||
         event!.get("deleted") ||
         event!.get("spinEvent.id") !== job.reviewEventId;
-      const exhausted = job.failures >= MAX_ATTEMPTS;
-      // Failed extraction still allows matching against the original text.
-      if (locating && exhausted && !obsolete) {
-        tx.set(ref, newEventJob(job.expiresAt));
+      if (obsolete || (!locating && job.expiresAt <= now)) {
+        tx.delete(ref);
         return;
       }
-      if (obsolete || exhausted || (!locating && job.expiresAt <= now)) {
-        tx.delete(ref);
+      if (job.failures >= MAX_ATTEMPTS) {
+        // Failed extraction still allows matching against the original text.
+        if (locating) tx.set(ref, newEventJob(job.expiresAt));
+        else tx.delete(ref);
         return;
       }
 
@@ -122,12 +122,10 @@ export function startEventJobs(
       // Matching can wait for GURS. Nothing has been paid for yet.
       if (error instanceof GeocodeError)
         return { nextAttempt: Date.now() + 600_000, failures: failures - 1 };
-      const exhausted = status === 400 || failures >= MAX_ATTEMPTS;
-      const delay = exhausted ? 0 : 15_000 * 2 ** (failures - 1);
-      return {
-        nextAttempt: Date.now() + delay,
-        failures: exhausted ? MAX_ATTEMPTS : failures,
-      };
+      if (status === 400 || failures >= MAX_ATTEMPTS)
+        return { nextAttempt: Date.now(), failures: MAX_ATTEMPTS };
+      const delay = 15_000 * 2 ** (failures - 1);
+      return { nextAttempt: Date.now() + delay, failures };
     }
   }
 
@@ -145,17 +143,14 @@ export function startEventJobs(
       }
 
       const expiresAt: number = current.get("expiresAt");
-      const expired = expiresAt <= Date.now();
+      let next: EventJob | undefined;
       if ("location" in result) {
         const updatedAt = FieldValue.serverTimestamp();
         if ((job.location ?? null) !== result.location)
           tx.update(job.eventRef, { ...result, updatedAt });
-        if (expired) tx.delete(ref);
-        else tx.set(ref, newEventJob(expiresAt));
-        return;
-      }
+        if (expiresAt > Date.now()) next = newEventJob(expiresAt);
+      } else next = await publishSpinMatch(tx, job, result, expiresAt);
 
-      const next = await publishSpinMatch(tx, job, result, expiresAt);
       if (next) tx.set(ref, next);
       else tx.delete(ref);
     });
