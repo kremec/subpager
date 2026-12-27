@@ -3,39 +3,15 @@ import type { RadioConfig } from "@/types/config";
 import { decoderLine, PageType, type Page } from "@/types/pager/page";
 
 export function rtlFmArgs(config: RadioConfig): string[] {
-  return [
-    "-d",
-    config.device,
-    "-f",
-    String(config.frequencyHz),
-    "-M",
-    "fm",
-    "-s",
-    String(SAMPLE_RATE),
-    "-E",
-    "dc",
-    "-p",
-    String(config.ppm),
-    ...(config.gain === "auto" ? [] : ["-g", String(config.gain)]),
-    "-",
-  ];
+  const args = ["-d", config.device, "-f", String(config.frequencyHz)];
+  args.push("-M", "fm", "-s", String(SAMPLE_RATE), "-E", "dc");
+  args.push("-p", String(config.ppm));
+  if (config.gain !== "auto") args.push("-g", String(config.gain));
+  return [...args, "-"];
 }
 
 export function multimonArgs(): string[] {
-  return [
-    "-q",
-    "-c",
-    "-a",
-    "POCSAG1200",
-    "-t",
-    "raw",
-    "-f",
-    "alpha",
-    "-C",
-    "SI",
-    "--json",
-    "-",
-  ];
+  return "-q -c -a POCSAG1200 -t raw -f alpha -C SI --json -".split(" ");
 }
 
 export function parseDecoderLine(
