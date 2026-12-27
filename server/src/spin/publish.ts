@@ -83,9 +83,8 @@ export async function syncSpinReport(
   });
 }
 
-interface PublicationOptions {
-  previousRevision?: string;
-  publishingId?: string;
+function reviewDeadline(pager: DocumentSnapshot) {
+  return matchingDeadline(Date.parse(pager.get("receptions").at(-1).time));
 }
 
 // Publish the report, its feed copies and any needed rechecks atomically.
@@ -93,42 +92,36 @@ async function updateSpinReport(
   tx: Transaction,
   previous: DocumentSnapshot,
   report: SpinReport,
-  options: PublicationOptions,
+  source: { previousRevision?: string; publishingId?: string },
 ) {
-  const { previousRevision, publishingId } = options;
   const db = previous.ref.firestore;
   const links = await tx.get(
     db.collection("pagerEvents").where("spinEvent.id", "==", report.id),
   );
-  const others = links.docs.filter((doc) => doc.id !== publishingId);
   const now = Date.now();
   const updatedAt = FieldValue.serverTimestamp();
   tx.update(previous.ref, { ...report, updatedAt });
-  for (const pagerEvent of others) {
-    tx.update(pagerEvent.ref, { spinEvent: report, updatedAt });
-    const expiresAt = matchingDeadline(
-      Date.parse(pagerEvent.get("receptions").at(-1).time),
-    );
-    if (expiresAt > now)
-      tx.set(db.collection("eventJobs").doc(pagerEvent.id), {
-        ...newEventJob(expiresAt, report.id),
-        // Wait for the corrected catalog instead of paying to recheck the old one.
-        ...(previousRevision && { checkedRevision: previousRevision }),
-      });
+  for (const pager of links.docs) {
+    if (pager.id === source.publishingId) continue;
+    tx.update(pager.ref, { spinEvent: report, updatedAt });
+    const expiresAt = reviewDeadline(pager);
+    if (expiresAt > now) {
+      const job = newEventJob(expiresAt, report.id);
+      // Wait for the corrected catalog instead of paying to recheck the old one.
+      if (source.previousRevision)
+        job.checkedRevision = source.previousRevision;
+      tx.set(db.collection("eventJobs").doc(pager.id), job);
+    }
   }
 }
 
 export async function unlinkSpinEvent(db: Firestore, pagerEventId: string) {
   return db.runTransaction(async (tx) => {
-    const rootRef = db.collection("pagerEvents").doc(pagerEventId);
-    const root = await tx.get(rootRef);
+    const root = await tx.get(db.collection("pagerEvents").doc(pagerEventId));
     if (!root.exists) throw new Error("Pager event not found");
     if (root.get("deleted") === true) return false;
-    const eventId = root.get("spinEvent.id");
-    if (typeof eventId !== "string") return false;
-    const expiresAt = matchingDeadline(
-      Date.parse(root.get("receptions").at(-1).time),
-    );
+    if (typeof root.get("spinEvent.id") !== "string") return false;
+    const expiresAt = reviewDeadline(root);
     const jobRef = db.collection("eventJobs").doc(pagerEventId);
     await replaceSpinLink(tx, root);
     if (expiresAt > Date.now()) tx.set(jobRef, newEventJob(expiresAt));
