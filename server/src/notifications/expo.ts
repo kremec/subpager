@@ -33,14 +33,16 @@ function message(
     return { ...notification, title: alert.title, data: { kind: alert.kind } };
 
   const { disabledRegions, androidPagerRows } = device;
-  const { eventId } = alert;
   const session = latest ?? alert.session;
-  const rows = session.title
+  const title = session.title
     .split("\n")
-    .filter((_, i) => !disabledRegions.includes(session.rowRegions[i]!));
-  const title = rows.join("\n");
-  const pagerSessionId = session.id;
-  const data = { eventId, pagerSessionId, pagerRevision: session.revision };
+    .filter((_, i) => !disabledRegions.includes(session.rowRegions[i]!))
+    .join("\n");
+  const data = {
+    eventId: alert.eventId,
+    pagerSessionId: session.id,
+    pagerRevision: session.revision,
+  };
   // The first unit visible to this device must still make an audible alert.
   const visibleUnits = alert.session.rowRegions.filter(
     (region) => !disabledRegions.includes(region),
@@ -52,8 +54,8 @@ function message(
     ...notification,
     title,
     data,
-    tag: pagerSessionId,
-    collapseId: pagerSessionId,
+    tag: session.id,
+    collapseId: session.id,
     categoryId: "pager-units",
   };
 }
