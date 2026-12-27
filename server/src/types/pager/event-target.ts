@@ -1,7 +1,3 @@
-import type {
-  DocumentReference,
-  DocumentSnapshot,
-} from "firebase-admin/firestore";
 import type { PagerReception } from "@shared/events";
 
 export enum NotificationBatch {
@@ -11,9 +7,7 @@ export enum NotificationBatch {
 }
 
 export interface EventTarget {
-  event: DocumentSnapshot;
-  index: DocumentReference;
-  key: string;
+  event: { id: string };
   content: string;
   receivedTime: number;
   reception: PagerReception;

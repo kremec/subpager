@@ -73,12 +73,8 @@ async function main() {
     await db.terminate();
     process.exit(exitCode);
   };
-  process.once("SIGINT", () => {
-    void stop();
-  });
-  process.once("SIGTERM", () => {
-    void stop();
-  });
+  for (const signal of ["SIGINT", "SIGTERM"] as const)
+    process.once(signal, () => void stop());
   outbox.upload();
   if (!noRadio) {
     receiver = new RadioReceiver({
@@ -111,21 +107,19 @@ async function main() {
     }
   }
   if (stopping) return;
-  const checkReception = () => {
-    if (stopping || monitoring) return;
-    monitoring = receptionMonitor
-      .check(receiver?.status())
-      .then(
-        () => reportDowntime(null),
-        (error) =>
-          reportDowntime(
-            error instanceof Error ? error.message : String(error),
-          ),
-      )
-      .finally(() => {
-        monitoring = undefined;
-      });
-  };
+  async function monitor() {
+    try {
+      await receptionMonitor.check(receiver?.status());
+      reportDowntime(null);
+    } catch (error) {
+      reportDowntime(error instanceof Error ? error.message : String(error));
+    } finally {
+      monitoring = undefined;
+    }
+  }
+  function checkReception() {
+    if (!stopping) monitoring ??= monitor();
+  }
   monitorTimer = setInterval(checkReception, 60_000);
   checkReception();
 }

@@ -10,137 +10,75 @@ import {
   pagerNotification,
 } from "@/notifications/pager-notification";
 import type { PagerReception } from "@shared/events";
-import {
-  NotificationBatch,
-  type EventTarget,
-} from "@/types/pager/event-target";
+import { NotificationBatch } from "@/types/pager/event-target";
 import { PageType, type PagerEvent, type Reception } from "@/types/pager/page";
 import { unitDetails } from "@/types/pager/ric-unit";
-import {
-  pageMatcher,
-  echoWindowMs,
-  isEcho,
-  normalizeContent,
-  pagerDay,
-} from "@/pager/group";
+import { pageMatcher } from "@/pager/group";
 import { EventJobState } from "@/types/pager/event-job";
 import type { PushSession } from "@/types/notifications/push-session";
 import { eventJob, SPIN_MATCHING_HORIZON } from "@/spin";
 
-function matchEvent(
-  events: DocumentSnapshot[],
-  page: ReturnType<typeof pageMatcher>,
-  reception: PagerReception,
-) {
-  const matches = [];
-  for (const doc of events) {
-    const candidate = doc.data() as PagerEvent | undefined;
-    if (!candidate || !page.matches(candidate)) continue;
-    const { receptions } = candidate;
-    // Deleted events still suppress echoes, but never gain new rows.
-    if (isEcho(receptions, reception)) return "echo";
-    if (doc.get("deleted") !== true) matches.push({ doc, receptions });
-  }
-  return matches.sort(
-    (a, b) =>
-      a.receptions[0]!.time.localeCompare(b.receptions[0]!.time) ||
-      a.doc.id.localeCompare(b.doc.id),
-  )[0]?.doc;
-}
-
 export class FirebaseInputError extends Error {}
 
-function checkReplay(
-  existing: DocumentSnapshot,
+async function findTarget(
+  db: Firestore,
+  tx: Transaction,
   page: Reception,
-  reception: PagerReception,
-  day: string,
+  group: ReturnType<typeof pageMatcher>,
 ) {
-  if (existing.get("deleted") === true) return;
-  const stored = existing.data() as PagerEvent;
-  if (
-    pagerDay(stored.receptions[0]!.time) !== day ||
-    !isEcho(stored.receptions, reception) ||
-    stored.function !== page.function ||
-    stored.type !== page.type ||
-    normalizeContent(stored.content, " ") !==
-      normalizeContent(page.content, " ")
-  )
+  const events = db.collection("pagerEvents");
+  const days = db.collection("pagerDays");
+  const [source, unit, index] = (await tx.getAll(
+    events.doc(page.sourceId),
+    db.collection("ricUnits").doc(String(page.ric)),
+    days.doc(group.day),
+  )) as [DocumentSnapshot, DocumentSnapshot, DocumentSnapshot];
+
+  if (source.exists) {
+    if (
+      source.get("deleted") === true ||
+      group.isReplay(source.data() as PagerEvent)
+    )
+      return;
     throw new FirebaseInputError(
       `Source ID ${page.sourceId} has conflicting content`,
     );
-}
-
-async function findTarget(db: Firestore, tx: Transaction, page: Reception) {
-  const { sourceId, ric, receivedAt } = page;
-  const receivedTime = Date.parse(receivedAt);
-  const reception = { ric, time: new Date(receivedTime).toISOString() };
-  const day = pagerDay(receivedTime);
-  const events = db.collection("pagerEvents");
-  const days = db.collection("pagerDays");
-  const body = pageMatcher(page);
-
-  const [existing, unit, index] = (await tx.getAll(
-    events.doc(sourceId),
-    db.collection("ricUnits").doc(String(ric)),
-    days.doc(day),
-  )) as [DocumentSnapshot, DocumentSnapshot, DocumentSnapshot];
-  if (existing.exists) return checkReplay(existing, page, reception, day);
-
-  const candidates = async (doc: DocumentSnapshot) => {
-    const entries: { id: string; key: string }[] = doc.get("entries") ?? [];
-    const refs = entries
-      .filter((entry) => entry.key === body.key)
-      .map(({ id }) => events.doc(id));
-    return refs.length
-      ? matchEvent(await tx.getAll(...refs), body, reception)
-      : undefined;
-  };
-  const match = await candidates(index);
-  if (match === "echo") return;
-  // Adjacent days can suppress an echo but never join the current event.
-  for (const edge of [
-    receivedTime - echoWindowMs,
-    receivedTime + echoWindowMs,
-  ]) {
-    const adjacent = pagerDay(edge);
-    if (
-      adjacent !== day &&
-      (await candidates(await tx.get(days.doc(adjacent)))) === "echo"
-    )
-      return;
   }
 
-  const event = match ?? existing;
-  const previous: PagerReception[] = event.get("receptions") ?? [];
-  const row = { ...reception, ...unitDetails.safeParse(unit.data()).data };
-  const content: string =
-    event.get("content") ?? normalizeContent(page.content);
-  const batch = notificationBatch(previous, receivedTime);
-  const receptions = [...previous, row].sort((a, b) =>
-    a.time.localeCompare(b.time),
+  const matches = [];
+  for (const day of group.days) {
+    const doc = day === group.day ? index : await tx.get(days.doc(day));
+    const entries: { id: string; key: string }[] = doc.get("entries") ?? [];
+    const refs = entries
+      .filter(({ key }) => key === group.key)
+      .map(({ id }) => events.doc(id));
+    if (!refs.length) continue;
+    for (const event of await tx.getAll(...refs)) {
+      const candidate = event.data() as PagerEvent | undefined;
+      if (!candidate || !group.matches(candidate)) continue;
+      // Deleted events and adjacent dates suppress echoes but cannot gain rows.
+      if (group.isEcho(candidate)) return;
+      if (day === group.day && event.get("deleted") !== true)
+        matches.push({ event, time: candidate.receptions[0]!.time });
+    }
+  }
+  matches.sort(
+    (a, b) =>
+      a.time.localeCompare(b.time) || a.event.id.localeCompare(b.event.id),
   );
-  return {
-    index: index.ref,
-    key: body.key,
-    event,
-    content,
-    receivedTime,
-    reception: row,
-    receptions,
-    batch,
-  } satisfies EventTarget;
+  return { event: matches[0]?.event ?? source, index: index.ref, unit };
 }
 
 // Keep all reads ahead of writes. Only the committed transaction returns an alert.
 export async function ingest(db: Firestore, page: Reception) {
   if (page.type === PageType.TONE) return;
   const now = Date.now();
+  const group = pageMatcher(page);
+  const { receivedTime, key } = group;
   return db.runTransaction(async (tx) => {
-    const target = await findTarget(db, tx, page);
+    const target = await findTarget(db, tx, page, group);
     if (!target) return;
-    const { index, key, event, receivedTime, content, batch, receptions } =
-      target;
+    const { event, index, unit } = target;
     const fresh = receivedTime + notificationTtlMs > now;
     const push = db.collection("pushSessions").doc(event.id);
     const jobs = db.collection("eventJobs").doc(event.id);
@@ -148,6 +86,17 @@ export async function ingest(db: Firestore, page: Reception) {
       ? await tx.getAll(jobs, ...(fresh ? [push] : []))
       : [];
 
+    const previous: PagerReception[] = event.get("receptions") ?? [];
+    const reception = {
+      ric: page.ric,
+      time: new Date(receivedTime).toISOString(),
+      ...unitDetails.safeParse(unit.data()).data,
+    };
+    const content: string = event.get("content") ?? group.content;
+    const batch = notificationBatch(previous, receivedTime);
+    const receptions = [...previous, reception].sort((a, b) =>
+      a.time.localeCompare(b.time),
+    );
     const update = { receptions, updatedAt: FieldValue.serverTimestamp() };
     if (event.exists) tx.update(event.ref, update);
     else {
@@ -181,7 +130,7 @@ export async function ingest(db: Firestore, page: Reception) {
 
     if (!fresh) return;
     const alert = pagerNotification(
-      target,
+      { event, content, receivedTime, reception, receptions, batch },
       page.sourceId,
       now,
       session?.data() as PushSession | undefined,
