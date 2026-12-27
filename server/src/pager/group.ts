@@ -1,4 +1,5 @@
 import leven from "leven";
+
 import {
   PageType,
   type PageBody,
@@ -30,8 +31,7 @@ function normalizeContent(content: string, lineBreak = "\n") {
   );
 }
 
-// Allow one decoding error per 50 characters in text pages, at most three.
-function comparison(page: PageBody) {
+function pageSignature(page: PageBody) {
   const content = normalizeContent(page.content);
   const text = content
     .normalize("NFD")
@@ -39,6 +39,8 @@ function comparison(page: PageBody) {
     .toUpperCase()
     .replace(/\s+/g, " ")
     .trim();
+
+  // Allow one decoding error per 50 characters in text pages, at most three.
   const allowedErrors =
     page.type === PageType.ALPHA
       ? Math.min(3, Math.floor(text.length / 50))
@@ -51,16 +53,19 @@ function comparison(page: PageBody) {
   return { content, text, key, allowedErrors };
 }
 
-// A page is compared with several possible anchors, sometimes across midnight.
+export type PageMatcher = ReturnType<typeof pageMatcher>;
+
+// Compute the incoming page's signature once, even when Firestore retries.
 export function pageMatcher(page: Reception) {
   const receivedTime = Date.parse(page.receivedAt);
   const day = pagerDay(receivedTime);
+  // An echo can fall on the other side of local midnight.
   const days = new Set([
     day,
     pagerDay(receivedTime - echoWindowMs),
     pagerDay(receivedTime + echoWindowMs),
   ]);
-  const { content, text, key, allowedErrors } = comparison(page);
+  const { content, text, key, allowedErrors } = pageSignature(page);
 
   function isEcho(event: PagerEvent) {
     return event.receptions.some(
@@ -82,8 +87,8 @@ export function pageMatcher(page: Reception) {
     );
   }
 
-  function matches(anchor: PageBody) {
-    const other = comparison(anchor);
+  function matches(candidate: PageBody) {
+    const other = pageSignature(candidate);
     if (key !== other.key) return false;
     if (text === other.text) return true;
     const limit = Math.min(allowedErrors, other.allowedErrors);
