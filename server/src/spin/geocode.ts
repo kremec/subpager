@@ -7,38 +7,11 @@ import {
 } from "@/spin/gurs";
 import type { SpinReport } from "@/types/spin/catalog";
 
-export interface SpinAddress {
-  address: string;
-  latitude: number;
-  longitude: number;
-}
+export type SpinAddress = ReturnType<typeof formatAddress>;
 
 const cache = new Map<string, SpinAddress[]>();
 const addressPattern =
   /(?:^|, *)(?<source>(?<name>[a-z0-9. -]+?) \/?(?<number>\d{1,4})(?<suffix>[a-z]| [a-z](?=,|$))?)(?=,|$| (?<note>[a-z. ()-]+)$)/;
-
-function parseAddress(text: string) {
-  const { source, name, number, suffix, note } =
-    addressPattern.exec(text)?.groups ?? {};
-  if (!source || !name || !number) return;
-  // Don't mistake a house suffix or distance for a note. "v" means "in".
-  if (note && !note.startsWith("v ") && /^(?:[a-z]|km)\b/.test(note)) return;
-
-  const fullName = name.trim();
-  const words = fullName.split(" ").slice(-5);
-  const names = words.map((_, i) => words.slice(i).join(" "));
-  return { source, fullName, names, number, suffix: suffix?.trim() ?? "" };
-}
-
-// For "Lidl Nova vas 12, Krško", try "Lidl Nova vas", "Nova vas", then
-// "vas". If "Nova vas" matches, keep "Lidl" and "Krško" as town clues.
-function chooseStreet(names: string[], points: GursPoint[]) {
-  const byStreet = Map.groupBy(points, (point) =>
-    normalizeAddress(point.street),
-  );
-  const name = names.find((candidate) => byStreet.has(candidate));
-  if (name) return { name, points: byStreet.get(name)! };
-}
 
 // A landmark and town often share one clause ("LIDL KRANJ").
 // Keep abbreviated names together ("Vel. Lašče" is not "Lašče").
@@ -69,13 +42,12 @@ async function hasConflictingPlace(
   return conflicts.some(Boolean);
 }
 
-function formatAddress(point: GursPoint, houseNumber: string): SpinAddress {
+function formatAddress(point: GursPoint, houseNumber: string) {
   const { street, town, municipality, latitude, longitude } = point;
   if (!Number.isFinite(latitude) || !Number.isFinite(longitude))
     throw new Error("Missing GURS coordinates");
-  const places = [...new Set([town, municipality])].filter(
-    (place) => place !== street,
-  );
+  const places = new Set([town, municipality]);
+  places.delete(street);
   return {
     address: [street + " " + houseNumber, ...places].join(", "),
     latitude,
@@ -83,26 +55,35 @@ function formatAddress(point: GursPoint, houseNumber: string): SpinAddress {
   };
 }
 
-async function lookup(
-  text: string,
-  signal: AbortSignal,
-): Promise<SpinAddress[]> {
-  const address = parseAddress(text);
-  if (!address) return [];
+async function lookup(text: string, signal: AbortSignal) {
+  const { source, name, number, suffix, note } =
+    addressPattern.exec(text)?.groups ?? {};
+  if (!source || !name || !number) return [];
+  // Don't mistake a house suffix or distance for a note. "v" means "in".
+  if (note && !note.startsWith("v ") && /^(?:[a-z]|km)\b/.test(note)) return [];
 
-  const { source, fullName, names, number, suffix } = address;
-  const points = await findHouseNumbers(names, number, suffix, signal);
-  const street = chooseStreet(names, points);
+  // Try "Lidl Nova vas", "Nova vas", then "vas". Keep "Lidl" as a town
+  // clue if "Nova vas" is the longest official match.
+  const fullName = name.trim();
+  const words = fullName.split(" ").slice(-5);
+  const names = words.map((_, i) => words.slice(i).join(" "));
+  const letter = suffix?.trim() ?? "";
+  const points = await findHouseNumbers(names, number, letter, signal);
+  const byStreet = Map.groupBy(points, (point) =>
+    normalizeAddress(point.street),
+  );
+  const street = names.find((candidate) => byStreet.has(candidate));
   if (!street) return [];
 
-  const prefix = fullName.slice(0, -street.name.length).trim();
+  const matches = byStreet.get(street)!;
+  const prefix = fullName.slice(0, -street.length).trim();
   const context = text
     .replace(source, prefix)
     .split(/[,()]/)
     .map((part) => part.trim())
     .filter(Boolean);
   const surroundingText = " " + context.join(" ") + " ";
-  const local = street.points.filter(({ town, municipality }) =>
+  const local = matches.filter(({ town, municipality }) =>
     [town, municipality].some((place) =>
       surroundingText.includes(" " + normalizeAddress(place) + " "),
     ),
@@ -112,8 +93,8 @@ async function lookup(
     const longerName = prefix ? fullName : undefined;
     if (await hasConflictingPlace(context, longerName, signal)) return [];
   }
-  const candidates = local.length ? local : street.points;
-  return candidates.map((point) => formatAddress(point, number + suffix));
+  const candidates = local.length ? local : matches;
+  return candidates.map((point) => formatAddress(point, number + letter));
 }
 
 export class GeocodeError extends Error {}
