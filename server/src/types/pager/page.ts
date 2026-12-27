@@ -1,4 +1,4 @@
-import type { PagerReception } from "@shared/events";
+import type { PagerReception, SpinEvent } from "@shared/events";
 
 export enum PageType {
   ALPHA = "alpha",
@@ -22,4 +22,6 @@ export interface Reception extends Page {
 
 export interface PagerEvent extends PageBody {
   receptions: PagerReception[];
+  spinEvent?: SpinEvent;
+  deleted?: true;
 }

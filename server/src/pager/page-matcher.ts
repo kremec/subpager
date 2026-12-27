@@ -11,10 +11,6 @@ const dayFormatter = new Intl.DateTimeFormat("en-CA", {
   day: "2-digit",
 });
 
-function pagerDay(time: string | number) {
-  return dayFormatter.format(new Date(time));
-}
-
 function normalizeContent(content: string) {
   return (
     content
@@ -50,12 +46,12 @@ export type PageMatcher = ReturnType<typeof pageMatcher>;
 // Compute the incoming page's signature once, even when Firestore retries.
 export function pageMatcher(page: Reception) {
   const receivedTime = Date.parse(page.receivedAt);
-  const day = pagerDay(receivedTime);
+  const today = dayFormatter.format(receivedTime);
   // An echo can fall on the other side of local midnight.
   const days = new Set([
-    day,
-    pagerDay(receivedTime - echoWindowMs),
-    pagerDay(receivedTime + echoWindowMs),
+    today,
+    dayFormatter.format(receivedTime - echoWindowMs),
+    dayFormatter.format(receivedTime + echoWindowMs),
   ]);
   const { content, text, key, allowedErrors } = pageSignature(page);
 
@@ -67,13 +63,28 @@ export function pageMatcher(page: Reception) {
     );
   }
 
-  function matches(candidate: PageBody) {
-    const other = pageSignature(candidate);
-    if (key !== other.key) return false;
-    if (text === other.text) return true;
-    const limit = Math.min(allowedErrors, other.allowedErrors);
-    return leven(text, other.text, { maxDistance: limit + 1 }) <= limit;
+  // An event only has receptions from one day.
+  function isToday(event: PagerEvent) {
+    const firstTime = Date.parse(event.receptions[0]!.time);
+    return dayFormatter.format(firstTime) === today;
   }
 
-  return { key, day, days, receivedTime, content, isEcho, matches };
+  function matches(candidate: PageBody) {
+    const other = pageSignature(candidate);
+    const limit = Math.min(allowedErrors, other.allowedErrors);
+    return (
+      key === other.key &&
+      leven(text, other.text, { maxDistance: limit + 1 }) <= limit
+    );
+  }
+
+  return {
+    key,
+    days: [...days],
+    receivedTime,
+    content,
+    isEcho,
+    isToday,
+    matches,
+  };
 }

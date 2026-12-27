@@ -8,7 +8,7 @@ import type { PagerReception } from "@shared/events";
 import { regionOf } from "@shared/event-filters";
 
 const sessionWindowMs = 3 * 60_000;
-export const notificationTtlMs = 5 * 60_000;
+const notificationTtlMs = 5 * 60_000;
 
 // Each paging session starts at its first reception. Later calls never extend it.
 export function sessionPosition(
