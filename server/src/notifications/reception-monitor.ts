@@ -2,7 +2,6 @@ import {
   FieldValue,
   Timestamp,
   type Firestore,
-  type Transaction,
 } from "firebase-admin/firestore";
 
 import type { PushSender } from "@/notifications/push-sender";
@@ -47,8 +46,29 @@ export function startReceptionMonitor(
       // Read and mark stale receivers in one transaction so only one peer alerts.
       const stale = await tx.get(health.where("lastSeen", "<=", cutoff));
       if (lastAudioAt) {
-        const alert = await heartbeat(tx, lastAudioAt(), now);
-        if (alert) pending.set(receiverId, alert);
+        const audioAt = lastAudioAt();
+        const ref = health.doc(receiverId);
+        const previous = await tx.get(ref);
+        const notified = previous.get("notified");
+        const lastSeen = FieldValue.serverTimestamp();
+
+        // Quiet pager traffic is normal. Check audio instead.
+        if (now - audioAt < AUDIO_STALE_MS) {
+          tx.set(ref, { lastSeen, notified: false });
+          if (notified) pending.set(receiverId, "recovered");
+        } else if (notified) {
+          tx.update(ref, { lastSeen });
+        } else {
+          const outageSince: number = previous.get("outageSince") ?? now;
+          const notify =
+            now - outageSince >= AUDIO_ALERT_AFTER_MS && pushes.hasMaintainers;
+          tx.set(ref, {
+            lastSeen,
+            outageSince,
+            notified: notify ? "audio" : false,
+          });
+          if (notify) pending.set(receiverId, "audio");
+        }
       }
 
       if (!pushes.hasMaintainers) return pending;
@@ -69,35 +89,6 @@ export function startReceptionMonitor(
         expiresAt: now + ALERT_TTL_MS,
       });
     }
-  }
-
-  async function heartbeat(tx: Transaction, audioAt: number, now: number) {
-    const ref = health.doc(receiverId);
-    const previous = await tx.get(ref);
-    const notified = previous.get("notified");
-    const lastSeen = FieldValue.serverTimestamp();
-
-    // Silence between calls is normal. Check audio, not pager traffic.
-    const healthy = now - audioAt < AUDIO_STALE_MS;
-
-    if (healthy) {
-      tx.set(ref, { lastSeen, notified: false });
-      return notified ? ("recovered" as const) : undefined;
-    }
-    if (notified) {
-      tx.update(ref, { lastSeen });
-      return;
-    }
-
-    const outageSince: number = previous.get("outageSince") ?? now;
-    const notify =
-      now - outageSince >= AUDIO_ALERT_AFTER_MS && pushes.hasMaintainers;
-    tx.set(ref, {
-      lastSeen,
-      outageSince,
-      notified: notify ? "audio" : false,
-    });
-    if (notify) return "audio" as const;
   }
 
   const timer = schedule("Reception monitoring", () => ({ at }), check);
