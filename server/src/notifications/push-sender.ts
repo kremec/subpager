@@ -11,8 +11,9 @@ import {
 } from "@/types/notifications/push-notification";
 import { showsContent } from "@shared/event-filters";
 
-// Expo's limit per request.
+// Expo accepts 100 messages per request and 600 per second.
 const BATCH_SIZE = 100;
+const BATCH_INTERVAL_MS = 167;
 
 function subscribed(device: Device, alert: PushNotification) {
   if (alert.kind === PushKind.DOWNTIME) return device.maintainer;
@@ -28,6 +29,7 @@ export function startPushSender(db: Firestore) {
   const sending = new Set<Promise<void>>();
   const loaded = Promise.withResolvers<void>();
   let devices: Device[] = [];
+  let nextBatchAt = 0;
 
   const approved = db.collection("users").where("approved", "==", true);
   const unsubscribe = watchQuery("users", approved, (docs) => {
@@ -50,14 +52,15 @@ export function startPushSender(db: Firestore) {
 
     // Read the roster last. Users can revoke access or opt out while we wait.
     const recipients = devices.filter((device) => subscribed(device, alert));
-    const requests = [];
-    for (let i = 0; i < recipients.length; i += BATCH_SIZE)
-      requests.push(
-        sendPush(alert, recipients.slice(i, i + BATCH_SIZE), latest).catch(
-          (error) => logError("Expo: " + error.message),
-        ),
+    for (let i = 0; i < recipients.length; i += BATCH_SIZE) {
+      const at = Math.max(Date.now(), nextBatchAt);
+      nextBatchAt = at + BATCH_INTERVAL_MS;
+      await Bun.sleep(at - Date.now());
+      const batch = recipients.slice(i, i + BATCH_SIZE);
+      await sendPush(alert, batch, latest).catch((error) =>
+        logError("Expo: " + error.message),
       );
-    await Promise.all(requests);
+    }
   }
 
   return {
