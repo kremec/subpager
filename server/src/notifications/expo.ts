@@ -65,7 +65,6 @@ export async function sendPush(
   devices: Device[],
   latest?: PushSession,
 ) {
-  if (Date.now() >= alert.expiresAt) return;
   const accessToken = process.env.EXPO_ACCESS_TOKEN;
   const response = await fetch("https://exp.host/--/api/v2/push/send", {
     method: "POST",

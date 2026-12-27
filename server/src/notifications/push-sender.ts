@@ -52,15 +52,20 @@ export function startPushSender(db: Firestore) {
 
     // Read the roster last. Users can revoke access or opt out while we wait.
     const recipients = devices.filter((device) => subscribed(device, alert));
+    const requests = [];
     for (let i = 0; i < recipients.length; i += BATCH_SIZE) {
       const at = Math.max(Date.now(), nextBatchAt);
+      if (at >= alert.expiresAt) break;
       nextBatchAt = at + BATCH_INTERVAL_MS;
       await Bun.sleep(at - Date.now());
       const batch = recipients.slice(i, i + BATCH_SIZE);
-      await sendPush(alert, batch, latest).catch((error) =>
-        logError("Expo: " + error.message),
+      requests.push(
+        sendPush(alert, batch, latest).catch((error) =>
+          logError("Expo: " + error.message),
+        ),
       );
     }
+    await Promise.all(requests);
   }
 
   return {
