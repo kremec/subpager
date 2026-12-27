@@ -6,8 +6,7 @@ import { logInfo } from "@/log";
 import { BYTES_PER_SECOND, SAMPLE_RATE } from "@/radio/audio";
 import type { Page } from "@/types/pager/page";
 
-const size = (chunks: Buffer[]) =>
-  chunks.reduce((bytes, chunk) => bytes + chunk.length, 0);
+const audioBytes = (seconds: number) => Math.floor(seconds * SAMPLE_RATE) * 2;
 
 function wavHeader(pcmBytes: number) {
   const header = Buffer.alloc(44);
@@ -29,31 +28,28 @@ function wavHeader(pcmBytes: number) {
 /** Save the audio around decoded calls. Nearby calls share a clip. */
 export function recordClips(config: Config, report: (error: string) => void) {
   const { directory, preSeconds, postSeconds } = config.clips;
-  const preBytes = preSeconds * BYTES_PER_SECOND;
-  const postBytes = postSeconds * BYTES_PER_SECOND;
-  const maxBytes = Math.max(30 * BYTES_PER_SECOND, preBytes + postBytes);
-  let recent: Buffer[] = [];
-  let clip: { chunks: Buffer[]; calls: Page[]; remaining: number } | undefined;
+  const preBytes = audioBytes(preSeconds);
+  const postBytes = audioBytes(postSeconds);
+  const maxBytes = audioBytes(Math.max(30, preSeconds + postSeconds));
+  let audio = Buffer.alloc(0);
+  let calls: Page[] = [];
+  let end = 0;
   let writing = Promise.resolve();
 
   function push(pcm: Buffer) {
-    recent.push(pcm);
-    while (size(recent.slice(1)) >= preBytes) recent.shift();
-    if (!clip) return;
-    clip.chunks.push(pcm);
-    clip.remaining -= pcm.length;
-    if (clip.remaining <= 0 || size(clip.chunks) >= maxBytes) flush();
+    audio = Buffer.concat([audio, pcm]);
+    if (audio.length >= end) flush();
+    // Between clips, keep only what a new call needs.
+    if (!calls.length) audio = audio.subarray(-preBytes);
   }
 
   function record(call: Page) {
-    clip ??= { chunks: [...recent], calls: [], remaining: 0 };
-    clip.calls.push(call);
-    clip.remaining = postBytes;
+    calls.push(call);
+    end = Math.min(audio.length + postBytes, maxBytes);
   }
 
-  async function save(chunks: Buffer[], calls: Page[]) {
+  async function save(pcm: Buffer, calls: Page[]) {
     await mkdir(directory, { recursive: true, mode: 0o700 });
-    const pcm = Buffer.concat(chunks);
     const time = calls[0]!.receivedAt.replace(/[:.]/g, "-");
     const path = join(directory, `subpager-decoded-${time}.wav`);
     const mode = 0o600;
@@ -69,13 +65,13 @@ export function recordClips(config: Config, report: (error: string) => void) {
   }
 
   function flush() {
-    if (clip) {
-      const { chunks, calls } = clip;
-      writing = writing
-        .then(() => save(chunks, calls))
-        .catch((error) => report(`Clip write failed: ${String(error)}`));
-    }
-    clip = undefined;
+    if (!calls.length) return;
+    const pcm = audio.subarray(0, end);
+    const recorded = calls;
+    calls = [];
+    writing = writing
+      .then(() => save(pcm, recorded))
+      .catch((error) => report(`Clip write failed: ${String(error)}`));
   }
 
   return {
@@ -84,7 +80,7 @@ export function recordClips(config: Config, report: (error: string) => void) {
     // The tuner stopped, so later audio does not follow on from this.
     flush() {
       flush();
-      recent = [];
+      audio = Buffer.alloc(0);
     },
     written: () => writing,
   };
