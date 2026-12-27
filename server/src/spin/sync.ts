@@ -11,7 +11,6 @@ import { readCache, writeJson } from "@/storage";
 import {
   cachedReport,
   spinReport,
-  storedNotice,
   type CachedReport,
   type CatalogEntry,
   type SpinReport,
@@ -24,7 +23,6 @@ const briefRetries = 2;
 interface PendingRead {
   due: number;
   attempts: number;
-  expiresAt: number;
 }
 
 function hash(value: unknown) {
@@ -35,11 +33,8 @@ export function createSpinSync(db: Firestore, url: string, cachePath: string) {
   const catalog = { reports: [] as CatalogEntry[], revision: "" };
   const cached = new Map<string, CachedReport>();
   const pending = new Map<string, PendingRead>();
-  const queuePath = `${cachePath}.pending`;
   for (const report of readCache(cachePath, cachedReport))
     cached.set(report.id, report);
-  for (const { id, expiresAt } of readCache(queuePath, storedNotice))
-    pending.set(id, { due: 0, attempts: 0, expiresAt });
 
   const abort = new AbortController();
   let pollAt = 0;
@@ -62,13 +57,8 @@ export function createSpinSync(db: Firestore, url: string, cachePath: string) {
     }
 
     function notify(id: string) {
-      const now = Date.now();
       // Group repeated notices for the same incident.
-      pending.set(id, {
-        due: now + 1000,
-        attempts: 0,
-        expiresAt: now + SPIN_MATCHING_HORIZON,
-      });
+      pending.set(id, { due: Date.now() + 1000, attempts: 0 });
       timer.wake();
     }
 
@@ -85,78 +75,66 @@ export function createSpinSync(db: Firestore, url: string, cachePath: string) {
 
   function save() {
     writeJson(cachePath, [...cached.values()]);
-    writeJson(
-      queuePath,
-      [...pending].map(([id, { expiresAt }]) => ({ id, expiresAt })),
-    );
-  }
-
-  async function poll() {
-    const now = Date.now();
-    if (pollAt > now) return;
-    pollAt = now + pollInterval;
-    // Compare with peers even if SPIN has no updates.
-    changed = true;
-
-    let ids = new Set<string>();
-    let failure: unknown;
-    try {
-      ids = await fetchIncidentIds(url, abort.signal);
-    } catch (error) {
-      failure = error;
-      pollAt = now + retryDelay;
-    }
-    for (const id of [...ids, ...cached.keys()]) {
-      if (!pending.has(id))
-        pending.set(id, {
-          due: now,
-          attempts: briefRetries,
-          expiresAt: now + pollInterval,
-        });
-    }
-    return failure;
-  }
-
-  // The newest read goes first, so live notices don't wait for a full refresh.
-  function nextRead(failed: ReadonlySet<PendingRead>) {
-    const now = Date.now();
-    return [...pending]
-      .filter(([, read]) => read.due <= now && !failed.has(read))
-      .sort(([, a], [, b]) => b.due - a.due)[0];
   }
 
   async function run(onChange: () => void) {
-    save();
-    let failure = await poll();
-
-    // Leave failed reads for a later run, so an outage can't hold up matching.
-    const failed = new Set<PendingRead>();
-    for (let entry; (entry = nextRead(failed));) {
-      const [id, read] = entry;
-      let done = false;
-      try {
-        const report = await fetchReport(id, abort.signal);
-        if (report) update(report);
-        done = !!report || read.attempts >= briefRetries;
-      } catch (error) {
-        abort.signal.throwIfAborted();
-        failure = error;
-        failed.add(read);
-      }
-      // Keep a newer notice that arrived during the request.
-      if (pending.get(id) !== read) continue;
-      const now = Date.now();
-      if (done || read.expiresAt <= now) pending.delete(id);
-      else
-        read.due = now + (read.attempts++ < briefRetries ? 5000 : retryDelay);
+    let failure: unknown;
+    try {
+      await refresh();
+    } catch (error) {
+      abort.signal.throwIfAborted();
+      failure = error;
     }
-
+    // An outage must not hold up matching against the reports already read.
     save();
     if (changed) {
       await publish();
       onChange();
     }
     if (failure) throw failure;
+  }
+
+  async function refresh() {
+    if (pollAt <= Date.now()) {
+      pollAt = Date.now() + retryDelay;
+      // Compare with peers even if SPIN has no updates.
+      changed = true;
+      queue(cached.keys());
+      queue(await fetchIncidentIds(url, abort.signal));
+      pollAt = Date.now() + pollInterval;
+    }
+
+    for (let entry; (entry = nextRead());) {
+      const [id, { attempts }] = entry;
+      pending.delete(id);
+      const delay = attempts < briefRetries ? 5000 : retryDelay;
+      const retry = { due: Date.now() + delay, attempts: attempts + 1 };
+      try {
+        const report = await fetchReport(id, abort.signal);
+        if (report) update(report);
+        else if (attempts < briefRetries) defer(id, retry);
+      } catch (error) {
+        defer(id, retry);
+        throw error;
+      }
+    }
+  }
+
+  function queue(ids: Iterable<string>) {
+    for (const id of ids)
+      defer(id, { due: Date.now(), attempts: briefRetries });
+  }
+
+  // Keep a newer notice.
+  function defer(id: string, read: PendingRead) {
+    if (!pending.has(id)) pending.set(id, read);
+  }
+
+  // The newest read goes first, so live notices don't wait for a full refresh.
+  function nextRead() {
+    return [...pending]
+      .filter(([, read]) => read.due <= Date.now())
+      .sort(([, a], [, b]) => b.due - a.due)[0];
   }
 
   function update(report: SpinReport) {
