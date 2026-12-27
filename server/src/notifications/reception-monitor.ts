@@ -53,11 +53,13 @@ export function startReceptionMonitor(
         const lastSeen = FieldValue.serverTimestamp();
 
         // Quiet pager traffic is normal. Check audio instead.
-        if (now - audioAt < AUDIO_STALE_MS) {
+        const healthy = now - audioAt < AUDIO_STALE_MS;
+        if (notified && !(healthy && pushes.hasMaintainers)) {
+          // Keep the outage until someone can be told about the recovery.
+          tx.update(ref, { lastSeen });
+        } else if (healthy) {
           tx.set(ref, { lastSeen, notified: false });
           if (notified) pending.set(receiverId, "recovered");
-        } else if (notified) {
-          tx.update(ref, { lastSeen });
         } else {
           const outageSince: number = previous.get("outageSince") ?? now;
           const notify =
