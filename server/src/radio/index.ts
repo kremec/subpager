@@ -7,9 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { Config } from "@/config";
 import { createErrorReporter, errorMessage, logInfo } from "@/log";
 import { PagerLowPass, SAMPLE_RATE } from "@/radio/audio";
-import { recordClips } from "@/radio/clip";
 import { parseDecoderLine } from "@/radio/decoder";
-import { recoverUsb } from "@/radio/recover-usb";
 import type { Page } from "@/types/pager/page";
 
 // What rtl_fm prints on every normal start.
@@ -39,9 +37,6 @@ export function startReceiver(config: Config, onCall: (call: Page) => void) {
   const shutdown = new AbortController();
   const report = createErrorReporter("Receiver");
   const diagnostic = createErrorReporter("Radio diagnostic");
-  const clips = config.clips.enabled
-    ? recordClips(config, diagnostic)
-    : undefined;
   let lastAudioAt = 0;
   let restarts = 0;
 
@@ -75,7 +70,7 @@ export function startReceiver(config: Config, onCall: (call: Page) => void) {
       const tuner = start("rtl_fm", rtlFmPath, rtlFmArgs);
       await Promise.all([once(decoder, "spawn"), once(tuner, "spawn")]);
       const audio = new PagerLowPass();
-      audio.on("data", (pcm: Buffer) => {
+      audio.on("data", () => {
         if (signal.aborted) return;
         watchdog.refresh();
         if (!lastAudioAt) {
@@ -84,7 +79,6 @@ export function startReceiver(config: Config, onCall: (call: Page) => void) {
           logInfo("Receiver PCM resumed");
         }
         lastAudioAt = Date.now();
-        clips?.push(pcm);
       });
       pipeline(tuner.stdout, audio, decoder.stdin, (error) => {
         if (!error || signal.aborted) return;
@@ -95,9 +89,7 @@ export function startReceiver(config: Config, onCall: (call: Page) => void) {
       });
       createInterface({ input: decoder.stdout }).on("line", (line) => {
         const call = signal.aborted ? undefined : parseDecoderLine(line);
-        if (!call) return;
-        clips?.record(call);
-        onCall(call);
+        if (call) onCall(call);
       });
 
       if (!signal.aborted) await once(signal, "abort");
@@ -105,7 +97,6 @@ export function startReceiver(config: Config, onCall: (call: Page) => void) {
     } finally {
       session.abort();
       clearTimeout(watchdog);
-      clips?.flush();
       lastAudioAt = 0;
       await Promise.all(children.map(terminate));
     }
@@ -114,10 +105,6 @@ export function startReceiver(config: Config, onCall: (call: Page) => void) {
   async function supervise() {
     const { signal } = shutdown;
     while (!signal.aborted) {
-      await recoverUsb().catch((error) =>
-        diagnostic("USB recovery: " + String(error)),
-      );
-      if (signal.aborted) return;
       try {
         await listen();
       } catch (error) {
@@ -135,7 +122,6 @@ export function startReceiver(config: Config, onCall: (call: Page) => void) {
     async stop() {
       shutdown.abort();
       await running;
-      await clips?.written();
     },
   };
 }

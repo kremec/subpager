@@ -12,23 +12,46 @@ The [University of Ljubljana receiver study](https://www.lait.fe.uni-lj.si/gradi
 
 ## Install and run on Linux
 
-On Debian or Ubuntu, install [Bun](https://bun.sh/docs/installation) 1.4.3 or newer, then run from the repository root:
+Install [Bun](https://bun.sh/docs/installation) 1.4.3 or newer and the `rtl-sdr` package. On Debian or Ubuntu, build the decoder from `server/`:
 
 ```sh
-bun install
-cd server
-bun run setup
-# Configure Firebase in config.json before starting.
-bun run start
+sudo apt-get install rtl-sdr build-essential cmake git
+git clone --branch 1.6.1 --depth 1 https://github.com/EliasOenal/multimon-ng.git /tmp/multimon-ng
+cmake -S /tmp/multimon-ng -B /tmp/multimon-ng/build -DCMAKE_BUILD_TYPE=Release -DX11_SUPPORT=OFF -DPULSE_AUDIO_SUPPORT=OFF -DSDL3_SCOPE=OFF -DBUILD_GEN_NG=OFF
+cmake --build /tmp/multimon-ng/build --target multimon-ng
+install -D /tmp/multimon-ng/build/multimon-ng bin/multimon-ng-1.6.1
 ```
 
-Setup uses apt to install the receiver and build tools, builds `bin/multimon-ng-1.6.1`, and creates `config.json` only if missing. On other Linux distributions, install `rtl-sdr` and `multimon-ng 1.6.1` manually, run `bun run init`, and set `radio.multimonPath` to the installed decoder.
+Do not run the server as root. To give its user access to the receiver, add this to `/etc/udev/rules.d/70-subpager-rtlsdr.rules` with that user's group, run `sudo udevadm control --reload-rules`, then unplug and replug the receiver:
 
-For non-root USB permissions on Debian or Ubuntu, run `bun run setup --configure-usb`, then unplug/replug the receiver. If Linux's DVB driver owns the dongle, follow the [Nooelec Ubuntu guide](https://www.nooelec.com/store/downloads/dl/file/id/72/product/0/nesdr_installation_manual_for_ubuntu.pdf). Do not run the server as root.
+```text
+SUBSYSTEM=="usb", ATTR{idVendor}=="0bda", ATTR{idProduct}=="2838", GROUP="subpager", MODE="0660"
+SUBSYSTEM=="usb", ATTR{idVendor}=="0bda", ATTR{idProduct}=="2832", GROUP="subpager", MODE="0660"
+```
+
+If Linux's DVB driver owns the dongle, follow the [Nooelec Ubuntu guide](https://www.nooelec.com/store/downloads/dl/file/id/72/product/0/nesdr_installation_manual_for_ubuntu.pdf). After completing the configuration below, run `bun install` and `bun run start`.
 
 ## Configuration
 
-Set `SUBPAGER_CONFIG` to select a config file; it defaults to `./config.json`. Paths are relative to that file, and executable names without a slash use PATH. Restart the server after any change.
+Create `server/config.json`, readable only by the server's user:
+
+```json
+{
+  "receiverId": "main",
+  "radio": {
+    "frequencyHz": 173250000,
+    "device": "0",
+    "gain": "auto",
+    "ppm": 0,
+    "rtlFmPath": "rtl_fm",
+    "multimonPath": "./bin/multimon-ng-1.6.1"
+  },
+  "outbox": "./data/outbox",
+  "firebase": { "serviceAccountPath": "./receiver-service-account.json" }
+}
+```
+
+Set `SUBPAGER_CONFIG` to use another file. Paths are relative to that file, and executable names without a slash use PATH. Restart the server after any change.
 
 1. Download a service account JSON from Firebase project settings and store it outside Git with private file permissions. Set `firebase.serviceAccountPath`.
 2. Enable anonymous Firebase Auth and deploy the Firestore rules from the repository root.
@@ -45,7 +68,6 @@ bun run member:approve DEVICE_UID "Name"
 bun run member:revoke DEVICE_UID
 bun run member:list
 bun run ric:sync FILE                 # replace all RIC mappings and refresh stored events
-bun run ric:sync --refresh            # refresh stored events from the current mappings
 bun run spin:unlink EVENT_ID          # remove a wrong SPIN link and match again
 bun run event:delete EVENT_ID         # remove a page from every phone's history
 ```
@@ -68,29 +90,6 @@ Deploy uploads the current working tree, installs production dependencies, then 
 
 SSH defaults to the `subpager-server` entry in `~/setup/dotfiles/ssh_config`. Set `SUBPAGER_DEPLOY_HOST` to target another host with the same layout. Press `q` for the shell, then use `logs -f` for live output.
 
-### Optional H616 USB recovery
-
-`SUBPAGER_USB_RECOVERY=1` enables a USB ownership retry before radio startup and each receiver restart. The radio children are stopped first; the main server and SPIN continue running during recovery. Helper failures are logged and normal radio retries continue.
-
-This is specific to the tested H616 PHY1 port, `5200000.usb`, with its OHCI companion, `5200400.usb`. Bus numbers are discovered from those controllers. It only acts on a 12 Mbps Nooelec receiver or the tested `05e3:0610` hub dedicated to that receiver. An empty matching hub is eligible because fallback can prevent the SDR from enumerating at all. A healthy 480 Mbps connection, other peripherals including storage, another board, or an explicit companion assignment is left alone. This retries the observed fallback; it does not establish a permanent fix for its initial cause.
-
-Install the standalone helper on the box as root-owned code, from the repository root:
-
-```sh
-doas install -d -o root -g root -m 755 /usr/local/lib/subpager
-doas install -o root -g root -m 644 server/scripts/recover-usb.ts /usr/local/lib/subpager/recover-usb.ts
-```
-
-The trusted `/usr/local/bin/bun` and `/usr/bin/timeout` must also be root-owned. The server runs the helper through `doas -n` without a shell, from `/`, with project configuration and dotenv loading disabled. For a restricted doas policy, allow only that exact command, without `keepenv` or extra arguments:
-
-```text
-permit nopass subpager-server as root cmd /usr/bin/timeout args -s TERM -k 2 8 /usr/local/bin/bun --cwd=/ --no-env-file --config=/dev/null /usr/local/lib/subpager/recover-usb.ts
-```
-
-The helper restores the root port's power policy when it finishes, but a forced kill after ten seconds cannot guarantee that.
-
-Set `SUBPAGER_USB_RECOVERY=1` in the box's existing `.env` and deploy the server to activate it. Leave the SDR in the separately powered hub. The helper remains outside the writable checkout and must be updated explicitly when its implementation changes.
-
 ## Multiple receivers
 
 Every receiver connects directly to the same Firestore project; none is primary. Update all of them together, keep their clocks synchronized, and give each its own `receiverId`, radio settings and data directory. Run only one process per outbox. Receivers without `OPENAI_API_KEY` leave matching to the others.
@@ -100,7 +99,6 @@ Each receiver writes a heartbeat once a minute. Maintainers get an alert after t
 ## Data and recovery
 
 - **Outbox:** each page is written to `data/outbox` before upload, and deleted once Firestore confirms it. Uploads resume after an outage or restart. Files cut short by a crash are kept with a `.rejected` suffix and logged. Copy pending files when moving to another computer.
-- **Recordings:** decoded pages are saved as WAV and JSON in `data/clips`, from about eight seconds before decoding to four seconds after. They are never uploaded or deleted automatically. Set `clips.enabled` to `false` to disable them.
 - **SPIN cache:** `data/spin-candidates.json` holds the last three days of public incidents, and the IDs of those still to read. Incidents that appear and disappear while the server is offline can be missed.
 - **Alerts:** there is no push queue. An alert is lost if Expo rejects it or the process crashes after storing the page, but the page stays in the feed. Alerts expire after five minutes.
 

@@ -1,9 +1,7 @@
 import { dirname, resolve } from "node:path";
 import { z } from "zod";
 
-export const configPath = resolve(
-  process.env.SUBPAGER_CONFIG ?? "./config.json",
-);
+const configPath = resolve(process.env.SUBPAGER_CONFIG ?? "./config.json");
 
 const text = z.string().min(1);
 const path = text.transform((value) => resolve(dirname(configPath), value));
@@ -23,17 +21,10 @@ const configSchema = z.object({
     rtlFmPath: executable,
     multimonPath: executable,
   }),
-  clips: z.object({
-    enabled: z.boolean(),
-    directory: path,
-    preSeconds: z.number().min(1).max(120),
-    postSeconds: z.number().min(1).max(30),
-  }),
   outbox: path,
   firebase: z.object({ serviceAccountPath: path }),
 });
 
-export type ConfigFile = z.input<typeof configSchema>;
 export type Config = z.output<typeof configSchema>;
 
 export async function loadConfig(): Promise<Config> {

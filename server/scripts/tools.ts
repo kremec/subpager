@@ -38,10 +38,8 @@ switch (command) {
     break;
   }
   case "ric:sync": {
-    if (!arg || label)
-      throw new Error("Usage: bun run ric:sync FILE | --refresh");
-    const units = arg === "--refresh" ? undefined : await readUnits(arg);
-    const updated = await syncRicUnits(db, units);
+    if (!arg) throw new Error("Usage: bun run ric:sync FILE");
+    const updated = await syncRicUnits(db, await readUnits(arg));
     console.log(`RIC mappings: refreshed ${updated} events.`);
     break;
   }

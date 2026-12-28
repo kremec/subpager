@@ -1,7 +1,7 @@
 import { FieldValue, type Firestore } from "firebase-admin/firestore";
 import type { PagerReception } from "@shared/events";
 import { isDeepStrictEqual } from "node:util";
-import { unitDetails, type RicUnit } from "@/types/pager/ric-unit";
+import type { RicUnit } from "@/types/pager/ric-unit";
 import { orphanedSpinEvent } from "@/spin/publish";
 
 export async function deleteEvent(db: Firestore, eventId: string) {
@@ -48,12 +48,9 @@ async function replaceRicUnits(db: Firestore, units: RicUnit[]) {
   await Promise.all([...writes, writer.close()]);
 }
 
-export async function syncRicUnits(db: Firestore, units?: RicUnit[]) {
-  if (units) await replaceRicUnits(db, units);
-  const catalog = await db.collection("ricUnits").get();
-  const details = new Map(
-    catalog.docs.map((doc) => [doc.id, unitDetails.parse(doc.data())]),
-  );
+export async function syncRicUnits(db: Firestore, units: RicUnit[]) {
+  await replaceRicUnits(db, units);
+  const details = new Map(units.map(({ ric, ...unit }) => [ric, unit]));
   const pageSize = 100;
   let query = db.collection("pagerEvents").limit(pageSize);
   let updated = 0;
@@ -67,7 +64,7 @@ export async function syncRicUnits(db: Firestore, units?: RicUnit[]) {
         const named = receptions.map(({ ric, time }) => ({
           ric,
           time,
-          ...details.get(String(ric)),
+          ...details.get(ric),
         }));
         if (isDeepStrictEqual(receptions, named)) continue;
         const updatedAt = FieldValue.serverTimestamp();

@@ -2,7 +2,6 @@ import { lowpass, state, step } from "@audio/biquad";
 import { Transform, type TransformCallback } from "node:stream";
 
 export const SAMPLE_RATE = 22_050;
-export const BYTES_PER_SECOND = SAMPLE_RATE * 2;
 const POCSAG_LOW_PASS_HZ = 1_200;
 
 // The two section Q values for a fourth-order Butterworth low-pass.
