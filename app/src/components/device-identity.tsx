@@ -1,10 +1,7 @@
-import { type FC, useState } from "react";
-import { Pressable } from "react-native";
+import { type FC } from "react";
+import { Pressable, Share, View } from "react-native";
 
-import { setStringAsync } from "expo-clipboard";
-
-import IconCheck from "@tabler/icons-react-native/IconCheck";
-import IconCopy from "@tabler/icons-react-native/IconCopy";
+import IconShare2 from "@tabler/icons-react-native/IconShare2";
 
 import { showErrorToast } from "@/components/ui/toast";
 import { Typography } from "@/components/ui/typography";
@@ -15,34 +12,26 @@ import { t } from "@/translation/use-translation";
 export const DeviceIdentity: FC = () => {
   const uid = useConnectionStore((state) => state.uid);
   const theme = useTheme();
-  const [copied, setCopied] = useState(false);
 
-  async function copy() {
+  function share() {
     if (!uid) return;
-    try {
-      await setStringAsync(uid);
-      setCopied(true);
-    } catch {
-      showErrorToast(t("deviceIdCopyFailed"));
-    }
+    void Share.share({ message: uid }).catch(() =>
+      showErrorToast(t("deviceIdShareFailed")),
+    );
   }
 
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={
-        copied ? t("deviceIdCopied") : t("deviceIdCopy", { uid: uid ?? "" })
-      }
-      accessibilityState={{ disabled: !uid }}
+      accessibilityLabel={uid ? t("deviceIdShare", { uid }) : undefined}
       disabled={!uid}
-      onPress={() => void copy()}
+      onPress={share}
       style={({ pressed }) => ({
-        minHeight: 70,
-        paddingHorizontal: theme.spacing.lg,
-        paddingVertical: theme.spacing.md,
+        minHeight: 64,
+        padding: theme.spacing.md,
         flexDirection: "row",
         alignItems: "center",
-        gap: theme.spacing.md,
+        gap: theme.spacing.sm,
         borderWidth: 1,
         borderColor: theme.colors.border,
         borderRadius: theme.radius.lg,
@@ -51,33 +40,31 @@ export const DeviceIdentity: FC = () => {
           : theme.colors.surface,
       })}
     >
-      <Typography style={{ includeFontPadding: false }}>
-        {t("deviceId")}
-      </Typography>
-      <Typography
-        variant="bodySmall"
-        color={theme.colors.textSecondary}
-        numberOfLines={1}
-        ellipsizeMode="middle"
+      <View
         style={{
           flex: 1,
-          minWidth: 0,
-          textAlign: "right",
-          includeFontPadding: false,
+          flexDirection: "row",
+          flexWrap: "wrap",
+          alignItems: "center",
+          justifyContent: "space-between",
+          columnGap: theme.spacing.sm,
+          rowGap: theme.spacing.xs,
         }}
       >
-        {uid ?? t("deviceIdCreating")}
-      </Typography>
-      {copied && (
-        <IconCheck strokeWidth={1.8} color={theme.colors.success} size={20} />
-      )}
-      {!copied && (
-        <IconCopy
-          strokeWidth={1.8}
+        <Typography variant="bodySmallSemibold">{t("deviceId")}</Typography>
+        <Typography
+          variant="bodySmall"
           color={theme.colors.textSecondary}
-          size={20}
-        />
-      )}
+          style={{ fontSize: 13 }}
+        >
+          {uid ?? t("deviceIdCreating")}
+        </Typography>
+      </View>
+      <IconShare2
+        strokeWidth={1.8}
+        color={theme.colors.textSecondary}
+        size={22}
+      />
     </Pressable>
   );
 };
