@@ -7,7 +7,7 @@ import {
   type Transaction,
 } from "firebase-admin/firestore";
 
-import { matchingDeadline, newEventJob } from "@/pager/event-job";
+import { matchingDeadline, newEventJob, spinCutoff } from "@/pager/event-job";
 import { type EventClaim, type SpinMatch } from "@/types/pager/event-job";
 import {
   spinReport,
@@ -25,9 +25,23 @@ export async function publishSpinMatch(
   let link = job.reviewEventId;
   if (result.match || result.invalid) {
     const event = await tx.get(job.eventRef);
-    const report = await replaceSpinLink(tx, event, result.match);
-    // Review again if a peer published a different version during inference.
-    if (report?.description && isDeepStrictEqual(report, result.match)) return;
+    const report = result.match;
+    if (report) {
+      // The subscription can lag a correction made by another receiver.
+      const published = await tx.get(
+        event.ref.firestore.collection("spinEvents").doc(report.id),
+      );
+      if (
+        report.eventAt < spinCutoff() ||
+        !isDeepStrictEqual(spinReport.safeParse(published.data()).data, report)
+      )
+        return {
+          ...newEventJob(expiresAt, link),
+          checkedRevision: result.revision,
+        };
+    }
+    replaceSpinLink(tx, event, report);
+    if (report?.description) return;
     link = report?.id;
   }
   if (expiresAt <= Date.now()) return;
@@ -38,73 +52,54 @@ export async function publishSpinMatch(
   };
 }
 
-// A report belongs to all its links; delete it only with the last one.
-export async function orphanedSpinEvent(
-  tx: Transaction,
-  pagerEvent: DocumentSnapshot,
-) {
-  const id = pagerEvent.get("spinEvent.id");
-  if (!id) return;
-  const db = pagerEvent.ref.firestore;
-  const links = await tx.get(
-    db.collection("pagerEvents").where("spinEvent.id", "==", id).limit(2),
-  );
-  if (links.size === 1) return db.collection("spinEvents").doc(id);
-}
-
-// The latest read of a report wins, whichever receiver made it.
-export async function syncSpinReport(
-  doc: DocumentSnapshot,
-  local: CachedReport,
-  previousRevision: string,
-): Promise<CachedReport> {
-  const report = spinReport.parse(local);
-  if (isDeepStrictEqual(spinReport.safeParse(doc.data()).data, report))
-    return local;
-
-  return doc.ref.firestore.runTransaction(async (tx) => {
-    // A peer may have corrected or unlinked this report since the query.
-    const current = await tx.get(doc.ref);
-    if (!current.exists) return local;
-    const published = spinReport.safeParse(current.data()).data;
-    const observedAt = current.updateTime!.toMillis();
-    if (published && observedAt > local.observedAt)
-      return { ...published, observedAt };
-    await updateSpinReport(tx, current, report, { previousRevision });
-    return local;
-  });
-}
-
 function reviewDeadline(pager: DocumentSnapshot) {
   return matchingDeadline(Date.parse(pager.get("receptions").at(-1).time));
 }
 
-// Publish the report, its feed copies and any needed rechecks atomically.
-async function updateSpinReport(
-  tx: Transaction,
-  previous: DocumentSnapshot,
-  report: SpinReport,
-  source: { previousRevision?: string; publishingId?: string },
-) {
-  const db = previous.ref.firestore;
-  const links = await tx.get(
-    db.collection("pagerEvents").where("spinEvent.id", "==", report.id),
-  );
-  const now = Date.now();
-  const updatedAt = FieldValue.serverTimestamp();
-  tx.update(previous.ref, { ...report, updatedAt });
-  for (const pager of links.docs) {
-    if (pager.id === source.publishingId) continue;
-    tx.update(pager.ref, { spinEvent: report, updatedAt });
-    const expiresAt = reviewDeadline(pager);
-    if (expiresAt > now) {
-      const job = newEventJob(expiresAt, report.id);
-      // Wait for the corrected catalog instead of paying to recheck the old one.
-      if (source.previousRevision)
-        job.checkedRevision = source.previousRevision;
-      tx.set(db.collection("eventJobs").doc(pager.id), job);
+// Update the catalog, phone copies and review jobs in the same transaction.
+export async function publishReports(db: Firestore, reports: CachedReport[]) {
+  const events = db.collection("spinEvents");
+  await db.runTransaction(async (tx) => {
+    const current = await tx.getAll(...reports.map(({ id }) => events.doc(id)));
+    const changes = new Map<string, SpinReport>();
+    for (const [i, doc] of current.entries()) {
+      // A receiver can upload an old observation after reconnecting.
+      const local = reports[i]!;
+      const previous = doc.get("observedAt") ?? doc.updateTime?.toMillis();
+      if (previous >= local.observedAt) continue;
+      const report = spinReport.parse(local);
+      if (!isDeepStrictEqual(spinReport.safeParse(doc.data()).data, report))
+        changes.set(doc.id, report);
     }
-  }
+
+    // Even a recreated incident can have links in older phone history.
+    const ids = [...changes.keys()];
+    const pages = [];
+    for (let i = 0; i < ids.length; i += 30) {
+      const links = await tx.get(
+        db
+          .collection("pagerEvents")
+          .where("spinEvent.id", "in", ids.slice(i, i + 30)),
+      );
+      pages.push(...links.docs);
+    }
+
+    const updatedAt = FieldValue.serverTimestamp();
+    for (const report of reports)
+      if (changes.has(report.id))
+        tx.set(events.doc(report.id), { ...report, updatedAt });
+    for (const pager of pages) {
+      const report = changes.get(pager.get("spinEvent.id"))!;
+      if (isDeepStrictEqual(pager.get("spinEvent"), report)) continue;
+      tx.update(pager.ref, { spinEvent: report, updatedAt });
+      const expiresAt = reviewDeadline(pager);
+      if (expiresAt > Date.now())
+        tx.set(
+          db.collection("eventJobs").doc(pager.id),
+          newEventJob(expiresAt, report.id),
+        );
+    }
+  });
 }
 
 export async function unlinkSpinEvent(db: Firestore, pagerEventId: string) {
@@ -114,53 +109,26 @@ export async function unlinkSpinEvent(db: Firestore, pagerEventId: string) {
     if (!root.get("spinEvent")) return false;
     const expiresAt = reviewDeadline(root);
     const jobRef = db.collection("eventJobs").doc(pagerEventId);
-    await replaceSpinLink(tx, root);
+    replaceSpinLink(tx, root);
     if (expiresAt > Date.now()) tx.set(jobRef, newEventJob(expiresAt));
     else tx.delete(jobRef);
     return true;
   });
 }
 
-// A published narrative takes precedence over a provisional candidate.
-async function publishCandidate(
-  tx: Transaction,
-  pager: DocumentSnapshot,
-  candidate: SpinReport,
-) {
-  const ref = pager.ref.firestore.collection("spinEvents").doc(candidate.id);
-  const event = await tx.get(ref);
-  if (!event.exists) {
-    tx.create(ref, { ...candidate, updatedAt: FieldValue.serverTimestamp() });
-    return candidate;
-  }
-
-  const published = spinReport.safeParse(event.data()).data;
-  if (published && (!candidate.description || published.description))
-    return published;
-
-  await updateSpinReport(tx, event, candidate, { publishingId: pager.id });
-  return candidate;
-}
-
 // Omitting the replacement unlinks the event. Replaced IDs stay rejected.
-async function replaceSpinLink(
+function replaceSpinLink(
   tx: Transaction,
   pager: DocumentSnapshot,
-  candidate?: SpinReport,
+  report?: SpinReport,
 ) {
   const oldId = pager.get("spinEvent.id");
-  const changed = oldId !== candidate?.id;
-  // Check other links before publishing: Firestore requires all reads first.
-  const orphan = changed ? await orphanedSpinEvent(tx, pager) : undefined;
-  const report = candidate && (await publishCandidate(tx, pager, candidate));
-  if (!changed && isDeepStrictEqual(pager.get("spinEvent"), report))
-    return report;
+  const changed = oldId !== report?.id;
+  if (!changed && isDeepStrictEqual(pager.get("spinEvent"), report)) return;
   tx.update(pager.ref, {
     spinEvent: report ?? FieldValue.delete(),
     ...(oldId &&
       changed && { spinRejectedEventIds: FieldValue.arrayUnion(oldId) }),
     updatedAt: FieldValue.serverTimestamp(),
   });
-  if (orphan) tx.delete(orphan);
-  return report;
 }

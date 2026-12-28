@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { logInfo } from "@/log";
 import { requestOpenAI } from "@/openai";
-import { SPIN_MATCHING_HORIZON } from "@/pager/event-job";
+import { SPIN_MATCHING_HORIZON, spinCutoff } from "@/pager/event-job";
 import {
   geocodeSpinAddress,
   spinDistanceMetres,
@@ -22,9 +22,10 @@ function withinWindow(event: SpinReport, dispatch: number) {
 
 function candidateReports(job: EventJob, catalog: SpinCatalog) {
   const { reviewEventId } = job;
-  const { reports } = catalog;
-  // A receiver without the current link must leave alternatives unchecked for
-  // a peer that has both reports.
+  // The listener's query cutoff is fixed, even while the clock advances.
+  const since = spinCutoff();
+  const reports = catalog.reports.filter(({ event }) => event.eventAt >= since);
+  // Never replace a link without comparing it to the alternatives.
   if (reviewEventId && !reports.some(({ event }) => event.id === reviewEventId))
     return [];
 

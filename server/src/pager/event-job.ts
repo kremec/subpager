@@ -2,6 +2,10 @@ import { EventJobState, type EventJob } from "@/types/pager/event-job";
 
 export const SPIN_MATCHING_HORIZON = 3 * 86_400_000;
 
+export function spinCutoff() {
+  return new Date(Date.now() - SPIN_MATCHING_HORIZON).toISOString();
+}
+
 // Replacing the whole job drops any old claim, so a late worker cannot publish.
 export function newEventJob(
   expiresAt: number,

@@ -2,7 +2,6 @@ import { FieldValue, type Firestore } from "firebase-admin/firestore";
 import type { PagerReception } from "@shared/events";
 import { isDeepStrictEqual } from "node:util";
 import type { RicUnit } from "@/types/pager/ric-unit";
-import { orphanedSpinEvent } from "@/spin/publish";
 
 export async function deleteEvent(db: Firestore, eventId: string) {
   await db.runTransaction(async (transaction) => {
@@ -11,8 +10,6 @@ export async function deleteEvent(db: Firestore, eventId: string) {
     );
     if (!snapshot.exists) throw new Error("Pager event is missing");
     if (snapshot.get("deleted") !== true) {
-      const orphan = await orphanedSpinEvent(transaction, snapshot);
-      if (orphan) transaction.delete(orphan);
       // Retain only the fields needed to identify echoes.
       const event = snapshot.data()!;
       transaction.set(snapshot.ref, {

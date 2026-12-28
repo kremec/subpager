@@ -54,7 +54,7 @@ Create `server/config.json`, readable only by the server's user:
 Set `SUBPAGER_CONFIG` to use another file. Paths are relative to that file, and executable names without a slash use PATH. Restart the server after any change.
 
 1. Download a service account JSON from Firebase project settings and store it outside Git with private file permissions. Set `firebase.serviceAccountPath`.
-2. Enable anonymous Firebase Auth and deploy the Firestore rules from the repository root.
+2. Enable anonymous Firebase Auth and deploy the Firestore rules and indexes from the repository root. Wait for the `receiverHealth` index to finish building before starting the receiver.
 3. Put `OPENAI_API_KEY` in the ignored `.env` file to extract locations and match SPIN incidents. Reception and alerts work without it.
 4. If enhanced Expo push security is enabled, also set `EXPO_ACCESS_TOKEN`.
 
@@ -79,6 +79,8 @@ bun run event:delete EVENT_ID         # remove a page from every phone's history
 
 ## Deploy to the TV box
 
+Before upgrading to the shared catalog, deploy the [Firestore indexes](../firestore.indexes.json) and wait for the `receiverHealth` index to be ready. Stop all older receivers before starting the new version: older versions delete incidents when their last page is unlinked.
+
 From the repository root on your development machine:
 
 ```sh
@@ -94,12 +96,14 @@ SSH defaults to the `subpager-server` entry in `~/setup/dotfiles/ssh_config`. Se
 
 Every receiver connects directly to the same Firestore project; none is primary. Update all of them together, keep their clocks synchronized, and give each its own `receiverId`, radio settings and data directory. Run only one process per outbox. Receivers without `OPENAI_API_KEY` leave matching to the others.
 
+SPIN-enabled receivers discover incidents through their configured feeds and share them in `spinEvents`, even before a page matches. Each refreshes all shared incidents hourly, so another region's receiver can pick up corrections during an outage. More regions mean more SPIN requests and potentially larger model inputs. Phones only read the copy on each linked page.
+
 Each receiver writes a heartbeat once a minute. Maintainers get an alert after two minutes without radio audio or five minutes offline, and another on recovery. Quiet pager traffic is normal, and a disconnected antenna that still produces audio samples cannot be detected. Another receiver must be online to report one that is offline, so with only one radio, run `bun run start:sync` on a separate always-on machine. When retiring or renaming a receiver, stop it and delete its old `receiverHealth` document.
 
 ## Data and recovery
 
 - **Outbox:** each page is written to `data/outbox` before upload, and deleted once Firestore confirms it. Uploads resume after an outage or restart. Files cut short by a crash are kept with a `.rejected` suffix and logged. Copy pending files when moving to another computer.
-- **SPIN cache:** `data/spin-candidates.json` holds the last three days of public incidents, and the IDs of those still to read. Incidents that appear and disappear while the server is offline can be missed.
+- **SPIN:** `data/spin-candidates.json` keeps unread IDs and reports awaiting upload. Receivers remove reports older than three days from Firestore during hourly refreshes. This leaves phone history intact. An incident missed by all receivers can be lost when it drops out of the feed.
 - **Alerts:** there is no push queue. An alert is lost if Expo rejects it or the process crashes after storing the page, but the page stays in the feed. Alerts expire after five minutes.
 
 ## How pages are processed

@@ -1,5 +1,6 @@
 import {
   FieldValue,
+  Filter,
   Timestamp,
   type Firestore,
 } from "firebase-admin/firestore";
@@ -43,29 +44,38 @@ export function startReceptionMonitor(
     const cutoff = Timestamp.fromMillis(now - OFFLINE_AFTER_MS);
     const notifications = await db.runTransaction(async (tx) => {
       const pending = new Map<string, keyof typeof alerts>();
-      // Read and mark stale receivers in one transaction so only one peer alerts.
-      const stale = await tx.get(health.where("lastSeen", "<=", cutoff));
+      // Include this radio so the usual empty peer check costs no extra read.
+      const stale = Filter.where("lastSeen", "<=", cutoff);
+      const query = lastAudioAt
+        ? Filter.or(stale, Filter.where("receiverId", "==", receiverId))
+        : stale;
+      const { docs } = await tx.get(health.where(query));
       if (lastAudioAt) {
         const audioAt = lastAudioAt();
         const ref = health.doc(receiverId);
-        const previous = await tx.get(ref);
+        // Older heartbeats don't have a receiverId yet.
+        const previous =
+          docs.find((doc) => doc.id === receiverId) ?? (await tx.get(ref));
         const notified = previous.get("notified");
-        const lastSeen = FieldValue.serverTimestamp();
+        const heartbeat = {
+          receiverId,
+          lastSeen: FieldValue.serverTimestamp(),
+        };
 
         // Quiet pager traffic is normal. Check audio instead.
         const healthy = now - audioAt < AUDIO_STALE_MS;
         if (notified && !(healthy && pushes.hasMaintainers)) {
           // Keep the outage until someone can be told about the recovery.
-          tx.update(ref, { lastSeen });
+          tx.update(ref, heartbeat);
         } else if (healthy) {
-          tx.set(ref, { lastSeen, notified: false });
+          tx.set(ref, { ...heartbeat, notified: false });
           if (notified) pending.set(receiverId, "recovered");
         } else {
           const outageSince: number = previous.get("outageSince") ?? now;
           const notify =
             now - outageSince >= AUDIO_ALERT_AFTER_MS && pushes.hasMaintainers;
           tx.set(ref, {
-            lastSeen,
+            ...heartbeat,
             outageSince,
             notified: notify ? "audio" : false,
           });
@@ -74,7 +84,7 @@ export function startReceptionMonitor(
       }
 
       if (!pushes.hasMaintainers) return pending;
-      for (const peer of stale.docs) {
+      for (const peer of docs) {
         if (lastAudioAt && peer.id === receiverId) continue;
         if (peer.get("notified") === "offline") continue;
         tx.update(peer.ref, { notified: "offline" });

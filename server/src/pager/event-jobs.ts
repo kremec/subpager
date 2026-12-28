@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+
 import { FieldValue, type Firestore } from "firebase-admin/firestore";
 
 import { watchQuery } from "@/firestore/watch-query";
@@ -15,7 +17,7 @@ import {
   type EventJob,
   type EventResult,
 } from "@/types/pager/event-job";
-import type { SpinCatalog } from "@/types/spin/catalog";
+import { spinReport, type SpinCatalog } from "@/types/spin/catalog";
 
 const MAX_ATTEMPTS = 5;
 
@@ -79,6 +81,23 @@ export function startEventJobs(
         if (locating && !obsolete) tx.set(ref, newEventJob(job.expiresAt));
         else tx.delete(ref);
         return;
+      }
+
+      // The corrected page and job can arrive before the catalog snapshot.
+      // Don't let a stale review permanently reject the corrected incident.
+      if (job.reviewEventId) {
+        const linked = catalog.reports.find(
+          ({ event }) => event.id === job.reviewEventId,
+        );
+        if (
+          !isDeepStrictEqual(
+            linked?.event,
+            spinReport.safeParse(event!.get("spinEvent")).data,
+          )
+        ) {
+          tx.update(ref, { checkedRevision: catalog.revision });
+          return;
+        }
       }
 
       const lease = {

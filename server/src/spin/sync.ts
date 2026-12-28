@@ -3,24 +3,24 @@ import { isDeepStrictEqual } from "node:util";
 import type { Firestore } from "firebase-admin/firestore";
 import { z } from "zod";
 
-import { SPIN_MATCHING_HORIZON } from "@/pager/event-job";
+import { watchQuery } from "@/firestore/watch-query";
+import { spinCutoff } from "@/pager/event-job";
 import { schedule } from "@/schedule";
 import { fetchIncidentIds, fetchReport } from "@/spin/client";
 import { watchSpin } from "@/spin/live";
-import { syncSpinReport } from "@/spin/publish";
+import { publishReports } from "@/spin/publish";
 import { readCache, writeJson } from "@/storage";
 import {
   cachedReport,
   spinReport,
   type CachedReport,
   type CatalogEntry,
-  type SpinReport,
 } from "@/types/spin/catalog";
 
 const pollInterval = 3_600_000;
 const retryDelay = 300_000;
 const briefRetries = 2;
-// About a day. The feed and cache queue their reports again every hour.
+// About a day. The feed and catalog queue their reports again every hour.
 const maxRetries = 300;
 
 interface PendingRead {
@@ -35,28 +35,53 @@ function hash(value: unknown) {
 
 export function createSpinSync(db: Firestore, url: string, cachePath: string) {
   const catalog = { reports: [] as CatalogEntry[], revision: "" };
-  const cached = new Map<string, CachedReport>();
+  // Keep only unread IDs and unpublished observations on disk.
+  const unsent = new Map<string, CachedReport>();
   const pending = new Map<string, PendingRead>();
   // Reports that were not read yet have only an ID.
   const entry = z.union([cachedReport, z.object({ id: z.string() })]);
   for (const report of readCache(cachePath, entry)) {
-    if ("observedAt" in report) cached.set(report.id, report);
+    if ("observedAt" in report) unsent.set(report.id, report);
     queue(report.id);
   }
 
   const abort = new AbortController();
   let pollAt = 0;
-  let changed = true;
+  const events = db.collection("spinEvents");
 
   function next() {
     // Retry a failed publication.
-    if (changed) return { at: 0 };
+    if (unsent.size) return { at: 0 };
     const due = [...pending.values()].map((read) => read.due);
     return { at: Math.min(pollAt, ...due) };
   }
 
   function start(group: number, onChange: () => void) {
-    const timer = schedule("SPIN sync", next, () => run(onChange));
+    const timer = schedule("SPIN sync", next, run);
+    const unsubscribe = watchQuery(
+      "SPIN catalog",
+      events.where("eventAt", ">=", spinCutoff()),
+      (docs) => {
+        const since = spinCutoff();
+        // The first snapshot can arrive after the initial RSS poll.
+        if (!catalog.revision) {
+          for (const doc of docs) queue(doc.id);
+          timer.wake();
+        }
+        const reports = docs
+          .flatMap((doc) => {
+            const report = spinReport.safeParse(doc.data()).data;
+            return report && report.eventAt >= since ? [report] : [];
+          })
+          .sort((a, b) => a.id.localeCompare(b.id));
+        catalog.reports = reports.map((event) => ({
+          event,
+          hash: hash(event),
+        }));
+        catalog.revision = hash(reports);
+        onChange();
+      },
+    );
     timer.wake();
 
     function recover() {
@@ -74,6 +99,7 @@ export function createSpinSync(db: Firestore, url: string, cachePath: string) {
     const disconnect =
       group !== 0 ? watchSpin(group, { recover, notify }) : undefined;
     return () => {
+      unsubscribe();
       disconnect?.();
       abort.abort();
       return timer.stop();
@@ -81,40 +107,56 @@ export function createSpinSync(db: Firestore, url: string, cachePath: string) {
   }
 
   function save() {
-    const unread = [...pending.keys()].filter((id) => !cached.has(id));
-    writeJson(cachePath, [...cached.values(), ...unread.map((id) => ({ id }))]);
+    const unread = [...pending.keys()].filter((id) => !unsent.has(id));
+    writeJson(cachePath, [...unsent.values(), ...unread.map((id) => ({ id }))]);
   }
 
-  async function run(onChange: () => void) {
-    const failure = await refresh();
-    save();
-    if (changed) {
-      await publish();
-      onChange();
-    }
-    if (failure) throw failure;
-  }
-
-  // Read everything that is due before publishing, even if some reads fail.
-  async function refresh() {
+  async function run() {
     const started = Date.now();
     let failure: unknown;
-    if (pollAt <= started) {
+    const polling = pollAt <= started;
+    if (polling) {
       pollAt = started + pollInterval;
-      // Compare with peers even if SPIN has no updates.
-      changed = true;
-      cached.keys().forEach(queue);
+      const since = spinCutoff();
+      for (const { event } of catalog.reports)
+        if (event.eventAt >= since) queue(event.id);
       try {
         (await fetchIncidentIds(url, abort.signal)).forEach(queue);
+        save();
       } catch (error) {
         failure = error;
         pollAt = Math.min(pollAt, Date.now() + retryDelay);
       }
     }
+    failure = (await refresh(started)) ?? failure;
+    save();
+    if (unsent.size) {
+      const since = spinCutoff();
+      const reports = [...unsent.values()].filter(
+        (report) => report.eventAt >= since,
+      );
+      if (reports.length) await publishReports(db, reports);
+      unsent.clear();
+      save();
+    }
+    if (polling) {
+      await db.runTransaction(async (tx) => {
+        const expired = await tx.get(
+          events.where("eventAt", "<", spinCutoff()).limit(100),
+        );
+        for (const doc of expired.docs) tx.delete(doc.ref);
+      });
+    }
+    if (failure) throw failure;
+  }
 
+  // Publish progress during a slow refresh instead of waiting for every region.
+  async function refresh(started: number) {
+    let failure: unknown;
     for (let read = nextRead(started); read; read = nextRead(started)) {
       const { id, attempts } = read;
       const brief = attempts < briefRetries;
+      const observedAt = Date.now();
       let report;
       let retry;
       try {
@@ -127,10 +169,16 @@ export function createSpinSync(db: Firestore, url: string, cachePath: string) {
       }
       // A newer notice arrived during the request. Read the report again.
       if (pending.get(id) !== read) continue;
-      if (report) update(report);
+      if (report) {
+        const published = catalog.reports.find(({ event }) => event.id === id);
+        if (!isDeepStrictEqual(published?.event, report))
+          unsent.set(id, { ...report, observedAt });
+        else unsent.delete(id);
+      }
       const due = Date.now() + (brief ? 5000 : retryDelay);
       if (retry) pending.set(id, { id, due, attempts: attempts + 1 });
       else pending.delete(id);
+      if (Date.now() - started >= 30_000) break;
     }
     return failure;
   }
@@ -147,36 +195,6 @@ export function createSpinSync(db: Firestore, url: string, cachePath: string) {
   function queue(id: string) {
     if (!pending.has(id))
       pending.set(id, { id, due: 0, attempts: briefRetries });
-  }
-
-  function update(report: SpinReport) {
-    const previous = cached.get(report.id);
-    cached.set(report.id, { ...report, observedAt: Date.now() });
-    if (!previous || !isDeepStrictEqual(spinReport.parse(previous), report))
-      changed = true;
-  }
-
-  async function publish() {
-    const cutoff = new Date(Date.now() - SPIN_MATCHING_HORIZON).toISOString();
-    for (const [id, { eventAt }] of cached)
-      if (eventAt < cutoff) cached.delete(id);
-
-    const published = await db
-      .collection("spinEvents")
-      .where("eventAt", ">=", cutoff)
-      .get();
-    for (const doc of published.docs) {
-      const local = cached.get(doc.id);
-      if (local)
-        cached.set(doc.id, await syncSpinReport(doc, local, catalog.revision));
-    }
-
-    const events = [...cached.values()]
-      .sort((a, b) => a.id.localeCompare(b.id))
-      .map((report) => spinReport.parse(report));
-    catalog.reports = events.map((event) => ({ event, hash: hash(event) }));
-    catalog.revision = hash(events);
-    changed = false;
   }
 
   return { catalog, start };
