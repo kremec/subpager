@@ -3,7 +3,7 @@
 One repository for the Expo mobile app, Bun radio receiver and Firebase configuration.
 
 - [app/](app/README.md): Android/iOS app, live feed and offline SQLite cache.
-- [server/](server/README.md): POCSAG receiver, local recordings, durable outbox, push delivery and location extraction.
+- [server/](server/README.md): POCSAG receiver, durable outbox, push delivery and location extraction.
 - Root Firebase files: Firestore security rules and indexes.
 
 ## Install and check

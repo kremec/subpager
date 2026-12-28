@@ -1,44 +1,44 @@
-import type { DocumentReference, UpdateData } from "firebase-admin/firestore";
-import type { SpinEvent } from "@shared/events";
-import type { SpinPager } from "@/types/spin/pager";
+import type { DocumentReference } from "firebase-admin/firestore";
+import type { PagerReception } from "@shared/events";
+import type { SpinReport } from "@/types/spin/catalog";
 
 export enum EventJobState {
+  // Extract a location from the original message.
   LOCATION = "location",
-  LOOKUP = "lookup",
+  // Match when the catalog contains new evidence.
   WAITING = "waiting",
-  FAILED = "failed",
 }
 
 export interface EventJob {
-  active: boolean;
+  active: true; // Read by the worker query.
   state: EventJobState;
   expiresAt: number;
   nextAttempt: number;
-  leaseUntil: number;
-  failures: number;
+  leaseUntil: number; // Zero when unclaimed.
+  failures: number; // Counted on claim, so a crashed worker counts too.
   reviewEventId?: string;
-  checkedRevision?: string;
-  checkedReports?: string[];
-  lastError?: string;
+  checkedRevision?: string; // Outdated catalog that must not trigger a review.
+  checkedReports?: string[]; // Individual report hashes, retained across catalog changes.
 }
 
-export interface EventClaim extends EventJob, SpinPager {
+export interface EventClaim extends EventJob {
+  id: string;
+  content: string;
+  receptions: PagerReception[];
+  location?: string | null;
+  spinRejectedEventIds?: string[];
   claimId: string;
-  ref: DocumentReference;
-  pager: DocumentReference;
+  eventRef: DocumentReference;
 }
 
 export interface SpinMatch {
   revision: string;
   checkedReports: string[];
-  match?: SpinEvent;
+  match?: SpinReport;
   invalid: boolean;
-  deferred: boolean;
 }
 
 export type EventResult =
   | { location: string | null }
   | SpinMatch
-  | { retry: UpdateData<EventJob> };
-
-export type QueuedEvent = EventJob & { id: string };
+  | { nextAttempt: number; failures: number };

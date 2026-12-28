@@ -1,11 +1,14 @@
-import type { PushSession } from "@/types/notifications/push-session";
 import type { Device } from "@/types/notifications/device";
 import {
   PushKind,
   type PushNotification,
+  type PushSession,
 } from "@/types/notifications/push-notification";
-import { ExpoStatus, type ExpoResult } from "@/types/notifications/expo-result";
 import { logError } from "@/log";
+
+interface ExpoResponse {
+  data: { status: "ok" | "error"; details?: { error?: string } }[];
+}
 
 function message(
   alert: PushNotification,
@@ -30,14 +33,16 @@ function message(
     return { ...notification, title: alert.title, data: { kind: alert.kind } };
 
   const { disabledRegions, androidPagerRows } = device;
-  const { eventId } = alert;
   const session = latest ?? alert.session;
-  const rows = session.title
+  const title = session.title
     .split("\n")
-    .filter((_, i) => !disabledRegions.includes(session.rowRegions[i]!));
-  const title = rows.join("\n");
-  const pagerSessionId = session.id;
-  const data = { eventId, pagerSessionId, pagerRevision: session.revision };
+    .filter((_, i) => !disabledRegions.includes(session.rowRegions[i]!))
+    .join("\n");
+  const data = {
+    eventId: alert.eventId,
+    pagerSessionId: session.id,
+    pagerRevision: session.revision,
+  };
   // The first unit visible to this device must still make an audible alert.
   const visibleUnits = alert.session.rowRegions.filter(
     (region) => !disabledRegions.includes(region),
@@ -49,8 +54,8 @@ function message(
     ...notification,
     title,
     data,
-    tag: pagerSessionId,
-    collapseId: pagerSessionId,
+    tag: session.id,
+    collapseId: session.id,
     categoryId: "pager-units",
   };
 }
@@ -60,7 +65,6 @@ export async function sendPush(
   devices: Device[],
   latest?: PushSession,
 ) {
-  if (!devices.length || Date.now() >= alert.expiresAt) return;
   const accessToken = process.env.EXPO_ACCESS_TOKEN;
   const response = await fetch("https://exp.host/--/api/v2/push/send", {
     method: "POST",
@@ -73,16 +77,9 @@ export async function sendPush(
     ),
     signal: AbortSignal.timeout(10_000),
   });
-  if (!response.ok) {
-    await response.body?.cancel();
-    throw new Error(`Expo HTTP ${response.status}`);
-  }
-  const { data, errors } = await response.json();
-  if (errors || !Array.isArray(data) || data.length !== devices.length)
-    throw new Error("Invalid Expo response");
-  for (const ticket of data as ExpoResult[])
-    if (ticket.status !== ExpoStatus.OK)
-      logError(
-        `Expo rejected push: ${ticket.details?.error ?? "unknown error"}`,
-      );
+  if (!response.ok) throw new Error(`Expo HTTP ${response.status}`);
+  const { data }: ExpoResponse = await response.json();
+  for (const { status, details } of data)
+    if (status === "error")
+      logError(`Expo rejected push: ${details?.error ?? "unknown error"}`);
 }

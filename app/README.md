@@ -1,6 +1,6 @@
 # subpager app
 
-Private pager history and Expo push notifications with Firebase anonymous Auth and Firestore. Firestore is the only backend database. The receiver uploads decoded calls from a small filesystem outbox and handles durable push and location jobs independently. The app keeps a SQLite cache for offline reading.
+Private pager history and Expo push notifications with Firebase anonymous Auth and Firestore. Firestore is the only backend database. The receiver uploads decoded calls from a filesystem outbox and sends alerts without waiting for location or SPIN matching. The app keeps a SQLite cache for offline reading.
 
 ## Install and check
 
@@ -53,13 +53,11 @@ One listener reads `pagerEvents`. The first sync downloads the full feed. Later 
 
 The feed shows the oldest reception first within each event and sorts events by their latest visible reception. Search matches event text, RICs, unit names and SPIN reports without case or accent differences.
 
-This version starts with a fresh cache. Clear app data or reinstall to remove previous database files; a new anonymous account needs approval.
-
 The receiver resolves unit names from its private Firestore catalog and saves the matching `unitName` with each reception. The app caches only the names it receives with events and displays the RIC when a name is missing.
 
-The receiver transaction saves each event and queues private `pushJobs` and `locationJobs`. Push jobs contain up to 100 recipients with separate ticket and retry state. A shared users listener avoids rereading the device roster per event. Separate listeners process jobs without repeated polling reads. The receiver must be running to finish background work. Durable retry times and leases allow recovery after restart. The receiver has no SQLite database, HTTP API, domain or tunnel.
+Receivers share private `eventJobs` for location extraction and matching, and a three-day SPIN catalog in `spinEvents`. The app reads neither collection. Corrections arrive through `pagerEvents`, and the embedded reports remain in history after the catalog entries expire.
 
-See the [pager event migration](../server/README.md#pager-event-migration) before updating the app and receivers.
+See the [pager event migration](https://github.com/kremec/subpager/blob/0b6a122e301c40101ace0c8b33349b6b0372840e/server/README.md#pager-event-migration) if your installation still uses `messages`.
 
 Location extraction uses OpenAI Responses with `gpt-6-luna`, no reasoning and structured output containing an exact substring of the pager text or null. Set `OPENAI_API_KEY` in the receiver ignored `.env`. API billing is separate from ChatGPT subscriptions. Extraction does not delay the initial feed or push. Completed results update canonical events without sending another alert.
 
@@ -67,7 +65,7 @@ Underlined location text opens Google Maps with Slovenia as context. Extraction 
 
 ## Push delivery
 
-The receiver sends through Expo, stores tickets, checks delayed receipts and conditionally clears invalid tokens. It retries transient errors and expires stale sends. Importing history creates no push or model jobs. A process crash between provider acceptance and the first database acknowledgement can repeat a request. Provider receipts do not prove that a phone displayed or sounded an alert.
+The receiver sends alerts through Expo after saving the event. Alerts expire after five minutes. There is no durable push queue: a failed send can leave a call in the feed without a notification.
 
 Firebase Cloud Messaging remains the Android push transport. Keep `google-services.json` and the EAS FCM v1 credential. Android packages remain `com.subbyte.subpager` and `com.subbyte.subpager.dev`. iOS needs Apple signing and APNs credentials. Notification taps open the feed.
 

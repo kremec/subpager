@@ -1,160 +1,91 @@
-import { HubPhase, type HubFrame } from "@/types/spin/hub-frame";
-import { isObject } from "@/validation";
-import { createErrorReporter, logInfo } from "@/log";
-import type { SpinSync } from "@/spin/sync";
+import { createErrorReporter, errorMessage, logInfo } from "@/log";
 
-const report = createErrorReporter("SPIN live");
-const decoder = new TextDecoder();
+// SignalR JSON protocol message types.
+const INVOCATION = 1;
+const COMPLETION = 3;
+const PING = 6;
+
 const separator = "\x1e";
 
-function incidentIds(message: HubFrame) {
-  const ids = new Set<string>();
-  if (
-    message.type !== 1 ||
-    typeof message.target !== "string" ||
-    message.target.toLowerCase() !== "action" ||
-    !Array.isArray(message.arguments)
-  )
-    return ids;
-  for (const arg of message.arguments) {
-    const value = arg?.lokacijaId;
-    if (typeof value !== "string" && typeof value !== "number") continue;
-    const id = String(value);
-    if (/^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id))) ids.add(id);
-  }
-  return ids;
+interface HubMessage {
+  type?: number;
+  error?: string;
+  arguments?: { lokacijaId?: number }[];
 }
 
-export function watchSpin(groupId: number, sync: SpinSync) {
+export function watchSpin(
+  groupId: number,
+  sync: { notify(id: string): void; recover(): void },
+) {
+  const report = createErrorReporter("SPIN live");
+  let socket: WebSocket;
+  let ping: ReturnType<typeof setInterval> | undefined;
+  let watchdog: ReturnType<typeof setTimeout>;
   let reconnect: ReturnType<typeof setTimeout>;
-  let close: (() => void) | undefined;
+  let subscribed = false;
 
-  function retry(reason: string) {
+  function send(message: object) {
+    socket.send(JSON.stringify(message) + separator);
+  }
+
+  function receive(message: HubMessage) {
+    if (message.error) throw new Error(message.error);
+    if (message.type === COMPLETION) {
+      subscribed = true;
+      report(null);
+      logInfo(`SPIN live subscribed to public group ${groupId}`);
+      // Catch up on reports that arrived while disconnected.
+      sync.recover();
+    }
+    if (message.type !== INVOCATION) return;
+    for (const { lokacijaId } of message.arguments ?? [])
+      if (lokacijaId) sync.notify(String(lokacijaId));
+  }
+
+  function close() {
+    socket.onclose = null;
+    socket.onmessage = null;
+    socket.close();
+    clearInterval(ping);
+    clearTimeout(watchdog);
+  }
+
+  function disconnect(reason: string) {
+    close();
     report(`${reason}; reconnecting in 15 seconds`);
     reconnect = setTimeout(connect, 15_000);
   }
 
   function connect() {
-    let socket: WebSocket;
-    try {
-      socket = new WebSocket("wss://spin3.sos112.si/api/hub/lokacija");
-    } catch {
-      return retry("Connection failed");
-    }
-    close = subscribe(socket, groupId, sync, retry);
-  }
-  connect();
-  return () => {
-    clearTimeout(reconnect);
-    close?.();
-  };
-}
-
-function subscribe(
-  socket: WebSocket,
-  groupId: number,
-  sync: SpinSync,
-  retry: (reason: string) => void,
-) {
-  socket.binaryType = "arraybuffer";
-  let buffer = "";
-  let phase = HubPhase.HANDSHAKE;
-  let lastReceived = Date.now();
-  let heartbeat: ReturnType<typeof setInterval> | undefined;
-  const timeout = setTimeout(() => fail("Subscription timed out"), 10_000);
-  let closed = false;
-
-  function close() {
-    closed = true;
-    clearTimeout(timeout);
-    clearInterval(heartbeat);
-    socket.close();
-  }
-
-  function fail(reason: string) {
-    if (closed) return;
-    close();
-    retry(reason);
-  }
-
-  function send(message: object) {
-    try {
-      socket.send(JSON.stringify(message) + separator);
-    } catch {
-      fail("Send failed");
-    }
-  }
-
-  function receive(message: HubFrame) {
-    if (message.type === 7) return fail("Server closed the connection");
-    if (phase === HubPhase.READY) {
-      for (const id of incidentIds(message)) sync.notify(id);
-      return;
-    }
-    if (phase === HubPhase.HANDSHAKE) {
-      if (message.error || message.type !== undefined)
-        return fail("Handshake rejected");
-      heartbeat = setInterval(() => {
-        if (Date.now() - lastReceived >= 45_000)
-          return fail("Server stopped responding");
-        send({ type: 6 });
-      }, 15_000);
-      phase = HubPhase.CONNECTION;
-      timeout.refresh();
+    subscribed = false;
+    socket = new WebSocket("wss://spin3.sos112.si/api/hub/lokacija");
+    watchdog = setTimeout(disconnect, 45_000, "Server stopped responding");
+    socket.onclose = () => disconnect("Connection closed");
+    socket.onopen = () => {
+      send({ protocol: "json", version: 1 });
       send({
-        type: 1,
-        invocationId: phase,
-        target: "ConnectionId",
-        arguments: [],
-      });
-      return;
-    }
-    if (message.type !== 3 || message.invocationId !== phase) return;
-    if (phase === HubPhase.CONNECTION) {
-      if (message.error || typeof message.result !== "string")
-        return fail("Connection check rejected");
-      phase = HubPhase.SUBSCRIPTION;
-      timeout.refresh();
-      send({
-        type: 1,
-        invocationId: phase,
+        type: INVOCATION,
+        invocationId: "join",
         target: "AddToGroup",
         arguments: [groupId],
       });
-      return;
-    }
-    if (message.error || message.result != null)
-      return fail("Subscription rejected");
-    clearTimeout(timeout);
-    phase = HubPhase.READY;
-    report(null);
-    logInfo(`SPIN live subscribed to public group ${groupId}`);
-    sync.recover();
+      ping = setInterval(send, 15_000, { type: PING });
+    };
+    socket.onmessage = ({ data }) => {
+      try {
+        for (const frame of String(data).split(separator))
+          if (frame) receive(JSON.parse(frame));
+        // Reconnect if the server never confirms the subscription.
+        if (subscribed) watchdog.refresh();
+      } catch (error) {
+        disconnect(errorMessage(error));
+      }
+    };
   }
 
-  socket.onopen = () => {
-    if (!closed) send({ protocol: "json", version: 1 });
+  connect();
+  return () => {
+    close();
+    clearTimeout(reconnect);
   };
-  socket.onmessage = ({ data }) => {
-    if (closed) return;
-    lastReceived = Date.now();
-    try {
-      buffer += typeof data === "string" ? data : decoder.decode(data);
-      if (buffer.length > 1_000_000) return fail("Oversized frame");
-      const frames = buffer.split(separator);
-      buffer = frames.pop()!;
-      for (const frame of frames) {
-        if (closed) return;
-        if (!frame) continue;
-        const message = JSON.parse(frame);
-        if (!isObject(message)) return fail("Invalid frame");
-        receive(message);
-      }
-    } catch {
-      fail("Invalid frame");
-    }
-  };
-  socket.onerror = () => fail("Connection failed");
-  socket.onclose = () => fail("Connection closed");
-  return close;
 }

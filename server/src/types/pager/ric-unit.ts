@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { regions } from "@shared/event-filters";
-import { ric } from "@/types/pager/page";
+
+export const ric = z.int().min(0).max(2_097_151);
 
 export const unitDetails = z.object({
   unitName: z.string().trim().min(1),

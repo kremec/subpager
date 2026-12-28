@@ -1,11 +1,13 @@
 import {
   FieldValue,
+  Filter,
   Timestamp,
   type Firestore,
 } from "firebase-admin/firestore";
-import type { FirestoreUsers } from "@/firestore/users";
+
+import type { PushSender } from "@/notifications/push-sender";
+import { schedule } from "@/schedule";
 import { PushKind } from "@/types/notifications/push-notification";
-import { RadioStatus, type RadioState } from "@/types/radio/radio-state";
 
 const OFFLINE_AFTER_MS = 5 * 60_000;
 const AUDIO_ALERT_AFTER_MS = 2 * 60_000;
@@ -27,64 +29,72 @@ const alerts = {
   },
 };
 
-export class ReceptionMonitor {
-  constructor(
-    private db: Firestore,
-    private users: FirestoreUsers,
-    private receiverId: string,
-  ) {}
+export function startReceptionMonitor(
+  db: Firestore,
+  pushes: PushSender,
+  receiverId: string,
+  lastAudioAt?: () => number,
+) {
+  const health = db.collection("receiverHealth");
+  let at = 0;
 
-  async check(radio?: RadioState) {
-    const { db, users, receiverId } = this;
+  async function check() {
     const now = Date.now();
-    const health = db.collection("receiverHealth");
+    at = now + 60_000;
     const cutoff = Timestamp.fromMillis(now - OFFLINE_AFTER_MS);
     const notifications = await db.runTransaction(async (tx) => {
       const pending = new Map<string, keyof typeof alerts>();
-      // Read and mark stale receivers in one transaction so only one peer alerts.
-      const stale = await tx.get(health.where("lastSeen", "<=", cutoff));
-      if (radio) {
+      // Include this radio so the usual empty peer check costs no extra read.
+      const stale = Filter.where("lastSeen", "<=", cutoff);
+      const query = lastAudioAt
+        ? Filter.or(stale, Filter.where("receiverId", "==", receiverId))
+        : stale;
+      const { docs } = await tx.get(health.where(query));
+      if (lastAudioAt) {
+        const audioAt = lastAudioAt();
         const ref = health.doc(receiverId);
-        const previous = await tx.get(ref);
+        // Older heartbeats don't have a receiverId yet.
+        const previous =
+          docs.find((doc) => doc.id === receiverId) ?? (await tx.get(ref));
         const notified = previous.get("notified");
-        const lastSeen = FieldValue.serverTimestamp();
-        // Silence between calls is normal. Check audio, not pager traffic.
-        const healthy =
-          radio.state === RadioStatus.RUNNING &&
-          radio.lastAudioAt !== null &&
-          now - Date.parse(radio.lastAudioAt) < AUDIO_STALE_MS;
-        if (notified && (!healthy || !users.isConnected)) {
-          // Keep the outage until recovery and a current maintainer roster.
-          tx.update(ref, { lastSeen });
+        const heartbeat = {
+          receiverId,
+          lastSeen: FieldValue.serverTimestamp(),
+        };
+
+        // Quiet pager traffic is normal. Check audio instead.
+        const healthy = now - audioAt < AUDIO_STALE_MS;
+        if (notified && !(healthy && pushes.hasMaintainers)) {
+          // Keep the outage until someone can be told about the recovery.
+          tx.update(ref, heartbeat);
         } else if (healthy) {
-          tx.set(ref, { lastSeen, outageSince: null, notified: false });
+          tx.set(ref, { ...heartbeat, notified: false });
           if (notified) pending.set(receiverId, "recovered");
         } else {
           const outageSince: number = previous.get("outageSince") ?? now;
           const notify =
-            now - outageSince >= AUDIO_ALERT_AFTER_MS && users.hasMaintainers;
+            now - outageSince >= AUDIO_ALERT_AFTER_MS && pushes.hasMaintainers;
           tx.set(ref, {
-            lastSeen,
+            ...heartbeat,
             outageSince,
             notified: notify ? "audio" : false,
-            error: radio.error,
           });
           if (notify) pending.set(receiverId, "audio");
         }
       }
-      if (!users.hasMaintainers) return pending;
-      for (const peer of stale.docs) {
-        if (radio && peer.id === receiverId) continue;
+
+      if (!pushes.hasMaintainers) return pending;
+      for (const peer of docs) {
+        if (lastAudioAt && peer.id === receiverId) continue;
         if (peer.get("notified") === "offline") continue;
-        const outageSince = (peer.get("lastSeen") as Timestamp).toMillis();
-        tx.update(peer.ref, { outageSince, notified: "offline" });
+        tx.update(peer.ref, { notified: "offline" });
         pending.set(peer.id, "offline");
       }
       return pending;
     });
     for (const [id, cause] of notifications) {
       const { title, body } = alerts[cause];
-      users.send({
+      pushes.send({
         kind: PushKind.DOWNTIME,
         title: `${title}: ${id}`,
         body,
@@ -92,4 +102,8 @@ export class ReceptionMonitor {
       });
     }
   }
+
+  const timer = schedule("Reception monitoring", () => ({ at }), check);
+  timer.wake();
+  return timer.stop;
 }

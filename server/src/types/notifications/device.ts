@@ -2,7 +2,6 @@ import { regions } from "@shared/event-filters";
 import { z } from "zod";
 
 export const deviceSchema = z.object({
-  approved: z.literal(true),
   expoPushToken: z.string().min(1),
   disabledRegions: z.array(z.enum(regions)).default([]),
   showTestEvents: z.boolean().optional(),

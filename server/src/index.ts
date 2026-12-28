@@ -1,130 +1,86 @@
-import { PageType } from "@/types/pager/page";
+import { dirname, join } from "node:path";
+
 import { loadConfig } from "@/config";
-import { RadioReceiver } from "@/radio";
-import { Outbox } from "@/pager/outbox";
 import { openFirestore } from "@/firestore";
 import { ingest } from "@/firestore/events";
-import { FirestoreUsers } from "@/firestore/users";
-import { startProcessor } from "@/processor";
-import { createErrorReporter, logError, logInfo } from "@/log";
-import { dirname, join } from "node:path";
-import { ReceptionMonitor } from "@/notifications/downtime";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-
-async function recoverUsb() {
-  const { stdout } = await promisify(execFile)(
-    "doas",
-    [
-      "-n",
-      "/usr/bin/timeout",
-      "-s",
-      "TERM",
-      "-k",
-      "2",
-      "8",
-      "/usr/local/bin/bun",
-      "--cwd=/",
-      "--no-env-file",
-      "--config=/dev/null",
-      "/usr/local/lib/subpager/recover-usb.ts",
-    ],
-    { cwd: "/", maxBuffer: 4096 },
-  );
-  if (stdout.trim()) logInfo(stdout.trim());
-}
+import { errorMessage, logError, logInfo } from "@/log";
+import { startPushSender } from "@/notifications/push-sender";
+import { startReceptionMonitor } from "@/notifications/reception-monitor";
+import { startEventJobs } from "@/pager/event-jobs";
+import { startOutbox } from "@/pager/outbox";
+import { startReceiver } from "@/radio";
+import { createSpinSync } from "@/spin/sync";
+import { PageType, type Page } from "@/types/pager/page";
 
 async function main() {
   const config = await loadConfig();
   const { receiverId } = config;
-  const noRadio = process.env.SUBPAGER_NO_RADIO === "1";
-  const db = await openFirestore(config.firebase);
-  const users = new FirestoreUsers(db);
-  const outbox = new Outbox(config.outbox, async (page) => {
+  const {
+    SPIN_RSS_URL = "https://spin3.sos112.si/javno/ODApi/184",
+    SPIN_GROUP_ID = "10015",
+    OPENAI_API_KEY,
+    SUBPAGER_NO_RADIO,
+  } = process.env;
+  const db = openFirestore(config);
+  logInfo(`Starting Subpager receiver ${receiverId}`);
+
+  const pushes = startPushSender(db);
+  const outbox = startOutbox(config.outbox, async (page) => {
     const alert = await ingest(db, page);
-    if (alert) users.send(alert);
+    if (alert) pushes.send(alert);
   });
-  const stopProcessor = startProcessor(
+  const spinCache = join(dirname(config.outbox), "spin-candidates.json");
+  const spin = SPIN_RSS_URL
+    ? createSpinSync(db, SPIN_RSS_URL, spinCache)
+    : undefined;
+  const jobs = startEventJobs(db, spin?.catalog, OPENAI_API_KEY);
+  const stopSpin = spin?.start(Number(SPIN_GROUP_ID), jobs.wake);
+  const receiver =
+    SUBPAGER_NO_RADIO === "1" ? undefined : startReceiver(config, receive);
+  const stopMonitor = startReceptionMonitor(
     db,
-    join(dirname(config.outbox), "spin-candidates.json"),
+    pushes,
+    receiverId,
+    receiver?.lastAudioAt,
   );
-  users.start();
-  let receiver: RadioReceiver | undefined;
-  const receptionMonitor = new ReceptionMonitor(db, users, receiverId);
-  const reportDowntime = createErrorReporter("Reception monitoring");
-  let monitorTimer: ReturnType<typeof setInterval> | undefined;
-  let monitoring: Promise<void> | undefined;
   let stopping = false;
-  logInfo(
-    `Subpager Firestore: ${config.firebase.projectId}. Receiver: ${receiverId}; radio=${noRadio ? "disabled" : config.radio.frequencyHz}; outbox=${config.outbox}`,
-  );
-  const stop = async (exitCode = 0) => {
+
+  function receive(call: Page) {
+    try {
+      const sourceId = db.collection("pagerEvents").doc().id;
+      if (call.type !== PageType.TONE) outbox.save(call, sourceId);
+      logInfo(`Received call ${sourceId}: ${JSON.stringify(call)}`);
+    } catch (error) {
+      logError(`Reception storage failed: ${errorMessage(error)}`);
+      void stop(1);
+    }
+  }
+
+  async function stop(exitCode = 0) {
     if (stopping) return;
     stopping = true;
     logInfo("Stopping Subpager");
-    clearInterval(monitorTimer);
-    await Promise.all([
+    // In-flight uploads and health checks can still send alerts.
+    const results = await Promise.allSettled([
       outbox.stop(),
-      stopProcessor(),
+      jobs.stop(),
+      stopSpin?.(),
       receiver?.stop(),
-      monitoring,
+      stopMonitor(),
     ]);
-    await users.stop();
+    for (const result of results)
+      if (result.status === "rejected")
+        logError(`Shutdown: ${errorMessage(result.reason)}`);
+    await pushes.stop();
     await db.terminate();
     process.exit(exitCode);
-  };
+  }
+
   for (const signal of ["SIGINT", "SIGTERM"] as const)
     process.once(signal, () => void stop());
-  outbox.upload();
-  if (!noRadio) {
-    receiver = new RadioReceiver({
-      ...config.radio,
-      recoverUsb:
-        process.env.SUBPAGER_USB_RECOVERY === "1" ? recoverUsb : undefined,
-      clips: config.clips,
-      onCall: (call) => {
-        if (stopping) return;
-        try {
-          const sourceId = db.collection("pagerEvents").doc().id;
-          if (call.type !== PageType.TONE) outbox.save(call, sourceId);
-          logInfo(
-            `Received call ${sourceId}; receivedAt=${call.receivedAt}; RIC=${String(call.ric).padStart(7, "0")}; function=${call.function}; type=${call.type}; content=${JSON.stringify(call.content)}`,
-          );
-        } catch (error) {
-          logError(
-            `Reception storage failed: ${error instanceof Error ? error.message : "Unexpected error"}`,
-          );
-          void stop(1);
-        }
-      },
-    });
-    try {
-      await receiver.start();
-    } catch (error) {
-      if (stopping) return;
-      logError(error instanceof Error ? error.message : String(error));
-      return stop(1);
-    }
-  }
-  if (stopping) return;
-  async function monitor() {
-    try {
-      await receptionMonitor.check(receiver?.status());
-      reportDowntime(null);
-    } catch (error) {
-      reportDowntime(error instanceof Error ? error.message : String(error));
-    } finally {
-      monitoring = undefined;
-    }
-  }
-  function checkReception() {
-    if (!stopping) monitoring ??= monitor();
-  }
-  monitorTimer = setInterval(checkReception, 60_000);
-  checkReception();
 }
 
 main().catch((error) => {
-  logError(error instanceof Error ? error.message : "Unexpected error");
-  process.exitCode = 1;
+  logError(errorMessage(error));
+  process.exit(1);
 });

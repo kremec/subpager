@@ -1,132 +1,57 @@
-import { receptionSchema, type Page, type Reception } from "@/types/pager/page";
 import {
-  closeSync,
-  fsyncSync,
   mkdirSync,
-  openSync,
   readdirSync,
   readFileSync,
   renameSync,
   rmSync,
-  writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { z } from "zod";
-import { FirebaseInputError } from "@/firestore/events";
-import { createErrorReporter, logError } from "@/log";
 
-export class Outbox {
-  private report = createErrorReporter("Firestore sync");
-  private failures = 0;
-  private running?: Promise<void>;
-  private retry?: ReturnType<typeof setTimeout>;
-  private stopped = false;
+import { errorMessage, logError } from "@/log";
+import { schedule } from "@/schedule";
+import { syncPath } from "@/storage";
+import type { Page, Reception } from "@/types/pager/page";
 
-  constructor(
-    private directory: string,
-    private ingest: (page: Reception) => Promise<void>,
-  ) {
-    mkdirSync(directory, { recursive: true, mode: 0o700 });
-    for (const name of readdirSync(directory)) {
-      if (!name.endsWith(".tmp") || !this.read(name)) continue;
-      this.commit(name.slice(0, -4));
-    }
-  }
+export function startOutbox(
+  directory: string,
+  ingest: (page: Reception) => Promise<void>,
+) {
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  let empty = false;
+  const next = () => (empty ? undefined : { at: 0 });
+  const timer = schedule("Firestore sync", next, upload);
+  timer.wake();
 
-  private retain(name: string, message: string) {
-    const reason = name.endsWith(".tmp") ? "incomplete" : "rejected";
-    const path = join(this.directory, name);
-    const retained = `${path}.${reason}`;
-    renameSync(path, retained);
-    this.sync();
-    logError(`Outbox reception retained: ${retained} (${message})`);
-  }
-
-  private sync(path = this.directory, page?: Reception) {
-    const descriptor = openSync(path, page ? "wx" : "r", 0o600);
+  async function upload() {
+    const [name] = readdirSync(directory)
+      .filter((name) => name.endsWith(".json"))
+      .sort();
+    empty = !name;
+    if (!name) return;
+    const path = join(directory, name);
+    const json = readFileSync(path, "utf8");
+    let page: Reception;
     try {
-      if (page) writeFileSync(descriptor, `${JSON.stringify(page)}\n`);
-      fsyncSync(descriptor);
-    } finally {
-      closeSync(descriptor);
-    }
-  }
-
-  private read(name: string) {
-    const json = readFileSync(join(this.directory, name), "utf8");
-    try {
-      return receptionSchema.parse(JSON.parse(json));
+      page = JSON.parse(json);
     } catch (error) {
-      if (error instanceof SyntaxError) return this.retain(name, error.message);
-      if (error instanceof z.ZodError)
-        return this.retain(name, z.prettifyError(error));
-      throw error;
+      // A crash while saving can tear a file. Keep it for inspection.
+      renameSync(path, path + ".rejected");
+      logError(`Outbox reception rejected: ${path} (${errorMessage(error)})`);
+      return;
     }
+    await ingest(page);
+    rmSync(path);
   }
 
-  // Recovery and new receptions use the same durable rename.
-  private commit(name: string, page?: Reception) {
-    const path = join(this.directory, name);
-    this.sync(path + ".tmp", page);
-    renameSync(path + ".tmp", path);
-    this.sync();
-  }
-
-  save(page: Page, sourceId: string) {
+  // A page is safe once its file and directory entry are on disk.
+  function save(page: Page, sourceId: string) {
     const time = String(Date.parse(page.receivedAt)).padStart(16, "0");
-    this.commit(`${time}-${sourceId}.json`, { ...page, sourceId });
-    this.upload();
+    const name = `${time}-${sourceId}.json`;
+    syncPath(join(directory, name), JSON.stringify({ ...page, sourceId }));
+    syncPath(directory);
+    empty = false;
+    timer.wake();
   }
 
-  upload() {
-    if (this.stopped || this.retry || this.running) return;
-    // Register the upload before checking for work, even at an empty startup.
-    this.running = Promise.resolve().then(() => this.drain());
-  }
-
-  private async uploadFile(name: string) {
-    const reception = this.read(name);
-    if (!reception) return;
-    try {
-      await this.ingest(reception);
-      rmSync(join(this.directory, name));
-      this.sync();
-    } catch (error) {
-      if (!(error instanceof FirebaseInputError)) throw error;
-      this.retain(name, error.message);
-    }
-    this.failures = 0;
-    this.report(null);
-  }
-
-  private async drain() {
-    try {
-      while (!this.stopped) {
-        const names = readdirSync(this.directory)
-          .filter((name) => name.endsWith(".json"))
-          .sort();
-        if (!names.length) return;
-        for (const name of names) {
-          if (this.stopped) return;
-          await this.uploadFile(name);
-        }
-      }
-    } catch (error) {
-      if (this.stopped) return;
-      this.report(error instanceof Error ? error.message : String(error));
-      const delay = Math.min(300_000, 15_000 * 2 ** this.failures++);
-      this.retry = setTimeout(() => {
-        this.retry = undefined;
-        this.upload();
-      }, delay);
-    } finally {
-      this.running = undefined;
-    }
-  }
-
-  async stop() {
-    this.stopped = true;
-    clearTimeout(this.retry);
-    await this.running;
-  }
+  return { save, stop: timer.stop };
 }

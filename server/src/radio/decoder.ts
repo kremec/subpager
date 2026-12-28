@@ -1,58 +1,28 @@
-import { SAMPLE_RATE } from "@/radio/audio";
-import type { RadioConfig } from "@/types/config";
-import { decoderLine, PageType, type Page } from "@/types/pager/page";
+import { z } from "zod";
 
-export function rtlFmArgs(config: RadioConfig): string[] {
-  return [
-    "-d",
-    config.device,
-    "-f",
-    String(config.frequencyHz),
-    "-M",
-    "fm",
-    "-s",
-    String(SAMPLE_RATE),
-    "-E",
-    "dc",
-    "-p",
-    String(config.ppm),
-    ...(config.gain === "auto" ? [] : ["-g", String(config.gain)]),
-    "-",
-  ];
-}
+import { PageType, type Page } from "@/types/pager/page";
+import { ric } from "@/types/pager/ric-unit";
 
-export function multimonArgs(): string[] {
-  return [
-    "-q",
-    "-c",
-    "-a",
-    "POCSAG1200",
-    "-t",
-    "raw",
-    "-f",
-    "alpha",
-    "-C",
-    "SI",
-    "--json",
-    "-",
-  ];
-}
+// With "-f alpha" the decoder prints all content as text. Tone pages have none.
+const decoderLine = z.object({
+  demod_name: z.literal("POCSAG1200"),
+  address: ric,
+  function: z.int().min(0).max(3),
+  alpha: z.string().optional(),
+});
 
-export function parseDecoderLine(
-  line: string,
-  receivedAt = new Date().toISOString(),
-): Page | null {
+export function parseDecoderLine(line: string): Page | undefined {
   let value;
   try {
     value = decoderLine.parse(JSON.parse(line));
   } catch {
-    return null;
+    return;
   }
-  const { address: ric, function: fn, alpha, numeric } = value;
-  const page = { ric, function: fn, receivedAt };
-  if (alpha !== undefined)
-    return { ...page, type: PageType.ALPHA, content: alpha };
-  if (numeric !== undefined)
-    return { ...page, type: PageType.NUMERIC, content: numeric };
-  return { ...page, type: PageType.TONE, content: "" };
+  return {
+    ric: value.address,
+    function: value.function,
+    receivedAt: new Date().toISOString(),
+    type: value.alpha === undefined ? PageType.TONE : PageType.ALPHA,
+    content: value.alpha ?? "",
+  };
 }

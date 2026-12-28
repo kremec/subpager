@@ -1,7 +1,5 @@
 import { z } from "zod";
-import type { OpenAIRequest } from "@/types/openai-request";
 import { logInfo } from "@/log";
-import { isObject } from "@/validation";
 
 const model = "gpt-6-luna";
 export class OpenAIError extends Error {
@@ -10,27 +8,21 @@ export class OpenAIError extends Error {
   }
 }
 
-function readOpenAIResponse(payload: unknown): string {
-  if (
-    !isObject(payload) ||
-    payload.status !== "completed" ||
-    !Array.isArray(payload.output)
-  )
-    throw new Error("OpenAI response did not complete");
-  const output = payload.output.filter(isObject);
-  const finals = output.filter((item) => item.phase === "final_answer");
-  const texts: string[] = [];
-  for (const item of finals.length ? finals : output) {
-    if (item.phase === "commentary" || !Array.isArray(item.content)) continue;
-    for (const part of item.content) {
-      if (!isObject(part)) throw new Error("Invalid OpenAI output");
-      if (part.type === "refusal") throw new Error("OpenAI request refused");
-      if (part.type === "output_text" && typeof part.text === "string")
-        texts.push(part.text);
-    }
-  }
-  if (texts.length !== 1) throw new Error("Expected one OpenAI result");
-  return texts[0]!;
+interface OpenAIRequest<T extends z.ZodObject> {
+  key: string;
+  instructions: string;
+  data: object;
+  name: string;
+  schema: T;
+  maxOutputTokens?: number;
+}
+
+interface OpenAIResponse {
+  usage?: object;
+  output: {
+    phase?: string;
+    content?: { type: string; text?: string }[];
+  }[];
 }
 
 export async function requestOpenAI<T extends z.ZodObject>(
@@ -64,14 +56,16 @@ export async function requestOpenAI<T extends z.ZodObject>(
     }),
     signal: AbortSignal.timeout(40_000),
   });
-  if (!response.ok) {
-    await response.body?.cancel();
-    throw new OpenAIError(response.status);
-  }
-  const payload: unknown = await response.json();
-  if (isObject(payload) && payload.usage)
-    logInfo(
-      `OpenAI ${name} usage; model=${model}; usage=${JSON.stringify(payload.usage)}`,
-    );
-  return schema.parse(JSON.parse(readOpenAIResponse(payload)));
+  if (!response.ok) throw new OpenAIError(response.status);
+  const { usage, output }: OpenAIResponse = await response.json();
+  logInfo(
+    `OpenAI ${name} usage; model=${model}; usage=${JSON.stringify(usage)}`,
+  );
+  const result = output
+    .filter(({ phase }) => phase !== "commentary")
+    .flatMap(({ content = [] }) => content)
+    .findLast(({ type }) => type === "output_text");
+  if (!result?.text) throw new Error("OpenAI returned no result");
+  // A truncated or refused response fails to parse.
+  return schema.parse(JSON.parse(result.text));
 }

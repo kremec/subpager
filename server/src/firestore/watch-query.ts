@@ -5,31 +5,25 @@ import { createErrorReporter } from "@/log";
 export function watchQuery(
   name: string,
   query: Query,
-  update: (docs: QueryDocumentSnapshot[] | undefined) => void,
+  update: (docs: QueryDocumentSnapshot[]) => void,
 ) {
   let retry: ReturnType<typeof setTimeout>;
+  let unsubscribe: () => void;
   const report = createErrorReporter(name + " listener");
-  let stopped = false;
   function listen() {
-    return query.onSnapshot(
+    unsubscribe = query.onSnapshot(
       ({ docs }) => {
-        if (stopped) return;
         report(null);
         update(docs);
       },
       (error) => {
-        if (stopped) return;
         report(`Disconnected; reconnecting in 30 seconds: ${error.message}`);
-        update(undefined);
-        retry = setTimeout(() => {
-          unsubscribe = listen();
-        }, 30_000);
+        retry = setTimeout(listen, 30_000);
       },
     );
   }
-  let unsubscribe = listen();
+  listen();
   return () => {
-    stopped = true;
     clearTimeout(retry);
     unsubscribe();
   };

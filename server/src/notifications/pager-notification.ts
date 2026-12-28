@@ -1,33 +1,34 @@
 import {
   PushKind,
   type PushNotification,
+  type PushSession,
 } from "@/types/notifications/push-notification";
-import type { PushSession } from "@/types/notifications/push-session";
-import {
-  NotificationBatch,
-  type EventTarget,
-} from "@/types/pager/event-target";
 import type { PagerReception } from "@shared/events";
 import { regionOf } from "@shared/event-filters";
 
-const notificationBatchMs = 3 * 60_000;
-export const notificationTtlMs = 5 * 60_000;
+const sessionWindowMs = 3 * 60_000;
+const notificationTtlMs = 5 * 60_000;
 
-// Classify against the fixed three-minute windows in reception order.
-export function notificationBatch(
+export enum SessionPosition {
+  NEW = "new",
+  EARLIER = "earlier",
+  EXISTING = "existing",
+}
+
+// Each paging session starts at its first reception. Later calls never extend it.
+export function sessionPosition(
   receptions: PagerReception[],
   receivedAt: number,
-): NotificationBatch {
+): SessionPosition {
   let start = -Infinity;
   for (const { time } of receptions) {
     const at = Date.parse(time);
-    if (at > receivedAt) return NotificationBatch.EARLIER;
-    if (at - start <= notificationBatchMs) continue;
+    if (at > receivedAt) return SessionPosition.EARLIER;
+    if (at - start <= sessionWindowMs) continue;
     start = at;
-    if (receivedAt - start <= notificationBatchMs)
-      return NotificationBatch.EXISTING;
+    if (receivedAt - start <= sessionWindowMs) return SessionPosition.EXISTING;
   }
-  return NotificationBatch.NEW;
+  return SessionPosition.NEW;
 }
 
 const receivedAtFormatter = new Intl.DateTimeFormat("en-GB", {
@@ -43,47 +44,52 @@ function notificationTitle(reception: PagerReception) {
   return `${unit} · ${receivedAtFormatter.format(new Date(reception.time))}`;
 }
 
-export function pagerNotification(
-  target: EventTarget,
-  sourceId: string,
-  now: number,
-  previous?: PushSession,
-) {
-  const { batch, receptions, reception, receivedTime: time } = target;
-  if (!previous && batch !== NotificationBatch.NEW) return;
-  const fresh = !previous || time > previous.start + notificationBatchMs;
-  const start = fresh ? time : Math.min(time, previous.start);
+interface StoredReception {
+  eventId: string;
+  sourceId: string;
+  content: string;
+  reception: PagerReception;
+  receptions: PagerReception[]; // All of the event's receptions, by time.
+  position: SessionPosition;
+  previous?: PushSession;
+}
+
+export function pagerNotification(stored: StoredReception) {
+  const { reception, receptions, position, previous } = stored;
+  if (!previous && position !== SessionPosition.NEW) return;
+
+  const receivedAt = Date.parse(reception.time);
+  const current =
+    previous && receivedAt <= previous.start + sessionWindowMs
+      ? previous
+      : undefined;
+  const start = Math.min(receivedAt, current?.start ?? receivedAt);
+  const end = start + sessionWindowMs;
   const expiresAt = start + notificationTtlMs;
-  if (expiresAt <= now) return;
+  if (expiresAt <= Date.now()) return;
 
-  let rows = [reception];
-  if (!fresh) {
-    // A late unit must not push the latest call outside the batch.
-    const end = start + notificationBatchMs;
-    if (
-      time < previous.start &&
-      (batch !== NotificationBatch.EARLIER ||
-        Date.parse(receptions.at(-1)!.time) > end)
-    )
-      return;
-
-    // Keep the first call for each unit, and suppress repeat calls.
-    const units = new Map<number, PagerReception>();
-    for (const row of receptions) {
-      const at = Date.parse(row.time);
-      if (at < start || at > end) continue;
-      if (!units.has(row.ric)) units.set(row.ric, row);
-      else if (row.ric === reception.ric) return;
-    }
-    rows = [...units.values()];
+  // A late unit can move the start back only if the latest call still fits.
+  if (current && start < current.start) {
+    if (position !== SessionPosition.EARLIER) return;
+    if (Date.parse(receptions.at(-1)!.time) > end) return;
   }
+
+  // Keep the first call of each unit. A repeated call does not alert again.
+  const firstCalls = new Map<number, PagerReception>();
+  for (const call of receptions) {
+    const at = Date.parse(call.time);
+    if (at < start || at > end) continue;
+    if (!firstCalls.has(call.ric)) firstCalls.set(call.ric, call);
+    else if (call.ric === reception.ric) return;
+  }
+  const rows = [...firstCalls.values()];
   return {
     kind: PushKind.PAGER,
-    eventId: target.event.id,
+    eventId: stored.eventId,
     region: regionOf(reception),
-    body: target.content,
+    body: stored.content,
     session: {
-      id: fresh ? sourceId : previous.id,
+      id: current?.id ?? stored.sourceId,
       start,
       title: rows.map(notificationTitle).join("\n"),
       rowRegions: rows.map(regionOf),
