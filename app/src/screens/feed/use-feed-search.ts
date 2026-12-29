@@ -2,8 +2,10 @@ import { useMemo } from "react";
 
 import type { Event } from "@/types/events";
 
+// No marks precede U+0300; the lookahead skips Hermes' slow \p{M} check for most text.
+const marks = /(?![\0-\u02ff])\p{M}/gu;
 const normalize = (text: string) =>
-  text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+  text.toLowerCase().normalize("NFD").replace(marks, "");
 const searchText = (event: Event) => {
   const { receptions, content, spinEvent } = event;
   return [
