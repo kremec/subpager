@@ -1,6 +1,10 @@
 import { isDeepStrictEqual } from "node:util";
 
-import { FieldValue, type Firestore } from "firebase-admin/firestore";
+import {
+  FieldValue,
+  type Firestore,
+  type QueryDocumentSnapshot,
+} from "firebase-admin/firestore";
 
 import { watchQuery } from "@/firestore/watch-query";
 import { extractLocation } from "@/location";
@@ -21,6 +25,8 @@ import { spinReport, type SpinCatalog } from "@/types/spin/catalog";
 
 const MAX_ATTEMPTS = 5;
 
+type ListedJob = EventJob & { id: string };
+
 export function startEventJobs(
   db: Firestore,
   catalog: SpinCatalog = { reports: [], revision: "" },
@@ -28,7 +34,7 @@ export function startEventJobs(
 ) {
   const report = createErrorReporter("Event processing");
   let apiPausedUntil = 0;
-  let jobs: (EventJob & { id: string })[] = [];
+  let jobs: ListedJob[] = [];
   let pending: { job: EventClaim; result: EventResult } | undefined;
 
   // The claim transaction rechecks this deadline against the latest job.
@@ -201,8 +207,16 @@ export function startEventJobs(
 
   const timer = schedule("eventJobs", next, run);
   const query = db.collection("eventJobs").where("active", "==", true);
+  // Firestore reuses immutable snapshots for unchanged documents.
+  const decoded = new WeakMap<QueryDocumentSnapshot, ListedJob>();
   const unsubscribe = watchQuery("eventJobs", query, (docs) => {
-    jobs = docs.map((doc) => ({ ...(doc.data() as EventJob), id: doc.id }));
+    jobs = docs.map((doc) => {
+      const cached = decoded.get(doc);
+      if (cached) return cached;
+      const job = { ...(doc.data() as EventJob), id: doc.id };
+      decoded.set(doc, job);
+      return job;
+    });
     timer.wake();
   });
 
