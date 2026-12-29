@@ -70,11 +70,15 @@ export function startEventJobs(
 
   async function claim(id: string): Promise<EventClaim | undefined> {
     const ref = db.collection("eventJobs").doc(id);
+    const eventRef = db.collection("pagerEvents").doc(id);
+    // The listener only hints whether to include the page in the first read.
+    const listed = jobs.find((job) => job.id === id);
+    const likelyExpired =
+      listed?.state === EventJobState.WAITING && listed.expiresAt <= Date.now();
     return db.runTransaction(async (tx) => {
-      const [stored, event] = await tx.getAll(
-        ref,
-        db.collection("pagerEvents").doc(id),
-      );
+      const [stored, page] = likelyExpired
+        ? [await tx.get(ref)]
+        : await tx.getAll(ref, eventRef);
       const job = stored!.data() as EventJob | undefined;
       const now = Date.now();
       if (!job || dueAt(job) > now) {
@@ -85,12 +89,17 @@ export function startEventJobs(
       }
 
       const locating = job.state === EventJobState.LOCATION;
+      if (!locating && job.expiresAt <= now) {
+        tx.delete(ref);
+        return;
+      }
+
+      const event = page ?? (await tx.get(eventRef));
       const obsolete =
-        !event!.exists ||
-        event!.get("deleted") ||
-        event!.get("spinEvent.id") !== job.reviewEventId;
-      const expired = !locating && job.expiresAt <= now;
-      if (obsolete || expired || job.failures >= MAX_ATTEMPTS) {
+        !event.exists ||
+        event.get("deleted") ||
+        event.get("spinEvent.id") !== job.reviewEventId;
+      if (obsolete || job.failures >= MAX_ATTEMPTS) {
         // Failed extraction still allows matching against the original text.
         if (locating && !obsolete) tx.set(ref, newEventJob(job.expiresAt));
         else tx.delete(ref);
@@ -106,7 +115,7 @@ export function startEventJobs(
         if (
           !isDeepStrictEqual(
             linked?.event,
-            spinReport.safeParse(event!.get("spinEvent")).data,
+            spinReport.safeParse(event.get("spinEvent")).data,
           )
         ) {
           tx.update(ref, { checkedRevision: catalog.revision });
@@ -125,11 +134,11 @@ export function startEventJobs(
         ...job,
         ...lease,
         id,
-        eventRef: event!.ref,
-        content: event!.get("content"),
-        receptions: event!.get("receptions"),
-        location: event!.get("location"),
-        spinRejectedEventIds: event!.get("spinRejectedEventIds"),
+        eventRef,
+        content: event.get("content"),
+        receptions: event.get("receptions"),
+        location: event.get("location"),
+        spinRejectedEventIds: event.get("spinRejectedEventIds"),
       };
     });
   }
