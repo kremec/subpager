@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 
 import { db } from "@/db/client";
 import { eventsTable, syncStateTable } from "@/db/schema";
-import type { EventChanges } from "@/types/events";
+import type { EventChanges, StoredEvent } from "@/types/events";
 
 export function clearHistory() {
   db.transaction((transaction) => {
@@ -17,28 +17,38 @@ export function syncCursor() {
 
 export function cacheEvents(changes: EventChanges) {
   const { events, removedIds } = changes;
+  const { seconds, nanoseconds } = changes.cursor;
+  const cursor = { seconds, nanoseconds };
+
   db.transaction((transaction) => {
-    // Let SQLite expand each list from a single bound parameter.
-    if (removedIds.length) {
-      transaction.run(sql`
-        DELETE FROM ${eventsTable}
-        WHERE id IN (SELECT value FROM json_each(${JSON.stringify(removedIds)}))
-      `);
-    }
-    if (events.length) {
-      transaction.run(sql`
-        INSERT OR REPLACE INTO ${eventsTable} (id, receptions, content, location, spinEvent)
-        SELECT value ->> 'id', value ->> 'receptions', value ->> 'content',
-               value ->> 'location', value ->> 'spinEvent'
-        FROM json_each(${JSON.stringify(events)})
-      `);
-    }
-    const { seconds, nanoseconds } = changes.cursor;
-    const cursor = { seconds, nanoseconds };
+    if (removedIds.length) transaction.run(deleteEvents(removedIds));
+    if (events.length) transaction.run(replaceEvents(events));
+
     transaction
       .insert(syncStateTable)
       .values({ slot: 1, ...cursor })
       .onConflictDoUpdate({ target: syncStateTable.slot, set: cursor })
       .run();
   });
+}
+
+// Bind each list once so even a full history fits in one statement.
+function deleteEvents(ids: string[]) {
+  return sql`
+    DELETE FROM ${eventsTable}
+    WHERE id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))
+  `;
+}
+
+function replaceEvents(events: StoredEvent[]) {
+  return sql`
+    INSERT OR REPLACE INTO ${eventsTable} (id, receptions, content, location, spinEvent)
+    SELECT
+      value ->> 'id',
+      value ->> 'receptions',
+      value ->> 'content',
+      value ->> 'location',
+      value ->> 'spinEvent'
+    FROM json_each(${JSON.stringify(events)})
+  `;
 }
