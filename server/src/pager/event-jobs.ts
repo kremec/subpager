@@ -80,7 +80,15 @@ export function startEventJobs(
         ? [await tx.get(ref)]
         : await tx.getAll(ref, eventRef);
       const job = stored!.data() as EventJob | undefined;
-      const now = Date.now();
+      const locating = job?.state === EventJobState.LOCATION;
+      const readAt = Date.now();
+      const event =
+        page ??
+        (job && (locating || job.expiresAt > readAt) && dueAt(job) <= readAt
+          ? await tx.get(eventRef)
+          : undefined);
+      // The job can expire or the catalog can change during the extra read.
+      const now = event && !page ? Date.now() : readAt;
       if (!job || dueAt(job) > now) {
         // The listener is behind. Don't try the same job again right away.
         jobs = jobs.filter((listed) => listed.id !== id);
@@ -88,18 +96,12 @@ export function startEventJobs(
         return;
       }
 
-      const locating = job.state === EventJobState.LOCATION;
-      if (!locating && job.expiresAt <= now) {
-        tx.delete(ref);
-        return;
-      }
-
-      const event = page ?? (await tx.get(eventRef));
       const obsolete =
-        !event.exists ||
+        !event?.exists ||
         event.get("deleted") ||
         event.get("spinEvent.id") !== job.reviewEventId;
-      if (obsolete || job.failures >= MAX_ATTEMPTS) {
+      const expired = !locating && job.expiresAt <= now;
+      if (obsolete || expired || job.failures >= MAX_ATTEMPTS) {
         // Failed extraction still allows matching against the original text.
         if (locating && !obsolete) tx.set(ref, newEventJob(job.expiresAt));
         else tx.delete(ref);
