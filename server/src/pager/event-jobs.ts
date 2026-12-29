@@ -81,15 +81,19 @@ export function startEventJobs(
         : await tx.getAll(ref, eventRef);
       const job = stored!.data() as EventJob | undefined;
       const locating = job?.state === EventJobState.LOCATION;
-      const readAt = Date.now();
+      let now = Date.now();
+      let due = job ? dueAt(job) : Infinity;
       const event =
         page ??
-        (job && (locating || job.expiresAt > readAt) && dueAt(job) <= readAt
+        (job && due <= now && (locating || job.expiresAt > now)
           ? await tx.get(eventRef)
           : undefined);
-      // The job can expire or the catalog can change during the extra read.
-      const now = event && !page ? Date.now() : readAt;
-      if (!job || dueAt(job) > now) {
+      if (event && !page && job) {
+        // The job can expire or the catalog can change during the extra read.
+        now = Date.now();
+        due = dueAt(job);
+      }
+      if (!job || due > now) {
         // The listener is behind. Don't try the same job again right away.
         jobs = jobs.filter((listed) => listed.id !== id);
         if (job) jobs.push({ ...job, id });
