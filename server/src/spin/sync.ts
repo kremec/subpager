@@ -184,7 +184,8 @@ export function createSpinSync(db: Firestore, url: string, cachePath: string) {
       const due = Date.now() + (brief ? 5000 : retryDelay);
       if (retry) pending.set(id, { id, due, attempts: attempts + 1 });
       else pending.delete(id);
-      if (Date.now() - started >= 30_000) break;
+      // On reconnect, let the catch-up poll reuse the remaining queued reads.
+      if (pollAt === 0 || Date.now() - started >= 30_000) break;
     }
     return failure;
   }
