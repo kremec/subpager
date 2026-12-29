@@ -66,15 +66,15 @@ export async function sendPush(
   latest?: PushSession,
 ) {
   const accessToken = process.env.EXPO_ACCESS_TOKEN;
+  const messages = devices.map((device) => message(alert, device, latest));
   const response = await fetch("https://exp.host/--/api/v2/push/send", {
     method: "POST",
     headers: {
       "content-type": "application/json",
+      "content-encoding": "gzip",
       ...(accessToken && { authorization: `Bearer ${accessToken}` }),
     },
-    body: JSON.stringify(
-      devices.map((device) => message(alert, device, latest)),
-    ),
+    body: Bun.gzipSync(JSON.stringify(messages)),
     signal: AbortSignal.timeout(10_000),
   });
   if (!response.ok) throw new Error(`Expo HTTP ${response.status}`);
