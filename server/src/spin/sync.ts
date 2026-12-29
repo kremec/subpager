@@ -40,6 +40,7 @@ export function createSpinSync(db: Firestore, url: string, cachePath: string) {
   const pending = new Map<string, PendingRead>();
   // Reports that were not read yet have only an ID.
   const entry = z.union([cachedReport, z.object({ id: z.string() })]);
+  let saved: z.infer<typeof entry>[] | undefined;
   for (const report of readCache(cachePath, entry)) {
     if ("observedAt" in report) unsent.set(report.id, report);
     queue(report.id);
@@ -108,7 +109,12 @@ export function createSpinSync(db: Firestore, url: string, cachePath: string) {
 
   function save() {
     const unread = [...pending.keys()].filter((id) => !unsent.has(id));
-    writeJson(cachePath, [...unsent.values(), ...unread.map((id) => ({ id }))]);
+    const snapshot = [...unsent.values(), ...unread.map((id) => ({ id }))];
+    if (isDeepStrictEqual(snapshot, saved)) return;
+    // A directory sync can fail after the rename has replaced the old cache.
+    saved = undefined;
+    writeJson(cachePath, snapshot);
+    saved = snapshot;
   }
 
   async function run() {
