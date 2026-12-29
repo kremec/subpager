@@ -86,7 +86,8 @@ export function pagerNotification(stored: StoredReception) {
   if (expiresAt <= Date.now()) return;
 
   // A late unit can move the start back only if the latest call still fits.
-  if (current && start < current.start) {
+  const earlier = current && start < current.start;
+  if (earlier) {
     if (position !== SessionPosition.EARLIER) return;
     if (Date.parse(receptions.at(-1)!.time) > end) return;
   }
@@ -97,7 +98,10 @@ export function pagerNotification(stored: StoredReception) {
     const at = Date.parse(call.time);
     if (at < start || at > end) continue;
     if (!firstCalls.has(call.ric)) firstCalls.set(call.ric, call);
-    else if (call.ric === reception.ric) return;
+    else if (call.ric === reception.ric) {
+      // A repeated unit can still shorten the session without another alert.
+      return earlier ? { start } : undefined;
+    }
   }
   const rows = [...firstCalls.values()];
   return {
