@@ -8,7 +8,7 @@ const dateTime = new Intl.DateTimeFormat("en-GB", {
   hour12: false,
 });
 
-const mapUrl = (query: string) =>
+export const mapUrl = (query: string) =>
   `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
 
 const receptionSchema = z
@@ -46,30 +46,13 @@ const spinEventSchema = z
         : null,
   }));
 
-export const eventSchema = z
-  .object({
-    id: z.string(),
-    content: z.string(),
-    receptions: receptionSchema.array(),
-    location: z.string().nullable(),
-    spinEvent: spinEventSchema.nullable(),
-  })
-  .transform((event) => {
-    const { content, location } = event;
-    const start = location ? content.indexOf(location) : -1;
-    return {
-      ...event,
-      location:
-        location && start >= 0
-          ? {
-              text: location,
-              before: content.slice(0, start),
-              after: content.slice(start + location.length),
-              url: mapUrl(`${location}, Slovenija`),
-            }
-          : null,
-    };
-  });
+export const eventSchema = z.object({
+  id: z.string(),
+  content: z.string(),
+  receptions: receptionSchema.array(),
+  location: z.string().nullable(),
+  spinEvent: spinEventSchema.nullable(),
+});
 
 export type StoredEvent = z.input<typeof eventSchema>;
 export type Event = z.infer<typeof eventSchema>;
