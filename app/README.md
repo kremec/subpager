@@ -10,7 +10,7 @@ cd app
 bun --check
 bunx --no-install oxlint src
 bunx --no-install oxfmt --check
-bunx --bun expo-doctor@latest
+bunx expo-doctor@latest
 ```
 
 App routes in `src/app/` delegate to screens in `src/screens/`. Shared UI lives in `src/components/ui/`, Zustand stores in `src/stores/`, and push registration in `src/notifications/`. Firebase Auth persists the anonymous account in AsyncStorage. Zustand persists confirmed preferences and the approved UID in `subpager.settings`. Drizzle stores events and the sync cursor in `subpager-events.db`.

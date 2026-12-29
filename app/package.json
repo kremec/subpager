@@ -55,12 +55,13 @@
     "expo-atlas": "^0.5.0",
     "oxfmt": "^0.84.0",
     "oxlint": "^1.99.0",
-    "typescript": "~6.0.3"
+    "typescript": "~7.1.2"
   },
   "expo": {
     "install": {
       "exclude": [
-        "react-native-gesture-handler"
+        "react-native-gesture-handler",
+        "typescript@~6.0.3"
       ]
     }
   }

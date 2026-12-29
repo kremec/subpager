@@ -12,4 +12,4 @@ bunx --no-install oxlint app/src shared
 # Let Doctor find the repo root from app/ in linked worktrees.
 cd app
 unset GIT_DIR GIT_INDEX_FILE
-bunx --bun expo-doctor@latest
+bunx expo-doctor@latest
