@@ -44,14 +44,22 @@ export function startEventJobs(
     return Math.max(job.leaseUntil, due);
   }
 
+  function readyLocation() {
+    const ready = jobs.find(
+      (job) => job.state === EventJobState.LOCATION && dueAt(job) <= Date.now(),
+    );
+    return ready && { id: ready.id, at: 0 };
+  }
+
   function next() {
     if (pending) return { id: pending.job.id, at: 0 };
-    const work = jobs.map((job) => ({ ...job, at: dueAt(job) }));
     // Ready location extractions take precedence over report matching.
-    const ready = work.find(
-      ({ state, at }) => state === EventJobState.LOCATION && at <= Date.now(),
-    );
-    return ready ?? work.sort((a, b) => a.at - b.at)[0];
+    // Find them first: dueAt scans the catalog for every waiting job.
+    const location = readyLocation();
+    if (location) return location;
+    const work = jobs.map((job) => ({ id: job.id, at: dueAt(job) }));
+    // A location can become ready during the scan.
+    return readyLocation() ?? work.sort((a, b) => a.at - b.at)[0];
   }
 
   async function claim(id: string): Promise<EventClaim | undefined> {
