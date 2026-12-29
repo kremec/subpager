@@ -1,4 +1,7 @@
-import type { Firestore } from "firebase-admin/firestore";
+import type {
+  Firestore,
+  QueryDocumentSnapshot,
+} from "firebase-admin/firestore";
 
 import { watchQuery } from "@/firestore/watch-query";
 import { logError } from "@/log";
@@ -28,14 +31,27 @@ export type PushSender = ReturnType<typeof startPushSender>;
 export function startPushSender(db: Firestore) {
   const sending = new Set<Promise<void>>();
   const loaded = Promise.withResolvers<void>();
+  // Firestore reuses immutable QueryDocumentSnapshot instances for unchanged docs.
+  const decodedDevices = new WeakMap<QueryDocumentSnapshot, Device | null>();
   let devices: Device[] = [];
   let nextBatchAt = 0;
 
+  function decodeDevice(doc: QueryDocumentSnapshot) {
+    const cached = decodedDevices.get(doc);
+    if (cached !== undefined) return cached;
+    const device = deviceSchema.safeParse(doc.data()).data ?? null;
+    decodedDevices.set(doc, device);
+    return device;
+  }
+
   const approved = db.collection("users").where("approved", "==", true);
   const unsubscribe = watchQuery("users", approved, (docs) => {
-    devices = docs.flatMap(
-      (doc) => deviceSchema.safeParse(doc.data()).data ?? [],
-    );
+    const next: Device[] = [];
+    for (const doc of docs) {
+      const device = decodeDevice(doc);
+      if (device) next.push(device);
+    }
+    devices = next;
     loaded.resolve();
   });
 
