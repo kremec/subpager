@@ -70,8 +70,12 @@ export function startPushSender(db: Firestore) {
       const ref = db.collection("pushSessions").doc(alert.eventId);
       latest = (await ref.get()).data() as PushSession | undefined;
       if (!latest) return;
-      if (latest.id === alert.session.id)
-        alert = { ...alert, expiresAt: notificationDeadline(latest.start) };
+      const start =
+        latest.id === alert.session.id
+          ? latest.start
+          : latest.correctedStarts?.[alert.session.id];
+      if (start !== undefined)
+        alert = { ...alert, expiresAt: notificationDeadline(start) };
     }
 
     const requests = [];

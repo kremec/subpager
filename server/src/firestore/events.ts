@@ -108,11 +108,10 @@ export function ingest(db: Firestore, page: Reception) {
         : undefined,
     });
     if (!result) return;
-    if ("start" in result) {
-      tx.update(sessionRef, result);
-      return;
-    }
-    tx.set(sessionRef, result.session);
-    return result;
+
+    // Keep corrections for queued alerts even when another receiver replaces the session.
+    const next = "session" in result ? result.session : result;
+    tx.set(sessionRef, next, { merge: true });
+    if ("session" in result) return result;
   });
 }

@@ -91,6 +91,9 @@ export function pagerNotification(stored: StoredReception) {
     if (position !== SessionPosition.EARLIER) return;
     if (Date.parse(receptions.at(-1)!.time) > end) return;
   }
+  const timing = earlier
+    ? { start, correctedStarts: { [current.id]: start } }
+    : { start };
 
   // Keep the first call of each unit. A repeated call does not alert again.
   const firstCalls = new Map<number, PagerReception>();
@@ -100,7 +103,7 @@ export function pagerNotification(stored: StoredReception) {
     if (!firstCalls.has(call.ric)) firstCalls.set(call.ric, call);
     else if (call.ric === reception.ric) {
       // A repeated unit can still shorten the session without another alert.
-      return earlier ? { start } : undefined;
+      return earlier ? timing : undefined;
     }
   }
   const rows = [...firstCalls.values()];
@@ -111,7 +114,7 @@ export function pagerNotification(stored: StoredReception) {
     body: stored.content,
     session: {
       id: current?.id ?? stored.sourceId,
-      start,
+      ...timing,
       title: rows.map(notificationTitle).join("\n"),
       rowRegions: rows.map(regionOf),
       revision: rows.length,

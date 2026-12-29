@@ -8,6 +8,7 @@ export enum PushKind {
 export interface PushSession {
   id: string;
   start: number;
+  correctedStarts?: Record<string, number>;
   title: string;
   // Each region belongs to the title line at the same index.
   rowRegions: Region[];
