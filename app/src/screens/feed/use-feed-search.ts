@@ -2,8 +2,10 @@ import { useMemo } from "react";
 
 import type { Event } from "@/types/events";
 
+// Hermes can skip the Unicode lookup for word characters, which never include marks.
+const combiningMarks = /(?!\w)\p{Mark}/gu;
 const normalize = (text: string) =>
-  text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+  text.toLowerCase().normalize("NFD").replace(combiningMarks, "");
 const searchText = (event: Event) => {
   const { receptions, content, spinEvent } = event;
   return [
