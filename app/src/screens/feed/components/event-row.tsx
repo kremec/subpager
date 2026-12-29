@@ -16,7 +16,7 @@ interface EventRowProps {
 export const EventRow: FC<EventRowProps> = (props) => {
   const { event } = props;
   const theme = useTheme();
-  const { id, spinEvent, ...pagerEvent } = event;
+  const { id, spinEvent, receptions, content } = event;
   const share = () => shareEvent(event);
 
   return (
@@ -39,7 +39,7 @@ export const EventRow: FC<EventRowProps> = (props) => {
         }}
         style={{ gap: theme.spacing.xs }}
       >
-        {pagerEvent.receptions.map((reception, index) => (
+        {receptions.map((reception, index) => (
           <View
             key={`${reception.ric}:${reception.time}:${index}`}
             style={{
@@ -62,9 +62,7 @@ export const EventRow: FC<EventRowProps> = (props) => {
           </View>
         ))}
       </View>
-      {!!pagerEvent.content && (
-        <PagerEventContent pagerEvent={pagerEvent} onShare={share} />
-      )}
+      {!!content && <PagerEventContent event={event} onShare={share} />}
       {spinEvent && (
         <SpinEventContent
           key={`${id}:${spinEvent.id}`}

@@ -38,7 +38,6 @@ export function createSpinSync(db: Firestore, url: string, cachePath: string) {
   // Keep only unread IDs and unpublished observations on disk.
   const unsent = new Map<string, CachedReport>();
   const pending = new Map<string, PendingRead>();
-  // Reports that were not read yet have only an ID.
   const entry = z.union([cachedReport, z.object({ id: z.string() })]);
   let saved: z.infer<typeof entry>[] | undefined;
   for (const report of readCache(cachePath, entry)) {

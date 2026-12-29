@@ -62,8 +62,7 @@ async function lookup(text: string, signal: AbortSignal) {
 
   // Try "Lidl Nova vas", "Nova vas", then "vas". Keep "Lidl" as a town
   // clue if "Nova vas" is the longest official match.
-  const fullName = name.trim();
-  const words = fullName.split(" ").slice(-5);
+  const words = name.split(" ").slice(-5);
   const names = words.map((_, i) => words.slice(i).join(" "));
   const letter = suffix?.trim() ?? "";
   const points = await findHouseNumbers(names, number, letter, signal);
@@ -74,7 +73,7 @@ async function lookup(text: string, signal: AbortSignal) {
   if (!street) return [];
 
   const matches = byStreet.get(street)!;
-  const prefix = fullName.slice(0, -street.length).trim();
+  const prefix = name.slice(0, -street.length).trim();
   const context = text
     .replace(source, prefix)
     .split(/[,()]/)
@@ -88,7 +87,7 @@ async function lookup(text: string, signal: AbortSignal) {
   );
 
   if (!local.length && context.length) {
-    const longerName = prefix ? fullName : undefined;
+    const longerName = prefix ? name : undefined;
     if (await hasConflictingPlace(context, longerName, signal)) return [];
   }
   const candidates = local.length ? local : matches;
