@@ -99,10 +99,9 @@ export function revalidateReview(
   review: SpinMatch,
   expiresAt: number,
 ) {
-  if (review.revision === catalog.revision) return review;
-
   // A later reception can move the dispatch window without replacing the claim.
   if (expiresAt !== job.expiresAt) return;
+  if (review.revision === catalog.revision) return review;
 
   // checkedReports also contains past evidence, so it can hide removals.
   const hashes = Array.from(candidateReports(job, catalog), ({ hash }) => hash);
