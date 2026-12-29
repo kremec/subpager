@@ -45,7 +45,7 @@ export function startReceiver(config: Config, onCall: (call: Page) => void) {
     const session = new AbortController();
     const signal = AbortSignal.any([shutdown.signal, session.signal]);
     const fail = (reason: string) => session.abort(new Error(reason));
-    const watchdog = setTimeout(
+    let watchdog = setTimeout(
       () => fail("Receiver audio stalled: no PCM samples received"),
       30_000,
     );
@@ -55,9 +55,6 @@ export function startReceiver(config: Config, onCall: (call: Page) => void) {
       const child = spawn(path, args);
       children.push(child);
       child.on("error", (error) => fail(`${name}: ${error.message}`));
-      child.on("close", (code, signal) =>
-        fail(`${name} exited (${code ?? signal})`),
-      );
       createInterface({ input: child.stderr }).on("line", (line) => {
         if (line.trim() && !startupLine.test(line))
           diagnostic(`${name}: ${line}`);
@@ -68,6 +65,17 @@ export function startReceiver(config: Config, onCall: (call: Page) => void) {
     try {
       const decoder = start("multimon-ng", multimonPath, multimonArgs);
       const tuner = start("rtl_fm", rtlFmPath, rtlFmArgs);
+      let tunerExit: string | undefined;
+      tuner.once("close", (code, exitSignal) => {
+        if (signal.aborted) return;
+        // The pipeline sends EOF. Give the decoder time to flush its last calls.
+        tunerExit = `rtl_fm exited (${code ?? exitSignal})`;
+        clearTimeout(watchdog);
+        watchdog = setTimeout(fail, 2_000, tunerExit);
+      });
+      decoder.once("close", (code, exitSignal) =>
+        fail(tunerExit ?? `multimon-ng exited (${code ?? exitSignal})`),
+      );
       await Promise.all([once(decoder, "spawn"), once(tuner, "spawn")]);
       const audio = new PagerLowPass();
       audio.on("data", () => {
