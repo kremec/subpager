@@ -10,7 +10,7 @@ import { newEventJob } from "@/pager/event-job";
 import { schedule } from "@/schedule";
 import { GeocodeError } from "@/spin/geocode";
 import { publishSpinMatch } from "@/spin/publish";
-import { hasNewReports, reviewReports } from "@/spin/review";
+import { hasNewReports, revalidateReview, reviewReports } from "@/spin/review";
 import {
   EventJobState,
   type EventClaim,
@@ -159,11 +159,6 @@ export function startEventJobs(
         tx.update(ref, { leaseUntil: 0, ...result });
         return;
       }
-      // The reports changed during the review, so the match may be wrong now.
-      if ("revision" in result && result.revision !== catalog.revision) {
-        tx.update(ref, { leaseUntil: 0, failures: job.failures - 1 });
-        return;
-      }
 
       const expiresAt: number = current!.get("expiresAt");
       let next: EventJob | undefined;
@@ -171,7 +166,14 @@ export function startEventJobs(
         const updatedAt = FieldValue.serverTimestamp();
         if (result.location) tx.update(job.eventRef, { ...result, updatedAt });
         if (expiresAt > Date.now()) next = newEventJob(expiresAt);
-      } else next = await publishSpinMatch(tx, job, result, expiresAt);
+      } else {
+        const review = revalidateReview(job, catalog, result, expiresAt);
+        if (!review) {
+          tx.update(ref, { leaseUntil: 0, failures: job.failures - 1 });
+          return;
+        }
+        next = await publishSpinMatch(tx, job, review, expiresAt);
+      }
 
       if (next) tx.set(ref, next);
       else tx.delete(ref);

@@ -33,6 +33,7 @@ export interface EventClaim extends EventJob {
 
 export interface SpinMatch {
   revision: string;
+  candidateHashes: string[]; // Ordered evidence for this review only.
   checkedReports: string[];
   match?: SpinReport;
   invalid: boolean;

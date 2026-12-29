@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+
 import { z } from "zod";
 
 import { logInfo } from "@/log";
@@ -78,6 +80,25 @@ function decisionSchema(
   });
 }
 
+export function revalidateReview(
+  job: EventClaim,
+  catalog: SpinCatalog,
+  review: SpinMatch,
+  expiresAt: number,
+) {
+  if (review.revision === catalog.revision) return review;
+
+  // A later reception can move the dispatch window without replacing the claim.
+  if (expiresAt !== job.expiresAt) return;
+
+  // checkedReports also contains past evidence, so it can hide removals.
+  const hashes = Array.from(candidateReports(job, catalog), ({ hash }) => hash);
+  if (!isDeepStrictEqual(hashes, review.candidateHashes)) return;
+
+  // If Firestore is ahead, suppress retries against the catalog we just checked.
+  return { ...review, revision: catalog.revision };
+}
+
 export async function reviewReports(
   job: EventClaim,
   catalog: SpinCatalog,
@@ -87,7 +108,9 @@ export async function reviewReports(
   const checked = new Set(job.checkedReports);
   const declined = new Set<string>();
   const events: SpinReport[] = [];
+  const candidateHashes: string[] = [];
   for (const { event, hash } of candidateReports(job, catalog)) {
+    candidateHashes.push(hash);
     // Rejected links count as checked, but never go back to the model.
     if (!job.spinRejectedEventIds?.includes(event.id)) {
       // When reviewing a link, allow declined alternatives in case it is invalid.
@@ -96,7 +119,11 @@ export async function reviewReports(
     }
     checked.add(hash);
   }
-  const review = { revision: catalog.revision, checkedReports: [...checked] };
+  const review = {
+    revision: catalog.revision,
+    candidateHashes,
+    checkedReports: [...checked],
+  };
   const addresses =
     location && events.length > declined.size
       ? await geocodeSpinAddress(location)
