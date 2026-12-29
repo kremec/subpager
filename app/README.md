@@ -87,6 +87,8 @@ Put optional, plain-text release notes in the body of the `feat: vX.Y.Z` version
 
 Push app changes to `main` to build Android and iOS with EAS. GitHub Releases hosts only `update.json`, with the version, build numbers and EAS links. Anyone can use these links to download the APK and IPA, including the registered device IDs in the IPA. Only registered iPhones can install it.
 
+On pushes, EAS repacks a matching internal production APK with the new JavaScript, assets and version when the Android native fingerprint matches. Native changes trigger a full build. iOS always builds from source. Use the manual workflow command below to force a fresh APK, including after a failed repack.
+
 1. Create a [fine-grained GitHub token](https://github.com/settings/personal-access-tokens/new) scoped to the release repositories with **Contents: Read and write**. Save it as `RELEASE_TOKEN` (Secret) in each EAS project's **preview** environment. Only the publish job uses it. Renew it before expiry.
 2. Connect GitHub in EAS (root: `app/`) and allow unauthenticated internal builds. Keep the existing Android keystore.
 3. Join the Apple Developer Program, run `eas device:create` for each iPhone, then `eas credentials:configure-build -p ios -e production` for `com.subbyte.subpager` and `eas credentials:configure-build -p android -e production`. Keep Firebase/FCM, configure the Apple push key and include the same devices in the separate `com.subbyte.subpager.pager-notification-content` profile.

@@ -19,7 +19,34 @@ on:
 concurrency: { group: release, queue: max }
 
 jobs:
+  fingerprint:
+    if: ${{ github.event_name == 'push' }}
+    type: fingerprint
+    environment: production
+
+  find_android:
+    needs: [fingerprint]
+    if: ${{ needs.fingerprint.outputs.android_fingerprint_hash }}
+    type: get-build
+    params:
+      platform: android
+      profile: production
+      distribution: internal
+      app_identifier: com.subbyte.subpager
+      fingerprint_hash: ${{ needs.fingerprint.outputs.android_fingerprint_hash }}
+
+  repack_android:
+    needs: [find_android]
+    if: ${{ needs.find_android.outputs.build_id }}
+    type: repack
+    params:
+      build_id: ${{ needs.find_android.outputs.build_id }}
+      profile: production
+      repack_version: "0.11.0"
+
   build_android:
+    after: [find_android]
+    if: ${{ github.event_name != 'push' || (after.find_android.status == 'success' && !after.find_android.outputs.build_id) }}
     type: build
     params: { platform: android, profile: production }
 
@@ -28,10 +55,12 @@ jobs:
     params: { platform: ios, profile: production }
 
   publish:
-    needs: [build_android, build_ios]
+    needs: [build_ios]
+    after: [build_android, repack_android]
+    if: ${{ after.build_android.status == 'success' || after.repack_android.status == 'success' }}
     environment: preview
     env:
-      ANDROID_ID: ${{ needs.build_android.outputs.build_id }}
+      ANDROID_ID: ${{ after.build_android.outputs.build_id || after.repack_android.outputs.build_id }}
       IOS_ID: ${{ needs.build_ios.outputs.build_id }}
     steps:
       - uses: eas/checkout
