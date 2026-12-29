@@ -15,15 +15,17 @@ import { t } from "@/translation/use-translation";
 import { registrationSchema } from "@/types/connection";
 import { preferencesSchema } from "@/types/settings";
 
+const preferenceKeys = preferencesSchema.keyof().options;
+
 function syncDevice(snapshot: DocumentSnapshot) {
   const uid = snapshot.id;
   const data = snapshot.data();
   const previous = useConnectionStore.getState().preferences;
-  const next = preferencesSchema.parse(data ?? {});
-  // Keep the feed filters stable across token and metadata updates.
-  if (shallow(previous.disabledRegions, next.disabledRegions))
-    next.disabledRegions = previous.disabledRegions;
-  const preferences = shallow(previous, next) ? previous : next;
+  const parsed = preferencesSchema.parse(data ?? {});
+  const unchanged = preferenceKeys.every((key) =>
+    shallow(previous[key], parsed[key]),
+  );
+  const preferences = unchanged ? previous : parsed;
 
   // Local writes can update filters, but only the server can grant access.
   if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) {
