@@ -2,7 +2,6 @@ import { onAuthStateChanged, signInAnonymously } from "firebase/auth";
 import { onSnapshot, type DocumentSnapshot } from "firebase/firestore";
 import isEqual from "react-fast-compare";
 
-import { showErrorToast } from "@/components/ui/toast";
 import {
   clearNotifications,
   startNotificationLifecycle,
@@ -34,12 +33,12 @@ function syncDevice(snapshot: DocumentSnapshot) {
       .getState()
       .saveApproval(approved ? { uid, preferences } : null);
   } catch {
-    if (approved) {
-      useConnectionStore.setState({ approved: false, registration: undefined });
-      useConnectionStore.getState().fail(t("settingsSaveFailed"));
-      return;
-    }
-    showErrorToast(t("historyClearFailed"));
+    useConnectionStore.setState({ approved: false, registration: undefined });
+    useConnectionStore
+      .getState()
+      .fail(approved ? t("settingsSaveFailed") : t("historyClearFailed"));
+    if (!approved) clearNotifications();
+    return;
   }
   useConnectionStore.setState({
     approved,
