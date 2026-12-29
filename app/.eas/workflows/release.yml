@@ -5,6 +5,12 @@ defaults:
     bun: "1.5.0"
 
 on:
+  workflow_dispatch:
+    inputs:
+      test_android:
+        type: boolean
+        description: Build or repack Android without publishing
+        default: false
   push:
     branches:
       - main
@@ -20,7 +26,7 @@ concurrency: { group: release, queue: max }
 
 jobs:
   fingerprint:
-    if: ${{ github.event_name == 'push' }}
+    if: ${{ github.event_name == 'push' || inputs.test_android }}
     type: fingerprint
     environment: production
 
@@ -39,18 +45,27 @@ jobs:
     needs: [find_android]
     if: ${{ needs.find_android.outputs.build_id }}
     type: repack
+    environment: production
+    hooks:
+      after_checkout:
+        - run: |
+            set -e
+            test -s google-services.json || test -s "$GOOGLE_SERVICES_JSON"
+            feed=$(jq -er '.build.production.env.EXPO_PUBLIC_UPDATE_URL | select(length > 0)' eas.json)
+            set-env EXPO_PUBLIC_UPDATE_URL "$feed"
     params:
       build_id: ${{ needs.find_android.outputs.build_id }}
       profile: production
       repack_version: "0.11.0"
 
   build_android:
-    after: [find_android]
-    if: ${{ github.event_name != 'push' || (after.find_android.status == 'success' && !after.find_android.outputs.build_id) }}
+    after: [repack_android]
+    if: ${{ after.repack_android.status != 'success' }}
     type: build
     params: { platform: android, profile: production }
 
   build_ios:
+    if: ${{ !inputs.test_android }}
     type: build
     params: { platform: ios, profile: production }
 
