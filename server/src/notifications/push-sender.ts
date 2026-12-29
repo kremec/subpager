@@ -6,6 +6,7 @@ import type {
 import { watchQuery } from "@/firestore/watch-query";
 import { logError } from "@/log";
 import { sendPush } from "@/notifications/expo";
+import { notificationDeadline } from "@/notifications/pager-notification";
 import { deviceSchema, type Device } from "@/types/notifications/device";
 import {
   PushKind,
@@ -33,23 +34,19 @@ export function startPushSender(db: Firestore) {
   const loaded = Promise.withResolvers<void>();
   // Firestore reuses immutable QueryDocumentSnapshot instances for unchanged docs.
   const decodedDevices = new WeakMap<QueryDocumentSnapshot, Device | null>();
-  let devices: Device[] = [];
+  let devices = new Map<string, Device>();
   let nextBatchAt = 0;
 
   function decodeDevice(doc: QueryDocumentSnapshot) {
-    const cached = decodedDevices.get(doc);
-    if (cached !== undefined) return cached;
-    const device = deviceSchema.safeParse(doc.data()).data ?? null;
-    decodedDevices.set(doc, device);
-    return device;
+    return deviceSchema.safeParse(doc.data()).data ?? null;
   }
 
   const approved = db.collection("users").where("approved", "==", true);
   const unsubscribe = watchQuery("users", approved, (docs) => {
-    const next: Device[] = [];
+    const next = new Map<string, Device>();
     for (const doc of docs) {
-      const device = decodeDevice(doc);
-      if (device) next.push(device);
+      const device = decodedDevices.getOrInsertComputed(doc, decodeDevice);
+      if (device) next.set(doc.id, device);
     }
     devices = next;
     loaded.resolve();
@@ -59,25 +56,46 @@ export function startPushSender(db: Firestore) {
     await loaded.promise;
     if (Date.now() >= alert.expiresAt) return;
 
+    // A queued alert must not pick up new subscribers or replacement tokens.
+    const recipients = [...devices].filter(([, device]) =>
+      subscribed(device, alert),
+    );
+    if (!recipients.length) return;
+
     let latest: PushSession | undefined;
-    // Revision 1 opens the Android card. Delay only updates to that card.
+    // Give Android time to display the first card before later revisions.
     if (alert.kind === PushKind.PAGER && alert.session.revision > 1) {
       await Bun.sleep(2000);
       if (Date.now() >= alert.expiresAt) return;
       const ref = db.collection("pushSessions").doc(alert.eventId);
-      latest = (await ref.get()).data() as PushSession | undefined;
-      if (latest?.id !== alert.session.id) return;
+      const stored = (await ref.get()).data() as PushSession | undefined;
+      if (!stored) return;
+      // Another session can start before this one's first visible alert.
+      if (stored.id === alert.session.id) {
+        latest = stored;
+        const expiresAt = notificationDeadline(stored.start);
+        if (expiresAt < alert.expiresAt) alert = { ...alert, expiresAt };
+      }
     }
 
-    // Read the roster last. Users can revoke access or opt out while we wait.
-    const recipients = devices.filter((device) => subscribed(device, alert));
     const requests = [];
     for (let i = 0; i < recipients.length; i += BATCH_SIZE) {
       const at = Math.max(Date.now(), nextBatchAt);
       if (at >= alert.expiresAt) break;
       nextBatchAt = at + BATCH_INTERVAL_MS;
       await Bun.sleep(at - Date.now());
-      const batch = recipients.slice(i, i + BATCH_SIZE);
+      if (Date.now() >= alert.expiresAt) break;
+
+      const batch: Device[] = [];
+      for (const [id, previous] of recipients.slice(i, i + BATCH_SIZE)) {
+        const current = devices.get(id);
+        if (
+          current?.expoPushToken === previous.expoPushToken &&
+          subscribed(current, alert)
+        )
+          batch.push(current);
+      }
+      if (!batch.length) continue;
       requests.push(
         sendPush(alert, batch, latest).catch((error) =>
           logError("Expo: " + error.message),
@@ -89,7 +107,7 @@ export function startPushSender(db: Firestore) {
 
   return {
     get hasMaintainers() {
-      return devices.some((device) => device.maintainer);
+      return devices.values().some((device) => device.maintainer);
     },
     send(alert: PushNotification) {
       const task = deliver(alert).catch((error) =>
