@@ -59,6 +59,7 @@ export const Example: FC<ExampleProps> = (props) => {
 ### Commands
 
 - For local testing, reuse an Expo/Metro server only if it serves the correct checkout and environment. Otherwise, start a temporary local server on a free port without asking. Stop only the server you started when testing is done.
+- When other builds or Metro servers are running on the same host, start temporary Metro servers with `--max-workers 2` to limit memory use (for example, `bun run start:staging --port 8082 --max-workers 2` if 8082 is free). Allow extra time for the first bundle.
 - When needed for verification, including before/after and transition testing, you may build the development app locally and install it on a simulator or emulator without asking.
 - Unless explicitly requested, don't run other builds (including production builds) or install apps on physical devices.
 - Use direct checks: `bun --check`, `bunx --no-install tsc --noEmit`, `bunx --no-install oxlint src`, and `bunx --no-install oxfmt --check`.
