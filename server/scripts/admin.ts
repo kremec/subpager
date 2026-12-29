@@ -49,7 +49,10 @@ export async function syncRicUnits(db: Firestore, units: RicUnit[]) {
   await replaceRicUnits(db, units);
   const details = new Map(units.map(({ ric, ...unit }) => [ric, unit]));
   const pageSize = 100;
-  let query = db.collection("pagerEvents").limit(pageSize);
+  let query = db
+    .collection("pagerEvents")
+    .select("deleted", "receptions")
+    .limit(pageSize);
   let updated = 0;
   for (;;) {
     const { docs, changed } = await db.runTransaction(async (tx) => {
