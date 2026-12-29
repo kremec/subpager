@@ -4,11 +4,19 @@ import { db } from "@/db/client";
 import { eventsTable, syncStateTable } from "@/db/schema";
 import type { EventChanges } from "@/types/events";
 
+// Count committed writes even when no SQLite listener is attached yet.
+let historyVersion = 0;
+
+export function getHistoryVersion() {
+  return historyVersion;
+}
+
 export function clearHistory() {
   db.transaction((transaction) => {
     transaction.delete(eventsTable).run();
     transaction.delete(syncStateTable).run();
   });
+  historyVersion++;
 }
 
 export function syncCursor() {
@@ -37,4 +45,5 @@ export function cacheEvents(changes: EventChanges) {
       .onConflictDoUpdate({ target: syncStateTable.slot, set: cursor })
       .run();
   });
+  historyVersion++;
 }
