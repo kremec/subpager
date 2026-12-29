@@ -1,5 +1,6 @@
 import { onAuthStateChanged, signInAnonymously } from "firebase/auth";
 import { onSnapshot, type DocumentSnapshot } from "firebase/firestore";
+import { shallow } from "zustand/shallow";
 
 import { showErrorToast } from "@/components/ui/toast";
 import {
@@ -17,7 +18,13 @@ import { preferencesSchema } from "@/types/settings";
 function syncDevice(snapshot: DocumentSnapshot) {
   const uid = snapshot.id;
   const data = snapshot.data();
-  const preferences = preferencesSchema.parse(data ?? {});
+  const previous = useConnectionStore.getState().preferences;
+  const next = preferencesSchema.parse(data ?? {});
+  // Keep the feed filters stable across token and metadata updates.
+  if (shallow(previous.disabledRegions, next.disabledRegions))
+    next.disabledRegions = previous.disabledRegions;
+  const preferences = shallow(previous, next) ? previous : next;
+
   // Local writes can update filters, but only the server can grant access.
   if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) {
     if (data) useConnectionStore.setState({ preferences });
