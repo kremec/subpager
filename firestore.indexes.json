@@ -11,6 +11,7 @@
   ],
   "fieldOverrides": [
     { "collectionGroup": "pagerDays", "fieldPath": "*", "indexes": [] },
+    { "collectionGroup": "pushSessions", "fieldPath": "*", "indexes": [] },
     { "collectionGroup": "eventJobs", "fieldPath": "*", "indexes": [] },
     {
       "collectionGroup": "eventJobs",
@@ -19,6 +20,8 @@
     },
     { "collectionGroup": "spinEvents", "fieldPath": "description", "indexes": [] },
     { "collectionGroup": "pagerEvents", "fieldPath": "spinEvent.description", "indexes": [] },
+    { "collectionGroup": "pagerEvents", "fieldPath": "receptions", "indexes": [] },
+    { "collectionGroup": "pagerEvents", "fieldPath": "spinRejectedEventIds", "indexes": [] },
     { "collectionGroup": "pagerEvents", "fieldPath": "content", "indexes": [] },
     { "collectionGroup": "pagerEvents", "fieldPath": "location", "indexes": [] }
   ]
