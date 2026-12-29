@@ -13,7 +13,7 @@
     "ric:sync": "bun scripts/tools.ts ric:sync",
     "spin:unlink": "bun scripts/tools.ts spin:unlink",
     "event:delete": "bun scripts/tools.ts event:delete",
-    "check": "tsc --noEmit",
+    "check": "bun check",
     "lint": "oxlint src scripts",
     "format:check": "oxfmt --check"
   },
