@@ -4,11 +4,26 @@ import { db } from "@/db/client";
 import { eventsTable, syncStateTable } from "@/db/schema";
 import type { EventChanges } from "@/types/events";
 
+// Publish only committed writes. Each listener can read the same latest batch.
+const maxIncrementalIds = 100;
+let historyVersion = 0;
+let changedIds: string[] | undefined;
+
+export function getHistoryVersion() {
+  return historyVersion;
+}
+
+export function changedEventIdsSince(version: number) {
+  if (version === historyVersion - 1) return changedIds;
+}
+
 export function clearHistory() {
   db.transaction((transaction) => {
     transaction.delete(eventsTable).run();
     transaction.delete(syncStateTable).run();
   });
+  historyVersion++;
+  changedIds = undefined;
 }
 
 export function syncCursor() {
@@ -37,4 +52,11 @@ export function cacheEvents(changes: EventChanges) {
       .onConflictDoUpdate({ target: syncStateTable.slot, set: cursor })
       .run();
   });
+  historyVersion++;
+  changedIds = undefined;
+  const { events, removedIds } = changes;
+  if (events.length + removedIds.length > maxIncrementalIds) return;
+  const ids = [...events.map((event) => event.id), ...removedIds];
+  // A delete and reinsert of the same ID can change its row position.
+  if (new Set(ids).size === ids.length) changedIds = ids;
 }

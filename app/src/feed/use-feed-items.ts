@@ -20,13 +20,15 @@ export function useFeedItems() {
   }, [feed?.error]);
 
   useEffect(() => {
+    let previous: ReturnType<typeof readFeed>;
     let frame: number | undefined;
     let receivedBatch = false;
     const refresh = () => {
       if (frame !== undefined) return;
       frame = requestAnimationFrame(() => {
         frame = undefined;
-        setFeed(readFeed());
+        previous = readFeed(previous);
+        setFeed(previous);
         setSynced(receivedBatch);
       });
     };
