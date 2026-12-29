@@ -18,16 +18,30 @@ export function startOutbox(
 ) {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   let empty = false;
+  let backlog: string[] = [];
   const next = () => (empty ? undefined : { at: 0 });
   const timer = schedule("Firestore sync", next, upload);
   timer.wake();
 
   async function upload() {
-    const [name] = readdirSync(directory)
-      .filter((name) => name.endsWith(".json"))
-      .sort();
+    // Drain one sorted listing oldest first. Recheck disk after the last file.
+    if (!backlog.length)
+      backlog = readdirSync(directory)
+        .filter((name) => name.endsWith(".json"))
+        .sort()
+        .reverse();
+    const name = backlog.pop();
     empty = !name;
     if (!name) return;
+    try {
+      await uploadFile(name);
+    } catch (error) {
+      backlog = [];
+      throw error;
+    }
+  }
+
+  async function uploadFile(name: string) {
     const path = join(directory, name);
     const json = readFileSync(path, "utf8");
     let page: Reception;
@@ -49,6 +63,8 @@ export function startOutbox(
     const name = `${time}-${sourceId}.json`;
     syncPath(join(directory, name), JSON.stringify({ ...page, sourceId }));
     syncPath(directory);
+    // A new page can sort before the rest of an in-flight batch.
+    backlog = [];
     empty = false;
     timer.wake();
   }
