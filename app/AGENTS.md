@@ -58,6 +58,10 @@ export const Example: FC<ExampleProps> = (props) => {
 
 ### Commands
 
+- In a fresh worktree without `app/google-services.json`, point `GOOGLE_SERVICES_JSON` at the matching public client file before starting Metro or building.
+- Before Gradle or `expo run:android`, verify the SDK path (`ANDROID_HOME`, `ANDROID_SDK_ROOT` or `sdk.dir` in `app/android/local.properties`). On macOS, if none is set and `$HOME/Library/Android/sdk` exists, pass it as `ANDROID_HOME` for that command.
+- Keep Metro running across JS edits with `CI` unset so it watches files. Confirm the edit reached the app before testing transitions. Restart for environment or config changes; reserve `--clear` for suspected stale caches.
+- If another Metro is running, choose an explicitly unused port. On macOS, `--localhost --port 0` can pick a port already serving another checkout on all interfaces.
 - For local testing, reuse an Expo/Metro server only if it serves the correct checkout and environment. Otherwise, start a temporary local server on a free port without asking. Stop only the server you started when testing is done.
 - When needed for verification, including before/after and transition testing, you may build the development app locally and install it on a simulator or emulator without asking.
 - Unless explicitly requested, don't run other builds (including production builds) or install apps on physical devices.
