@@ -5,10 +5,19 @@ import * as Notifications from "expo-notifications";
 import { shallow } from "zustand/shallow";
 
 import { showErrorToast } from "@/components/ui/toast";
-import { getPushRegistration } from "@/notifications/get-push-registration";
+import {
+  ensurePushPermission,
+  getPushRegistration,
+} from "@/notifications/get-push-registration";
 import { registerDevice } from "@/pager/firebase";
 import { useConnectionStore } from "@/stores/connection-store";
 import { t } from "@/translation/use-translation";
+import type { PushRegistration } from "@/types/connection";
+
+interface TokenEcho {
+  token: Notifications.DevicePushToken;
+  registration: PushRegistration;
+}
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -28,7 +37,8 @@ export function clearNotifications() {
 
 export function startNotificationLifecycle(uid: string) {
   let active = true;
-  let synchronization = Promise.resolve();
+  let synchronization: Promise<TokenEcho | void> = Promise.resolve();
+  let firstEvent: Notifications.DevicePushToken | undefined;
   const { hasAccess } = useConnectionStore.getState();
   const current = () => active && hasAccess(uid);
 
@@ -39,20 +49,49 @@ export function startNotificationLifecycle(uid: string) {
       },
     );
 
-  async function synchronize(devicePushToken?: Notifications.DevicePushToken) {
+  async function synchronize(
+    token?: Notifications.DevicePushToken,
+    echo?: TokenEcho | void,
+  ) {
     if (!current()) return;
-    const next = await getPushRegistration(devicePushToken);
+    const granted = await ensurePushPermission();
     if (!current()) return;
-    if (shallow(useConnectionStore.getState().registration, next)) return;
+    if (
+      granted &&
+      echo &&
+      token === echo.token &&
+      shallow(useConnectionStore.getState().registration, echo.registration)
+    )
+      return;
 
-    await registerDevice(uid, next);
-    if (current()) useConnectionStore.setState({ registration: next });
+    const lookup = granted && !token;
+    if (lookup) {
+      firstEvent = undefined;
+      token = await Notifications.getDevicePushTokenAsync();
+    }
+    const next = await getPushRegistration(granted ? token : undefined);
+    if (!current()) return;
+    if (!shallow(useConnectionStore.getState().registration, next)) {
+      await registerDevice(uid, next);
+      if (current()) useConnectionStore.setState({ registration: next });
+    }
+    if (
+      lookup &&
+      token &&
+      (token.type === "ios" || token.type === "android") &&
+      token.data &&
+      firstEvent?.type === token.type &&
+      firstEvent.data === token.data
+    )
+      return { token: firstEvent, registration: next };
   }
 
-  // Forward rotated tokens directly: fetching a native token here can emit another event.
+  // Expo also emits the requested native token. Pass a successful match
+  // only to that exact event if it's next in the queue.
   function register(token?: Notifications.DevicePushToken) {
+    firstEvent ??= token;
     synchronization = synchronization
-      .then(() => synchronize(token))
+      .then((echo) => synchronize(token, echo))
       .catch((error) => {
         if (current())
           showErrorToast(
