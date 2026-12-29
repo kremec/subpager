@@ -155,7 +155,7 @@ export function createSpinSync(db: Firestore, url: string, cachePath: string) {
     if (polling) {
       await db.runTransaction(async (tx) => {
         const expired = await tx.get(
-          events.where("eventAt", "<", spinCutoff()).limit(100),
+          events.where("eventAt", "<", spinCutoff()).limit(100).select(),
         );
         for (const doc of expired.docs) tx.delete(doc.ref);
       });
