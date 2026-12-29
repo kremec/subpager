@@ -149,9 +149,11 @@ export function startEventJobs(
   async function commit(job: EventClaim, result: EventResult) {
     const ref = db.collection("eventJobs").doc(job.id);
     await db.runTransaction(async (tx) => {
-      const current = await tx.get(ref);
+      const [current] = await tx.getAll(ref, {
+        fieldMask: ["claimId", "expiresAt"],
+      });
       // Another receiver, a manual edit or a deletion can invalidate the claim.
-      if (current.get("claimId") !== job.claimId) return;
+      if (current!.get("claimId") !== job.claimId) return;
 
       if ("nextAttempt" in result) {
         tx.update(ref, { leaseUntil: 0, ...result });
@@ -163,7 +165,7 @@ export function startEventJobs(
         return;
       }
 
-      const expiresAt: number = current.get("expiresAt");
+      const expiresAt: number = current!.get("expiresAt");
       let next: EventJob | undefined;
       if ("location" in result) {
         const updatedAt = FieldValue.serverTimestamp();
