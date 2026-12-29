@@ -96,7 +96,7 @@ export function ingest(db: Firestore, page: Reception) {
     }
 
     if (expired) return;
-    const alert = pagerNotification({
+    const result = pagerNotification({
       eventId: eventRef.id,
       sourceId: page.sourceId,
       content,
@@ -107,7 +107,12 @@ export function ingest(db: Firestore, page: Reception) {
         ? { start: session.get("start"), id: session.get("id") }
         : undefined,
     });
-    if (alert) tx.set(sessionRef, alert.session);
-    return alert;
+    if (!result) return;
+    if ("start" in result) {
+      tx.update(sessionRef, result);
+      return;
+    }
+    tx.set(sessionRef, result.session);
+    return result;
   });
 }
