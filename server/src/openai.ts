@@ -68,6 +68,5 @@ export async function requestOpenAI<T extends z.ZodObject>(
     .flatMap(({ content = [] }) => content)
     .findLast(({ type }) => type === "output_text");
   if (!result?.text) throw new Error("OpenAI returned no result");
-  // A truncated or refused response fails to parse.
   return schema.parse(JSON.parse(result.text));
 }

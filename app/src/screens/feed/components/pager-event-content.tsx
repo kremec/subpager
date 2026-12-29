@@ -4,16 +4,16 @@ import { Text } from "react-native";
 import { Typography } from "@/components/ui/typography";
 import { openEventLink } from "@/feed/event-actions";
 import { t } from "@/translation/use-translation";
-import type { PagerEvent } from "@/types/events";
+import type { Event } from "@/types/events";
 
 interface PagerEventContentProps {
-  pagerEvent: PagerEvent;
+  event: Pick<Event, "content" | "location">;
   onShare: () => void;
 }
 
 export const PagerEventContent: FC<PagerEventContentProps> = (props) => {
-  const { pagerEvent, onShare } = props;
-  const { content, location } = pagerEvent;
+  const { event, onShare } = props;
+  const { content, location } = event;
 
   return (
     <Typography>

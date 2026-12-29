@@ -209,14 +209,11 @@ export function startEventJobs(
   const query = db.collection("eventJobs").where("active", "==", true);
   // Firestore reuses immutable snapshots for unchanged documents.
   const decoded = new WeakMap<QueryDocumentSnapshot, ListedJob>();
+  function decodeJob(doc: QueryDocumentSnapshot) {
+    return { ...(doc.data() as EventJob), id: doc.id };
+  }
   const unsubscribe = watchQuery("eventJobs", query, (docs) => {
-    jobs = docs.map((doc) => {
-      const cached = decoded.get(doc);
-      if (cached) return cached;
-      const job = { ...(doc.data() as EventJob), id: doc.id };
-      decoded.set(doc, job);
-      return job;
-    });
+    jobs = docs.map((doc) => decoded.getOrInsertComputed(doc, decodeJob));
     timer.wake();
   });
 

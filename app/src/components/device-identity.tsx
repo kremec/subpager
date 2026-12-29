@@ -13,18 +13,18 @@ export const DeviceIdentity: FC = () => {
   const uid = useConnectionStore((state) => state.uid);
   const theme = useTheme();
 
-  function share() {
-    if (!uid) return;
+  if (!uid) return null;
+
+  const share = () => {
     void Share.share({ message: uid }).catch(() =>
       showErrorToast(t("deviceIdShareFailed")),
     );
-  }
+  };
 
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={uid ? t("deviceIdShare", { uid }) : undefined}
-      disabled={!uid}
+      accessibilityLabel={t("deviceIdShare", { uid })}
       onPress={share}
       style={({ pressed }) => ({
         minHeight: 64,
@@ -57,7 +57,7 @@ export const DeviceIdentity: FC = () => {
           color={theme.colors.textSecondary}
           style={{ fontSize: 13 }}
         >
-          {uid ?? t("deviceIdCreating")}
+          {uid}
         </Typography>
       </View>
       <IconShare2

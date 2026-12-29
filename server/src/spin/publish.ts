@@ -15,7 +15,6 @@ import {
   type SpinReport,
 } from "@/types/spin/catalog";
 
-// Return the next job only if this link still needs review.
 export async function publishSpinMatch(
   tx: Transaction,
   job: EventClaim,
