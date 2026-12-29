@@ -9,6 +9,10 @@ import { regionOf } from "@shared/event-filters";
 const sessionWindowMs = 3 * 60_000;
 const notificationTtlMs = 5 * 60_000;
 
+export function notificationDeadline(start: number) {
+  return start + notificationTtlMs;
+}
+
 export enum SessionPosition {
   NEW = "new",
   EARLIER = "earlier",
@@ -65,7 +69,7 @@ export function pagerNotification(stored: StoredReception) {
       : undefined;
   const start = Math.min(receivedAt, current?.start ?? receivedAt);
   const end = start + sessionWindowMs;
-  const expiresAt = start + notificationTtlMs;
+  const expiresAt = notificationDeadline(start);
   if (expiresAt <= Date.now()) return;
 
   // A late unit can move the start back only if the latest call still fits.
