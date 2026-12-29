@@ -11,11 +11,10 @@ export function readFeed() {
   const { uid, hasAccess } = useConnectionStore.getState();
   if (!uid || !hasAccess(uid)) return;
   try {
-    return {
-      uid,
-      events: eventSchema.array().parse(db.select().from(eventsTable).all()),
-      loading: !syncCursor(),
-    };
+    const events = eventSchema
+      .array()
+      .parse(db.select().from(eventsTable).all());
+    return { uid, events, loading: events.length === 0 && !syncCursor() };
   } catch {
     return { uid, events: [], loading: false, error: t("historyReadFailed") };
   }
