@@ -4,6 +4,13 @@ import type { PageBody, PagerEvent, Reception } from "@/types/pager/page";
 
 const echoWindowMs = 60_000;
 
+export interface DayEntry {
+  id: string;
+  key: string;
+  // Missing on short pages, whose key holds the text, and on older entries.
+  length?: number;
+}
+
 const day = new Intl.DateTimeFormat("en-CA", {
   timeZone: "Europe/Ljubljana",
 }).format;
@@ -49,6 +56,15 @@ export function pageMatcher(page: Reception) {
     day(receivedTime + echoWindowMs),
   ]);
   const { content, text, key, allowedErrors } = pageSignature(page);
+  // Measure the stored content because findEvent normalizes it again.
+  const entry = allowedErrors
+    ? { key, length: pageSignature({ ...page, content }).text.length }
+    : { key };
+
+  // Skip events whose length alone puts them beyond the allowed errors.
+  function mayMatch({ key: otherKey, length = text.length }: DayEntry) {
+    return key === otherKey && Math.abs(length - text.length) <= allowedErrors;
+  }
 
   function isEcho(event: PagerEvent) {
     return event.receptions.some(
@@ -75,5 +91,5 @@ export function pageMatcher(page: Reception) {
     return first;
   }
 
-  return { key, days: [...days], receivedTime, content, findEvent };
+  return { entry, days: [...days], receivedTime, content, mayMatch, findEvent };
 }
