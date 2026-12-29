@@ -52,9 +52,13 @@ function watchHistory(uid: string) {
   let synced = false;
 
   function receive(snapshot: QuerySnapshot) {
-    if (!hasAccess(uid)) return;
-    if (snapshot.metadata.fromCache) {
+    if (!hasAccess(uid)) {
       synced = false;
+      return;
+    }
+    if (snapshot.metadata.fromCache) {
+      // A metadata-only disconnect leaves SQLite current. Replay any skipped data changes.
+      if (synced && snapshot.docChanges().length) synced = false;
       return;
     }
     const documents = synced
