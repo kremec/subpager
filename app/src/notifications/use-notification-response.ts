@@ -8,6 +8,8 @@ export function useNotificationResponse(enabled: boolean) {
 
   useEffect(() => {
     if (!enabled || !response) return;
+    // Close Search first so replacing the feed doesn't leave a second copy.
+    router.dismissTo("/");
     router.replace("/");
     Notifications.clearLastNotificationResponse();
   }, [enabled, response]);
