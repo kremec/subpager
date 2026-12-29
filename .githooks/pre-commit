@@ -1,15 +1,30 @@
 #!/usr/bin/env sh
 set -eu
 
-bun run --cwd server check
-bun run --cwd server format:check
-bun run --cwd server lint
+bun run --cwd server check &
+server_types=$!
+bun run --cwd server format:check &
+server_format=$!
+bun run --cwd server lint &
+server_lint=$!
 
-bun --cwd app --check
-bunx --no-install oxfmt --check --config app/.oxfmtrc.json app shared
-bunx --no-install oxlint app/src shared
+bun --cwd app --check &
+types=$!
+bunx --no-install oxfmt --check --config app/.oxfmtrc.json app shared &
+format=$!
+bunx --no-install oxlint app/src shared &
+lint=$!
 
-# Let Doctor find the repo root from app/ in linked worktrees.
-cd app
-unset GIT_DIR GIT_INDEX_FILE
-bunx --bun expo-doctor@latest
+(
+  # Let Doctor find the repo root from app/ in linked worktrees.
+  cd app
+  unset GIT_DIR GIT_INDEX_FILE
+  bunx --bun expo-doctor@latest
+) &
+doctor=$!
+
+status=0
+for pid in "$server_types" "$server_format" "$server_lint" "$types" "$format" "$lint" "$doctor"; do
+  wait "$pid" || status=1
+done
+exit "$status"
