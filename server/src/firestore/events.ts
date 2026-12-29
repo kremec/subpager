@@ -1,4 +1,8 @@
-import { FieldValue, type Firestore } from "firebase-admin/firestore";
+import {
+  FieldValue,
+  type Firestore,
+  GrpcStatus,
+} from "firebase-admin/firestore";
 
 import {
   notificationDeadline,
@@ -22,15 +26,8 @@ export function ingest(db: Firestore, page: Reception) {
   const dayRefs = matcher.days.map((day) => days.doc(day));
 
   // A transaction can retry. Only the caller sends the committed alert.
-  return db.runTransaction(async (tx) => {
-    const [source, unit, ...dayIndexes] = await tx.getAll(
-      sourceRef,
-      unitRef,
-      ...dayRefs,
-    );
-    // A crash can repeat an upload that Firestore already has.
-    if (source!.exists) return;
-
+  const transaction = db.runTransaction(async (tx) => {
+    const [unit, ...dayIndexes] = await tx.getAll(unitRef, ...dayRefs);
     const entries: DayEntry[] = dayIndexes.flatMap(
       (index) => index.get("entries") ?? [],
     );
@@ -38,6 +35,9 @@ export function ingest(db: Firestore, page: Reception) {
       .filter(matcher.mayMatch)
       .map(({ id }) => events.doc(id));
     const candidates = refs.length ? await tx.getAll(...refs) : [];
+    if (candidates.some((doc) => doc.exists && doc.id === page.sourceId))
+      return;
+
     const event = matcher.findEvent(
       candidates
         .filter((doc) => doc.exists)
@@ -54,11 +54,13 @@ export function ingest(db: Firestore, page: Reception) {
     // A previous session can only move the notification deadline earlier.
     const expired = notificationDeadline(receivedTime) <= Date.now();
     const metadataRefs = expired || closed ? [jobRef] : [jobRef, sessionRef];
-    const [job, session] = event
-      ? await tx.getAll(...metadataRefs, {
+    const [source, job, session] = event
+      ? await tx.getAll(sourceRef, ...metadataRefs, {
           fieldMask: ["state", "expiresAt", "start", "id"],
         })
       : [];
+    // A replay can match another event if the day index has changed.
+    if (source?.exists) return;
 
     const content = event?.content ?? matcher.content;
     const reception = {
@@ -109,5 +111,19 @@ export function ingest(db: Firestore, page: Reception) {
     });
     if (alert) tx.set(sessionRef, alert.session);
     return alert;
+  });
+
+  // create() rejects replays missed by the index. Confirm the source
+  // exists before letting the outbox discard the file.
+  return transaction.catch(async (error: unknown) => {
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      error.code === GrpcStatus.ALREADY_EXISTS &&
+      (await sourceRef.get()).exists
+    ) {
+      return;
+    }
+    throw error;
   });
 }
