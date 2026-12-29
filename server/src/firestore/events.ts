@@ -7,7 +7,6 @@ import {
 } from "@/notifications/pager-notification";
 import { matchingDeadline, newEventJob } from "@/pager/event-job";
 import { pageMatcher } from "@/pager/page-matcher";
-import type { PushSession } from "@/types/notifications/push-notification";
 import { EventJobState } from "@/types/pager/event-job";
 import type { PagerEvent, Reception } from "@/types/pager/page";
 import { unitDetails } from "@/types/pager/ric-unit";
@@ -49,7 +48,11 @@ export function ingest(db: Firestore, page: Reception) {
     // Firestore requires all reads before the first write.
     const jobRef = db.collection("eventJobs").doc(eventRef.id);
     const sessionRef = db.collection("pushSessions").doc(eventRef.id);
-    const [job, session] = event ? await tx.getAll(jobRef, sessionRef) : [];
+    const [job, session] = event
+      ? await tx.getAll(jobRef, sessionRef, {
+          fieldMask: ["state", "expiresAt", "start", "id"],
+        })
+      : [];
 
     const previous = event?.receptions ?? [];
     const content = event?.content ?? matcher.content;
@@ -92,7 +95,9 @@ export function ingest(db: Firestore, page: Reception) {
       reception,
       receptions,
       position,
-      previous: session?.data() as PushSession | undefined,
+      previous: session?.exists
+        ? { start: session.get("start"), id: session.get("id") }
+        : undefined,
     });
     if (alert) tx.set(sessionRef, alert.session);
     return alert;

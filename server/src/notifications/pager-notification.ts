@@ -51,7 +51,7 @@ interface StoredReception {
   reception: PagerReception;
   receptions: PagerReception[]; // All of the event's receptions, by time.
   position: SessionPosition;
-  previous?: PushSession;
+  previous?: Pick<PushSession, "start" | "id">;
 }
 
 export function pagerNotification(stored: StoredReception) {
