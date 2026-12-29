@@ -141,7 +141,7 @@ export function createSpinSync(db: Firestore, url: string, cachePath: string) {
         pollAt = Math.min(pollAt, Date.now() + retryDelay);
       }
     }
-    failure = (await refresh(started)) ?? failure;
+    failure = await refresh(started, failure);
     save();
     if (unsent.size) {
       const since = spinCutoff();
@@ -164,10 +164,15 @@ export function createSpinSync(db: Firestore, url: string, cachePath: string) {
   }
 
   // Publish progress during a slow refresh instead of waiting for every region.
-  async function refresh(started: number) {
-    let failure: unknown;
+  async function refresh(started: number, failure: unknown) {
+    // Let background reads progress during a publication outage.
+    const retryingPublish = unsent.size > 0;
+    let liveChanged = false;
     for (let read = nextRead(started); read; read = nextRead(started)) {
       const { id, attempts } = read;
+      // Publish ready notices together. On error, keep reading before backoff
+      // so repeated failures can't starve retries and hourly reads.
+      if (liveChanged && attempts && !failure && !retryingPublish) break;
       const brief = attempts < briefRetries;
       const observedAt = Date.now();
       // Only requests started after the latest reconnect cover its catch-up poll.
@@ -179,7 +184,7 @@ export function createSpinSync(db: Firestore, url: string, cachePath: string) {
         retry = !report && brief;
       } catch (error) {
         abort.signal.throwIfAborted();
-        failure = error;
+        failure = error ?? failure;
         retry = attempts < maxRetries;
       }
       // A newer notice arrived during the request. Read the report again.
@@ -187,9 +192,10 @@ export function createSpinSync(db: Firestore, url: string, cachePath: string) {
       if (report) {
         recent?.add(id);
         const published = catalog.reports.find(({ event }) => event.id === id);
-        if (!isDeepStrictEqual(published?.event, report))
+        if (!isDeepStrictEqual(published?.event, report)) {
           unsent.set(id, { ...report, observedAt });
-        else unsent.delete(id);
+          if (!attempts) liveChanged = true;
+        } else unsent.delete(id);
       }
       const due = Date.now() + (brief ? 5000 : retryDelay);
       if (retry) pending.set(id, { id, due, attempts: attempts + 1 });
