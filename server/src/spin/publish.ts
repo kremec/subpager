@@ -32,6 +32,8 @@ export async function publishSpinMatch(
           eventRef.firestore.collection("spinEvents").doc(report.id),
         )
       : [await tx.get(eventRef)];
+    // After expiry a peer can correct the link without replacing our claim.
+    if (expiresAt <= Date.now()) return;
     if (report) {
       // The subscription can lag a correction made by another receiver.
       if (
