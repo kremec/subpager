@@ -41,10 +41,13 @@ export function startPushSender(db: Firestore) {
 
   async function deliver(alert: PushNotification) {
     await loaded.promise;
+    if (Date.now() >= alert.expiresAt) return;
+
     let latest: PushSession | undefined;
     // Revision 1 opens the Android card. Delay only updates to that card.
     if (alert.kind === PushKind.PAGER && alert.session.revision > 1) {
       await Bun.sleep(2000);
+      if (Date.now() >= alert.expiresAt) return;
       const ref = db.collection("pushSessions").doc(alert.eventId);
       latest = (await ref.get()).data() as PushSession | undefined;
       if (latest?.id !== alert.session.id) return;
