@@ -7,14 +7,14 @@ import {
   sessionPosition,
 } from "@/notifications/pager-notification";
 import { matchingDeadline, newEventJob } from "@/pager/event-job";
-import { pageMatcher } from "@/pager/page-matcher";
+import { type DayEntry, pageMatcher } from "@/pager/page-matcher";
 import { EventJobState } from "@/types/pager/event-job";
 import type { PagerEvent, Reception } from "@/types/pager/page";
 import { unitDetails } from "@/types/pager/ric-unit";
 
 export function ingest(db: Firestore, page: Reception) {
   const matcher = pageMatcher(page);
-  const { receivedTime, key } = matcher;
+  const { receivedTime } = matcher;
   const events = db.collection("pagerEvents");
   const sourceRef = events.doc(page.sourceId);
   const unitRef = db.collection("ricUnits").doc(String(page.ric));
@@ -31,11 +31,11 @@ export function ingest(db: Firestore, page: Reception) {
     // A crash can repeat an upload that Firestore already has.
     if (source!.exists) return;
 
-    const entries: { id: string; key: string }[] = dayIndexes.flatMap(
+    const entries: DayEntry[] = dayIndexes.flatMap(
       (index) => index.get("entries") ?? [],
     );
     const refs = entries
-      .filter((entry) => entry.key === key)
+      .filter(matcher.mayMatch)
       .map(({ id }) => events.doc(id));
     const candidates = refs.length ? await tx.getAll(...refs) : [];
     const event = matcher.findEvent(
@@ -71,7 +71,10 @@ export function ingest(db: Firestore, page: Reception) {
     const update = { receptions, updatedAt: FieldValue.serverTimestamp() };
     if (event) tx.update(eventRef, update);
     else {
-      const entries = FieldValue.arrayUnion({ id: sourceRef.id, key });
+      const entries = FieldValue.arrayUnion({
+        id: sourceRef.id,
+        ...matcher.entry,
+      });
       tx.set(dayRefs[0]!, { entries }, { merge: true });
       tx.create(sourceRef, {
         type: page.type,
