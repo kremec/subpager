@@ -1,6 +1,5 @@
-import { type ComponentType, type FC } from "react";
+import { type ComponentPropsWithoutRef, type FC } from "react";
 
-import type { IconProps } from "@tabler/icons-react-native";
 import IconArrowUp from "@tabler/icons-react-native/IconArrowUp";
 import IconBuildingBroadcastTower from "@tabler/icons-react-native/IconBuildingBroadcastTower";
 import IconCategory from "@tabler/icons-react-native/IconCategory";
@@ -24,9 +23,9 @@ const icons = {
   [IconName.CIRCLE_X]: IconCircleX,
   [IconName.DOTS]: IconDots,
   [IconName.SEARCH]: IconSearch,
-} satisfies Record<IconName, ComponentType<IconProps>>;
+} satisfies Record<IconName, typeof IconArrowUp>;
 
-interface AppIconProps extends IconProps {
+interface AppIconProps extends ComponentPropsWithoutRef<typeof IconArrowUp> {
   name: IconName;
   filled?: boolean;
 }
