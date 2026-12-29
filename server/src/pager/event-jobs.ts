@@ -70,19 +70,15 @@ export function startEventJobs(
 
   async function claim(id: string): Promise<EventClaim | undefined> {
     const ref = db.collection("eventJobs").doc(id);
-    return db.runTransaction(async (tx) => {
+    const snapshot = jobs;
+    const result = await db.runTransaction(async (tx) => {
       const [stored, event] = await tx.getAll(
         ref,
         db.collection("pagerEvents").doc(id),
       );
       const job = stored!.data() as EventJob | undefined;
       const now = Date.now();
-      if (!job || dueAt(job) > now) {
-        // The listener is behind. Don't try the same job again right away.
-        jobs = jobs.filter((listed) => listed.id !== id);
-        if (job) jobs.push({ ...job, id });
-        return;
-      }
+      if (!job || dueAt(job) > now) return { refresh: job };
 
       const locating = job.state === EventJobState.LOCATION;
       const obsolete =
@@ -92,9 +88,12 @@ export function startEventJobs(
       const expired = !locating && job.expiresAt <= now;
       if (obsolete || expired || job.failures >= MAX_ATTEMPTS) {
         // Failed extraction still allows matching against the original text.
-        if (locating && !obsolete) tx.set(ref, newEventJob(job.expiresAt));
-        else tx.delete(ref);
-        return;
+        if (locating && !obsolete) {
+          tx.set(ref, newEventJob(job.expiresAt));
+          return;
+        }
+        tx.delete(ref);
+        return { refresh: undefined };
       }
 
       // The corrected page and job can arrive before the catalog snapshot.
@@ -121,7 +120,7 @@ export function startEventJobs(
         failures: job.failures + 1,
       };
       tx.update(ref, lease);
-      return {
+      const claim = {
         ...job,
         ...lease,
         id,
@@ -131,7 +130,15 @@ export function startEventJobs(
         location: event!.get("location"),
         spinRejectedEventIds: event!.get("spinRejectedEventIds"),
       };
+      return { claim };
     });
+
+    // Only reconcile the committed attempt, and never overwrite a newer snapshot.
+    if (result && "refresh" in result && jobs === snapshot) {
+      jobs = jobs.filter((listed) => listed.id !== id);
+      if (result.refresh) jobs.push({ ...result.refresh, id });
+    }
+    return result?.claim;
   }
 
   async function processJob(job: EventClaim): Promise<EventResult> {
