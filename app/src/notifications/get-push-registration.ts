@@ -6,11 +6,8 @@ import * as Notifications from "expo-notifications";
 import { t } from "@/translation/use-translation";
 import { registrationSchema, type PushRegistration } from "@/types/connection";
 
-export async function getPushRegistration(
-  devicePushToken?: Notifications.DevicePushToken,
-): Promise<PushRegistration> {
-  const android = Platform.OS === "android";
-  if (android)
+export async function ensurePushPermission() {
+  if (Platform.OS === "android")
     await Notifications.setNotificationChannelAsync("pager-alerts", {
       name: t("pagerAlerts"),
       importance: Notifications.AndroidImportance.HIGH,
@@ -20,12 +17,18 @@ export async function getPushRegistration(
   let permission = await Notifications.getPermissionsAsync();
   if (!permission.granted && permission.canAskAgain)
     permission = await Notifications.requestPermissionsAsync();
-  if (!permission.granted) return registrationSchema.parse({});
+  return permission.granted;
+}
 
+export async function getPushRegistration(
+  devicePushToken?: Notifications.DevicePushToken,
+): Promise<PushRegistration> {
+  if (!devicePushToken) return registrationSchema.parse({});
   const token = await Notifications.getExpoPushTokenAsync({ devicePushToken });
   return {
     expoPushToken: token.data,
     androidPagerRows:
-      android && requireOptionalNativeModule("PagerNotifications") !== null,
+      Platform.OS === "android" &&
+      requireOptionalNativeModule("PagerNotifications") !== null,
   };
 }
