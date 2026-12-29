@@ -48,6 +48,7 @@ export function createSpinSync(db: Firestore, url: string, cachePath: string) {
 
   const abort = new AbortController();
   let pollAt = 0;
+  let readSinceReconnect: Set<string> | undefined;
   const events = db.collection("spinEvents");
 
   function next() {
@@ -86,6 +87,7 @@ export function createSpinSync(db: Firestore, url: string, cachePath: string) {
     timer.wake();
 
     function recover() {
+      readSinceReconnect = new Set();
       pollAt = 0;
       timer.wake();
     }
@@ -123,11 +125,16 @@ export function createSpinSync(db: Firestore, url: string, cachePath: string) {
     const polling = pollAt <= started;
     if (polling) {
       pollAt = started + pollInterval;
+      const recent = readSinceReconnect;
+      readSinceReconnect = undefined;
+      function queueMissing(id: string) {
+        if (!recent?.has(id)) queue(id);
+      }
       const since = spinCutoff();
       for (const { event } of catalog.reports)
-        if (event.eventAt >= since) queue(event.id);
+        if (event.eventAt >= since) queueMissing(event.id);
       try {
-        (await fetchIncidentIds(url, abort.signal)).forEach(queue);
+        (await fetchIncidentIds(url, abort.signal)).forEach(queueMissing);
         save();
       } catch (error) {
         failure = error;
@@ -163,6 +170,8 @@ export function createSpinSync(db: Firestore, url: string, cachePath: string) {
       const { id, attempts } = read;
       const brief = attempts < briefRetries;
       const observedAt = Date.now();
+      // Only requests started after the latest reconnect cover its catch-up poll.
+      const recent = readSinceReconnect;
       let report;
       let retry;
       try {
@@ -176,6 +185,7 @@ export function createSpinSync(db: Firestore, url: string, cachePath: string) {
       // A newer notice arrived during the request. Read the report again.
       if (pending.get(id) !== read) continue;
       if (report) {
+        recent?.add(id);
         const published = catalog.reports.find(({ event }) => event.id === id);
         if (!isDeepStrictEqual(published?.event, report))
           unsent.set(id, { ...report, observedAt });
