@@ -1,4 +1,4 @@
-import { inArray } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 
 import { db } from "@/db/client";
 import { eventsTable, syncStateTable } from "@/db/schema";
@@ -16,18 +16,22 @@ export function syncCursor() {
 }
 
 export function cacheEvents(changes: EventChanges) {
+  const { events, removedIds } = changes;
   db.transaction((transaction) => {
-    if (changes.removedIds.length)
-      transaction
-        .delete(eventsTable)
-        .where(inArray(eventsTable.id, changes.removedIds))
-        .run();
-    for (const event of changes.events) {
-      transaction
-        .insert(eventsTable)
-        .values(event)
-        .onConflictDoUpdate({ target: eventsTable.id, set: event })
-        .run();
+    // Let SQLite expand each list from a single bound parameter.
+    if (removedIds.length) {
+      transaction.run(sql`
+        DELETE FROM ${eventsTable}
+        WHERE id IN (SELECT value FROM json_each(${JSON.stringify(removedIds)}))
+      `);
+    }
+    if (events.length) {
+      transaction.run(sql`
+        INSERT OR REPLACE INTO ${eventsTable} (id, receptions, content, location, spinEvent)
+        SELECT value ->> 'id', value ->> 'receptions', value ->> 'content',
+               value ->> 'location', value ->> 'spinEvent'
+        FROM json_each(${JSON.stringify(events)})
+      `);
     }
     const { seconds, nanoseconds } = changes.cursor;
     const cursor = { seconds, nanoseconds };
