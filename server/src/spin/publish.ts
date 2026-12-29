@@ -23,24 +23,27 @@ export async function publishSpinMatch(
   expiresAt: number,
 ) {
   let link = job.reviewEventId;
-  if (result.match || result.invalid) {
-    const event = await tx.get(job.eventRef);
-    const report = result.match;
+  const report = result.match;
+  if (report || result.invalid) {
+    const { eventRef } = job;
+    const [event, published] = report
+      ? await tx.getAll(
+          eventRef,
+          eventRef.firestore.collection("spinEvents").doc(report.id),
+        )
+      : [await tx.get(eventRef)];
     if (report) {
       // The subscription can lag a correction made by another receiver.
-      const published = await tx.get(
-        event.ref.firestore.collection("spinEvents").doc(report.id),
-      );
       if (
         report.eventAt < spinCutoff() ||
-        !isDeepStrictEqual(spinReport.safeParse(published.data()).data, report)
+        !isDeepStrictEqual(spinReport.safeParse(published!.data()).data, report)
       )
         return {
           ...newEventJob(expiresAt, link),
           checkedRevision: result.revision,
         };
     }
-    replaceSpinLink(tx, event, report);
+    replaceSpinLink(tx, event!, report);
     if (report?.description) return;
     link = report?.id;
   }
