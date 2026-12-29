@@ -9,6 +9,10 @@ import { regionOf } from "@shared/event-filters";
 const sessionWindowMs = 3 * 60_000;
 const notificationTtlMs = 5 * 60_000;
 
+function sessionDeadline(start: number) {
+  return start + sessionWindowMs;
+}
+
 export function notificationDeadline(start: number) {
   return start + notificationTtlMs;
 }
@@ -23,16 +27,25 @@ export enum SessionPosition {
 export function sessionPosition(
   receptions: PagerReception[],
   receivedAt: number,
-): SessionPosition {
+) {
   let start = -Infinity;
+  let latest = -Infinity;
   for (const { time } of receptions) {
     const at = Date.parse(time);
-    if (at > receivedAt) return SessionPosition.EARLIER;
-    if (at - start <= sessionWindowMs) continue;
+    if (at > receivedAt)
+      return { position: SessionPosition.EARLIER, closed: false };
+    latest = Math.max(latest, at);
+    if (at <= sessionDeadline(start)) continue;
     start = at;
-    if (receivedAt - start <= sessionWindowMs) return SessionPosition.EXISTING;
+    if (receivedAt <= sessionDeadline(start))
+      return { position: SessionPosition.EXISTING, closed: false };
   }
-  return SessionPosition.NEW;
+  // A stored push session can start later than this grouping, but never
+  // later than the latest reception. Invalid times keep the read.
+  return {
+    position: SessionPosition.NEW,
+    closed: receivedAt > sessionDeadline(latest),
+  };
 }
 
 const receivedAtFormatter = new Intl.DateTimeFormat("en-GB", {
@@ -64,11 +77,11 @@ export function pagerNotification(stored: StoredReception) {
 
   const receivedAt = Date.parse(reception.time);
   const current =
-    previous && receivedAt <= previous.start + sessionWindowMs
+    previous && receivedAt <= sessionDeadline(previous.start)
       ? previous
       : undefined;
   const start = Math.min(receivedAt, current?.start ?? receivedAt);
-  const end = start + sessionWindowMs;
+  const end = sessionDeadline(start);
   const expiresAt = notificationDeadline(start);
   if (expiresAt <= Date.now()) return;
 

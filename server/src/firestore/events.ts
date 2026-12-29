@@ -49,16 +49,17 @@ export function ingest(db: Firestore, page: Reception) {
     // Firestore requires all reads before the first write.
     const jobRef = db.collection("eventJobs").doc(eventRef.id);
     const sessionRef = db.collection("pushSessions").doc(eventRef.id);
+    const previous = event?.receptions ?? [];
+    const { position, closed } = sessionPosition(previous, receivedTime);
     // A previous session can only move the notification deadline earlier.
     const expired = notificationDeadline(receivedTime) <= Date.now();
-    const metadataRefs = expired ? [jobRef] : [jobRef, sessionRef];
+    const metadataRefs = expired || closed ? [jobRef] : [jobRef, sessionRef];
     const [job, session] = event
       ? await tx.getAll(...metadataRefs, {
           fieldMask: ["state", "expiresAt", "start", "id"],
         })
       : [];
 
-    const previous = event?.receptions ?? [];
     const content = event?.content ?? matcher.content;
     const reception = {
       ric: page.ric,
@@ -81,7 +82,6 @@ export function ingest(db: Firestore, page: Reception) {
       });
     }
 
-    const position = sessionPosition(previous, receivedTime);
     const expiresAt = matchingDeadline(receivedTime);
     const locating = job?.get("state") === EventJobState.LOCATION;
     if (content && position === SessionPosition.NEW && !locating) {
