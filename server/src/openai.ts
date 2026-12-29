@@ -38,6 +38,8 @@ export async function requestOpenAI<T extends z.ZodObject>(
     },
     body: JSON.stringify({
       model,
+      // No breakpoints: skip cache writes for one-shot prompts with little reuse.
+      prompt_cache_options: { mode: "explicit" },
       input: [
         { role: "developer", content: instructions },
         { role: "user", content: JSON.stringify(data) },
