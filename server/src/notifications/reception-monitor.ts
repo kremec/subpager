@@ -40,7 +40,12 @@ export function startReceptionMonitor(
 
   async function check() {
     const now = Date.now();
+    const firstCheck = at === 0;
     at = now + 60_000;
+    // The roster can arrive during the first check. After that, a sync-only
+    // receiver has no heartbeat to write and nobody to alert without maintainers.
+    if (!firstCheck && !lastAudioAt && !pushes.hasMaintainers) return;
+
     const cutoff = Timestamp.fromMillis(now - OFFLINE_AFTER_MS);
     const notifications = await db.runTransaction(async (tx) => {
       const pending = new Map<string, keyof typeof alerts>();
