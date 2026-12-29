@@ -1,6 +1,7 @@
 import { FieldValue, type Firestore } from "firebase-admin/firestore";
 
 import {
+  notificationDeadline,
   pagerNotification,
   SessionPosition,
   sessionPosition,
@@ -48,8 +49,11 @@ export function ingest(db: Firestore, page: Reception) {
     // Firestore requires all reads before the first write.
     const jobRef = db.collection("eventJobs").doc(eventRef.id);
     const sessionRef = db.collection("pushSessions").doc(eventRef.id);
+    // A previous session can only move the notification deadline earlier.
+    const expired = notificationDeadline(receivedTime) <= Date.now();
+    const metadataRefs = expired ? [jobRef] : [jobRef, sessionRef];
     const [job, session] = event
-      ? await tx.getAll(jobRef, sessionRef, {
+      ? await tx.getAll(...metadataRefs, {
           fieldMask: ["state", "expiresAt", "start", "id"],
         })
       : [];
@@ -88,6 +92,7 @@ export function ingest(db: Firestore, page: Reception) {
       tx.update(jobRef, { expiresAt, checkedRevision: FieldValue.delete() });
     }
 
+    if (expired) return;
     const alert = pagerNotification({
       eventId: eventRef.id,
       sourceId: page.sourceId,
