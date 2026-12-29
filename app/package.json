@@ -37,6 +37,7 @@
     "i18n-js": "^4.5.4",
     "make-plural": "^8.2.0",
     "react": "19.3.0",
+    "react-fast-compare": "^3.2.2",
     "react-native": "0.88.2",
     "react-native-gesture-handler": "~3.5.2",
     "react-native-reanimated": "~4.7.1",

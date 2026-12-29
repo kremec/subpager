@@ -1,6 +1,6 @@
 import { onAuthStateChanged, signInAnonymously } from "firebase/auth";
 import { onSnapshot, type DocumentSnapshot } from "firebase/firestore";
-import { shallow } from "zustand/shallow";
+import isEqual from "react-fast-compare";
 
 import { showErrorToast } from "@/components/ui/toast";
 import {
@@ -15,17 +15,12 @@ import { t } from "@/translation/use-translation";
 import { registrationSchema } from "@/types/connection";
 import { preferencesSchema } from "@/types/settings";
 
-const preferenceKeys = preferencesSchema.keyof().options;
-
 function syncDevice(snapshot: DocumentSnapshot) {
   const uid = snapshot.id;
   const data = snapshot.data();
   const previous = useConnectionStore.getState().preferences;
-  const parsed = preferencesSchema.parse(data ?? {});
-  const unchanged = preferenceKeys.every((key) =>
-    shallow(previous[key], parsed[key]),
-  );
-  const preferences = unchanged ? previous : parsed;
+  const next = preferencesSchema.parse(data ?? {});
+  const preferences = isEqual(previous, next) ? previous : next;
 
   // Local writes can update filters, but only the server can grant access.
   if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) {
