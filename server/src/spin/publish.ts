@@ -79,7 +79,8 @@ export async function publishReports(db: Firestore, reports: CachedReport[]) {
       const links = await tx.get(
         db
           .collection("pagerEvents")
-          .where("spinEvent.id", "in", ids.slice(i, i + 30)),
+          .where("spinEvent.id", "in", ids.slice(i, i + 30))
+          .select("spinEvent", "receptions"),
       );
       pages.push(...links.docs);
     }
