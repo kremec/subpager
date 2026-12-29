@@ -22,6 +22,12 @@
       "autoIncrement": true,
       "env": {
         "EXPO_PUBLIC_UPDATE_URL": "https://github.com/kremec/subpager/releases/latest/download/update.json"
+      },
+      "ios": {
+        "env": {
+          "USE_CCACHE": "1",
+          "EAS_USE_CACHE": "1"
+        }
       }
     }
   }
