@@ -2,7 +2,7 @@ import { dirname, join } from "node:path";
 
 import { loadConfig } from "@/config";
 import { openFirestore } from "@/firestore";
-import { ingest } from "@/firestore/events";
+import { createIngest } from "@/firestore/events";
 import { errorMessage, logError, logInfo } from "@/log";
 import { startPushSender } from "@/notifications/push-sender";
 import { startReceptionMonitor } from "@/notifications/reception-monitor";
@@ -25,8 +25,9 @@ async function main() {
   logInfo(`Starting Subpager receiver ${receiverId}`);
 
   const pushes = startPushSender(db);
+  const ingest = createIngest(db);
   const outbox = startOutbox(config.outbox, async (page) => {
-    const alert = await ingest(db, page);
+    const alert = await ingest(page);
     if (alert) pushes.send(alert);
   });
   const spinCache = join(dirname(config.outbox), "spin-candidates.json");

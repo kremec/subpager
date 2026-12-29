@@ -2,7 +2,7 @@ import leven from "leven";
 
 import type { PageBody, PagerEvent, Reception } from "@/types/pager/page";
 
-const echoWindowMs = 60_000;
+export const echoWindowMs = 60_000;
 
 export interface DayEntry {
   id: string;
