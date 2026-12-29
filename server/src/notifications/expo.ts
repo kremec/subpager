@@ -33,7 +33,14 @@ function message(
     return { ...notification, title: alert.title, data: { kind: alert.kind } };
 
   const { disabledRegions, androidPagerRows } = device;
-  const session = latest ?? alert.session;
+  const visibleUnits = alert.session.rowRegions.filter(
+    (region) => !disabledRegions.includes(region),
+  ).length;
+  // A newer session supersedes updates, but not this device's first alert.
+  let session = alert.session;
+  if (latest?.id === session.id) session = latest;
+  else if (latest && visibleUnits !== 1) return;
+
   const title = session.title
     .split("\n")
     .filter((_, i) => !disabledRegions.includes(session.rowRegions[i]!))
@@ -43,10 +50,6 @@ function message(
     pagerSessionId: session.id,
     pagerRevision: session.revision,
   };
-  // The first unit visible to this device must still make an audible alert.
-  const visibleUnits = alert.session.rowRegions.filter(
-    (region) => !disabledRegions.includes(region),
-  ).length;
   if (androidPagerRows && visibleUnits > 1)
     return { ...base, data: { ...data, pagerTitle: title, pagerBody: body } };
 
@@ -66,7 +69,10 @@ export async function sendPush(
   latest?: PushSession,
 ) {
   const accessToken = process.env.EXPO_ACCESS_TOKEN;
-  const messages = devices.map((device) => message(alert, device, latest));
+  const messages = devices
+    .map((device) => message(alert, device, latest))
+    .filter((item) => item !== undefined);
+  if (!messages.length) return;
   const response = await fetch("https://exp.host/--/api/v2/push/send", {
     method: "POST",
     headers: {

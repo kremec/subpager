@@ -56,10 +56,10 @@ export function startPushSender(db: Firestore) {
     await loaded.promise;
     if (Date.now() >= alert.expiresAt) return;
 
-    // A queued alert must not pick up new subscribers or replacement tokens.
-    const recipients = [...devices].filter(([, device]) =>
-      subscribed(device, alert),
-    );
+    // Keep the original audience, but resolve each registration at send time.
+    const recipients: string[] = [];
+    for (const [id, device] of devices)
+      if (subscribed(device, alert)) recipients.push(id);
     if (!recipients.length) return;
 
     let latest: PushSession | undefined;
@@ -68,14 +68,10 @@ export function startPushSender(db: Firestore) {
       await Bun.sleep(2000);
       if (Date.now() >= alert.expiresAt) return;
       const ref = db.collection("pushSessions").doc(alert.eventId);
-      const stored = (await ref.get()).data() as PushSession | undefined;
-      if (!stored) return;
-      // Another session can start before this one's first visible alert.
-      if (stored.id === alert.session.id) {
-        latest = stored;
-        const expiresAt = notificationDeadline(stored.start);
-        if (expiresAt < alert.expiresAt) alert = { ...alert, expiresAt };
-      }
+      latest = (await ref.get()).data() as PushSession | undefined;
+      if (!latest) return;
+      if (latest.id === alert.session.id)
+        alert = { ...alert, expiresAt: notificationDeadline(latest.start) };
     }
 
     const requests = [];
@@ -87,15 +83,10 @@ export function startPushSender(db: Firestore) {
       if (Date.now() >= alert.expiresAt) break;
 
       const batch: Device[] = [];
-      for (const [id, previous] of recipients.slice(i, i + BATCH_SIZE)) {
+      for (const id of recipients.slice(i, i + BATCH_SIZE)) {
         const current = devices.get(id);
-        if (
-          current?.expoPushToken === previous.expoPushToken &&
-          subscribed(current, alert)
-        )
-          batch.push(current);
+        if (current && subscribed(current, alert)) batch.push(current);
       }
-      if (!batch.length) continue;
       requests.push(
         sendPush(alert, batch, latest).catch((error) =>
           logError("Expo: " + error.message),
