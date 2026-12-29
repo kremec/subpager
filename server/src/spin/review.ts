@@ -18,34 +18,47 @@ const dispatchWindowMs = 30 * 60_000;
 const provisionalDistanceMetres = 300;
 const narrativeDistanceMetres = 2_000;
 
-function withinWindow(event: SpinReport, dispatch: number) {
-  return Math.abs(dispatch - Date.parse(event.eventAt)) <= dispatchWindowMs;
+function withinWindow(eventAt: number, dispatch: number) {
+  return Math.abs(dispatch - eventAt) <= dispatchWindowMs;
 }
 
-function candidateReports(job: EventJob, catalog: SpinCatalog) {
+function* candidateReports(
+  job: EventJob,
+  catalog: SpinCatalog,
+  skip?: ReadonlySet<string>,
+) {
   const { reviewEventId } = job;
   // The listener's query cutoff is fixed, even while the clock advances.
   const since = spinCutoff();
-  const reports = catalog.reports.filter(({ event }) => event.eventAt >= since);
   // Never replace a link without comparing it to the alternatives.
-  if (reviewEventId && !reports.some(({ event }) => event.id === reviewEventId))
-    return [];
+  if (
+    reviewEventId &&
+    !catalog.reports.some(
+      ({ event }) => event.id === reviewEventId && event.eventAt >= since,
+    )
+  )
+    return;
 
   // Recover the reception time that set this job's deadline.
   const dispatch = job.expiresAt - SPIN_MATCHING_HORIZON;
-  // Only written reports can explain a follow-up after the usual window.
-  return reports.filter(
-    ({ event }) =>
+  for (const entry of catalog.reports) {
+    const { event, hash } = entry;
+    if (skip?.has(hash) || event.eventAt < since) continue;
+    const eventAt = Date.parse(event.eventAt);
+    // Only written reports can explain a follow-up after the usual window.
+    if (
       event.id === reviewEventId ||
-      withinWindow(event, dispatch) ||
-      (event.description && Date.parse(event.eventAt) <= dispatch),
-  );
+      withinWindow(eventAt, dispatch) ||
+      (event.description && eventAt <= dispatch)
+    )
+      yield entry;
+  }
 }
 
 export function hasNewReports(job: EventJob, catalog: SpinCatalog) {
   if (job.checkedRevision === catalog.revision) return false;
   const checked = new Set(job.checkedReports);
-  return candidateReports(job, catalog).some(({ hash }) => !checked.has(hash));
+  return !candidateReports(job, catalog, checked).next().done;
 }
 
 function conflictsWithAddress(event: SpinReport, addresses: SpinAddress[]) {
@@ -187,7 +200,11 @@ export async function reviewReports(
     if (invalid && chosen.id === reviewEventId)
       throw new Error("Rejected SPIN link cannot be selected again");
     if (reviewEventId && chosen.id !== reviewEventId && !invalid) return;
-    if (!chosen.description && !withinWindow(chosen, dispatch)) return;
+    if (
+      !chosen.description &&
+      !withinWindow(Date.parse(chosen.eventAt), dispatch)
+    )
+      return;
 
     // A nearby namesake is not enough: the chosen address must fit.
     if (addresses.length > 1) {
