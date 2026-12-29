@@ -14,14 +14,14 @@ const mapUrl = (query: string) =>
 const receptionSchema = z
   .object({
     ric: z.number(),
-    time: z.string(),
+    time: z.string().transform(Date.parse),
     unitName: z.string().optional(),
     region: z.enum(regions).default("unknown"),
   })
   .transform((reception) => ({
     ...reception,
     unitName: reception.unitName || String(reception.ric),
-    timeLabel: dateTime.format(new Date(reception.time)),
+    timeLabel: dateTime.format(reception.time),
   }));
 
 const spinEventSchema = z

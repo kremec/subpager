@@ -37,7 +37,7 @@ export function visibleFeedItems(events: Event[], preferences: Preferences) {
   }
   return filtered.sort(
     (a, b) =>
-      b.receptions.at(-1)!.time.localeCompare(a.receptions.at(-1)!.time) ||
+      b.receptions.at(-1)!.time - a.receptions.at(-1)!.time ||
       b.id.localeCompare(a.id),
   );
 }
