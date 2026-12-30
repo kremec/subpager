@@ -4,10 +4,10 @@ import {
   type PushNotification,
   type PushSession,
 } from "@/types/notifications/push-notification";
-import { logError } from "@/log";
+import { logError, logInfo } from "@/log";
 
 interface ExpoResponse {
-  data: { status: "ok" | "error"; details?: { error?: string } }[];
+  data: { status: "ok" | "error"; id?: string; details?: { error?: string } }[];
 }
 
 function message(
@@ -85,7 +85,10 @@ export async function sendPush(
   });
   if (!response.ok) throw new Error(`Expo HTTP ${response.status}`);
   const { data }: ExpoResponse = await response.json();
-  for (const { status, details } of data)
+  for (const { status, id, details } of data) {
     if (status === "error")
       logError(`Expo rejected push: ${details?.error ?? "unknown error"}`);
+    else if (alert.kind === PushKind.DOWNTIME && id)
+      logInfo(`Expo accepted ${alert.title}; receipt ID: ${id}`);
+  }
 }

@@ -14,17 +14,23 @@ const AUDIO_ALERT_AFTER_MS = 2 * 60_000;
 const AUDIO_STALE_MS = 30_000;
 const ALERT_TTL_MS = 5 * 60_000;
 
+// A healthy receiver reports its offline peer, not its own region.
+const receiverNames = new Map([
+  ["main", "Ljubljana"],
+  ["subpager-pi1", "Postojna"],
+]);
+
 const alerts = {
   offline: {
-    title: "Subpager receiver offline",
+    title: "Receiver offline",
     body: "No heartbeat for 5 minutes. Check power, internet and the receiver process.",
   },
   audio: {
-    title: "Subpager reception is down",
+    title: "Radio audio down",
     body: "No radio audio for at least 2 minutes. The receiver is retrying automatically. Check the USB receiver.",
   },
   recovered: {
-    title: "Subpager reception restored",
+    title: "Reception restored",
     body: "The receiver is online and radio audio has resumed.",
   },
 };
@@ -101,9 +107,10 @@ export function startReceptionMonitor(
       const { title, body } = alerts[cause];
       pushes.send({
         kind: PushKind.DOWNTIME,
-        title: `${title}: ${id}`,
+        title: `${receiverNames.get(id) ?? id} — ${title}`,
         body,
-        expiresAt: now + ALERT_TTL_MS,
+        // The Pi can sync its clock during the first Firestore transaction.
+        expiresAt: Date.now() + ALERT_TTL_MS,
       });
     }
   }
