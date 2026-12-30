@@ -51,30 +51,28 @@ All eight settings are required on a radio receiver. Keep `.env` and the Firebas
 - Use a unique ID of 1–63 lowercase letters, digits, hyphens or underscores, starting with a letter or digit. Set `RTL_FM_PATH` to the tuner or its local wrapper.
 - Set the SPIN feed independently of the ID. Ljubljana uses group `10015` and `https://spin3.sos112.si/javno/ODApi/184`. Group `0` polls hourly without live updates. To disable SPIN entirely, use group `0` and an empty URL.
 - Leave `OPENAI_API_KEY` empty to skip location extraction and matching. Leave `EXPO_ACCESS_TOKEN` empty unless enhanced Expo push security is enabled.
-- Admin commands need only `FIREBASE_SERVICE_ACCOUNT_PATH`. Sync-only workers can omit `RECEIVER_ID`, `RTL_FM_PATH` and `MULTIMON_PATH`.
+- Admin commands need only `FIREBASE_SERVICE_ACCOUNT_PATH`.
 
-Enable anonymous Firebase Auth and deploy the Firestore rules and indexes from the repository root. Wait for the `receiverHealth` index to finish building. Check settings without starting workers or opening the radio with `bun src/index.ts --check-config`. Add `--sync-only` for a sync-only worker.
+Enable anonymous Firebase Auth and deploy the Firestore rules and indexes from the repository root. Wait for the `receiverHealth` index to finish building. Check settings without starting workers or opening the radio with `bun src/index.ts --check-config`.
 
 ## Commands
 
 ```sh
-bun run start:sync                    # run without a radio and monitor other receivers
 bun run member:approve DEVICE_UID "Name"
 bun run member:revoke DEVICE_UID
 bun run member:list
-bun run ric:sync FILE                 # replace all RIC mappings and refresh stored events
 bun run spin:unlink EVENT_ID          # remove a wrong SPIN link and match again
 bun run event:delete EVENT_ID         # remove a page from every phone's history
 ```
 
 - Device IDs are shown in the app's settings. Reinstalling or clearing app data can create a new ID. An offline phone keeps cached history until it reconnects and receives a revocation.
 - Set `maintainer: true` on a device's `users/{uid}` document in Firestore to send it receiver status alerts.
+- New receptions use the unit name and region from `ricUnits/{ric}` in Firestore. Mapping changes do not rewrite history.
 - Never delete `pagerEvents` documents by hand. `event:delete` keeps a marker so that offline phones catch up and echoes stay hidden.
-- RIC mappings are a complete JSON array: `[{ "ric": 90473, "unitName": "Unit name", "region": "Ljubljana" }]`. Omitted units are removed. Regions are [ReCO names](../shared/event-filters.ts), or `unknown`. If a sync fails, rerun it, and never run two at once.
 
 ## Moving from config.json
 
-Complete the host's `.env` above, preserving its keys and executable paths. Keep the old ID (`main` if omitted) unless intentionally renaming the receiver. Use `bun run start:sync` instead of setting `SUBPAGER_NO_RADIO`. If a local tuner wrapper needs its own environment variables, keep them. The radio uses device 0, 173.250 MHz, automatic gain and 0 PPM.
+Complete the host's `.env` above, preserving its keys and executable paths. Keep the old ID (`main` if omitted) unless intentionally renaming the receiver. If a local tuner wrapper needs its own environment variables, keep them. The radio uses device 0, 173.250 MHz, automatic gain and 0 PPM.
 
 If the outbox was elsewhere, drain it before switching to `data/outbox`. With the service stopped, move any adjacent `spin-candidates.json` into `data/` if its directory changed.
 
@@ -82,7 +80,7 @@ For OpenRC, replace `$directory/config.json` in `required_files` with `$director
 
 ## Deploy to a radio receiver
 
-`server:deploy` requires an OpenRC host with radio settings. It does not deploy sync-only workers.
+`server:deploy` requires an OpenRC host with radio settings.
 
 Before upgrading to the shared catalog, deploy the [Firestore indexes](../firestore.indexes.json) and wait for the `receiverHealth` index to be ready. Stop all older receivers before starting the new version: older versions delete incidents when their last page is unlinked.
 
@@ -103,7 +101,7 @@ Every receiver connects directly to the same Firestore project; none is primary.
 
 SPIN-enabled receivers discover incidents through their configured feeds and share them in `spinEvents`, even before a page matches. Each refreshes all shared incidents hourly, so another region's receiver can pick up corrections during an outage. More regions mean more SPIN requests and potentially larger model inputs. Phones only read the copy on each linked page.
 
-Each receiver writes a heartbeat once a minute. Maintainers get an alert after two minutes without radio audio or five minutes offline, and another on recovery. Quiet pager traffic is normal, and a disconnected antenna that still produces audio samples cannot be detected. Another receiver must be online to report one that is offline, so with only one radio, run `bun run start:sync` on a separate always-on machine.
+Each receiver writes a heartbeat once a minute. Maintainers get an alert after two minutes without radio audio or five minutes offline, and another on recovery. Quiet pager traffic is normal, and a disconnected antenna that still produces audio samples cannot be detected. At least one other receiver must be online to report an offline receiver.
 
 To rename a receiver, stop it, change `RECEIVER_ID` in its `.env`, then restart it. Verify the new heartbeat and remove the old `receiverHealth/{oldId}` document before it goes stale. When retiring a receiver, stop it and remove its health document.
 

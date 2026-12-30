@@ -28,22 +28,17 @@ function readToken(name: string) {
 }
 
 async function main() {
-  const args = new Set(Bun.argv.slice(2));
-  const syncOnly = args.delete("--sync-only");
-  const checkConfig = args.delete("--check-config");
-  if (args.size) throw new Error(`Unknown argument: ${[...args].join(" ")}`);
+  const [arg, ...extra] = Bun.argv.slice(2);
+  if (extra.length || (arg !== undefined && arg !== "--check-config"))
+    throw new Error("Usage: bun src/index.ts [--check-config]");
 
   const { url, group } = readSpinSettings();
   const openAiKey = readToken("OPENAI_API_KEY");
   const expoToken = readToken("EXPO_ACCESS_TOKEN");
-  const radio = syncOnly ? undefined : readRadioSettings();
+  const radio = readRadioSettings();
   const db = openFirestore();
-  if (checkConfig) return db.terminate();
-  logInfo(
-    radio
-      ? `Starting Subpager receiver ${radio.receiverId}`
-      : "Starting Subpager sync",
-  );
+  if (arg === "--check-config") return db.terminate();
+  logInfo(`Starting Subpager receiver ${radio.receiverId}`);
 
   const pushes = startPushSender(db, expoToken);
   const outbox = startOutbox(async (page) => {
@@ -53,7 +48,7 @@ async function main() {
   const spin = url ? createSpinSync(db, url) : undefined;
   const jobs = startEventJobs(db, openAiKey, spin?.catalog);
   const stopSpin = spin?.start(group, jobs.wake);
-  const receiver = radio && startReceiver(radio, receive);
+  const receiver = startReceiver(radio, receive);
   const stopMonitor = startReceptionMonitor(db, pushes, receiver);
   let stopping = false;
 
@@ -77,7 +72,7 @@ async function main() {
       outbox.stop(),
       jobs.stop(),
       stopSpin?.(),
-      receiver?.stop(),
+      receiver.stop(),
       stopMonitor(),
     ]);
     for (const result of results)
