@@ -64,11 +64,11 @@ function message(
 }
 
 export async function sendPush(
+  accessToken: string,
   alert: PushNotification,
   devices: Device[],
   latest?: PushSession,
 ) {
-  const accessToken = process.env.EXPO_ACCESS_TOKEN;
   const messages = devices
     .map((device) => message(alert, device, latest))
     .filter((item) => item !== undefined);

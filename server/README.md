@@ -33,74 +33,77 @@ If Linux's DVB driver owns the dongle, follow the [Nooelec Ubuntu guide](https:/
 
 ## Configuration
 
-Create `server/config.json`, readable only by the server's user:
+Run from `server/`. Bun loads the private `.env` there and resolves relative paths from that directory. Example for the Postojna region with the decoder built above:
 
-```json
-{
-  "receiverId": "ljubljana",
-  "radio": {
-    "frequencyHz": 173250000,
-    "device": "0",
-    "gain": "auto",
-    "ppm": 0,
-    "rtlFmPath": "rtl_fm",
-    "multimonPath": "./bin/multimon-ng-1.6.1"
-  },
-  "outbox": "./data/outbox",
-  "firebase": { "serviceAccountPath": "./receiver-service-account.json" }
-}
+```dotenv
+RECEIVER_ID=postojna
+RTL_FM_PATH=/usr/bin/rtl_fm
+MULTIMON_PATH=./bin/multimon-ng-1.6.1
+FIREBASE_SERVICE_ACCOUNT_PATH=./receiver-service-account.json
+SPIN_GROUP_ID=10020
+SPIN_RSS_URL=https://spin3.sos112.si/javno/ODApi/150
+OPENAI_API_KEY=
+EXPO_ACCESS_TOKEN=
 ```
 
-Set `SUBPAGER_CONFIG` to use another file. Paths are relative to that file, and executable names without a slash use PATH. Restart the server after any change.
+All eight settings are required on a radio receiver. Keep `.env` and the Firebase credential file out of Git.
 
-1. Download a service account JSON from Firebase project settings and store it outside Git with private file permissions. Set `firebase.serviceAccountPath`.
-2. Enable anonymous Firebase Auth and deploy the Firestore rules and indexes from the repository root. Wait for the `receiverHealth` index to finish building before starting the receiver.
-3. Put `OPENAI_API_KEY` in the ignored `.env` file to extract locations and match SPIN incidents. Reception and alerts work without it.
-4. If enhanced Expo push security is enabled, also set `EXPO_ACCESS_TOKEN`.
+- Use a unique ID of 1–63 lowercase letters, digits, hyphens or underscores, starting with a letter or digit. Set `RTL_FM_PATH` to the tuner or its local wrapper.
+- Set the SPIN feed independently of the ID. Ljubljana uses group `10015` and `https://spin3.sos112.si/javno/ODApi/184`. Group `0` polls hourly without live updates. To disable SPIN entirely, use group `0` and an empty URL.
+- Leave `OPENAI_API_KEY` empty to skip location extraction and matching. Leave `EXPO_ACCESS_TOKEN` empty unless enhanced Expo push security is enabled.
+- Admin commands need only `FIREBASE_SERVICE_ACCOUNT_PATH`.
 
-SPIN defaults to the Ljubljana region. For another region, set both the live hub's `SPIN_GROUP_ID` and `SPIN_RSS_URL`; the national feed is `https://spin3.sos112.si/javno/ODApi/true`. `SPIN_GROUP_ID=0` polls hourly without live updates, and an empty `SPIN_RSS_URL` disables SPIN.
+Enable anonymous Firebase Auth and deploy the Firestore rules and indexes from the repository root. Wait for the `receiverHealth` index to finish building. Check settings without starting workers or opening the radio with `bun src/index.ts --check-config`.
 
 ## Commands
 
 ```sh
-bun run start:sync                    # run without a radio and monitor other receivers
 bun run member:approve DEVICE_UID "Name"
 bun run member:revoke DEVICE_UID
 bun run member:list
-bun run ric:sync FILE                 # replace all RIC mappings and refresh stored events
 bun run spin:unlink EVENT_ID          # remove a wrong SPIN link and match again
 bun run event:delete EVENT_ID         # remove a page from every phone's history
 ```
 
 - Device IDs are shown in the app's settings. Reinstalling or clearing app data can create a new ID. An offline phone keeps cached history until it reconnects and receives a revocation.
 - Set `maintainer: true` on a device's `users/{uid}` document in Firestore to send it receiver status alerts.
+- In Firestore, each `ricUnits/{ric}` mapping needs a nonempty `unitName` and a `region`. Use an exact [ReCO name](../shared/event-filters.ts) such as `Ljubljana`, or `unknown`. Changes apply only to new receptions.
 - Never delete `pagerEvents` documents by hand. `event:delete` keeps a marker so that offline phones catch up and echoes stay hidden.
-- RIC mappings are a complete JSON array: `[{ "ric": 90473, "unitName": "Unit name", "region": "Ljubljana" }]`. Omitted units are removed. Regions are [ReCO names](../shared/event-filters.ts), or `unknown`. If a sync fails, rerun it, and never run two at once.
 
-## Deploy to the TV box
+## Moving from config.json
+
+Complete the host's `.env` above, preserving its keys and executable paths. Keep the old ID (`main` if omitted) unless intentionally renaming the receiver. If a local tuner wrapper needs its own environment variables, keep them. The radio uses device 0, 173.250 MHz, automatic gain and 0 PPM.
+
+If the outbox was elsewhere, drain it before switching to `data/outbox`. With the service stopped, move any adjacent `spin-candidates.json` into `data/` if its directory changed.
+
+For OpenRC, replace `$directory/config.json` in `required_files` with `$directory/.env` if not already listed. Keep the old file for rollback until the new service is healthy. The server no longer reads `config.json` or `SUBPAGER_CONFIG`.
+
+## Deploy to a radio receiver
+
+`server:deploy` requires an OpenRC host with radio settings.
 
 Before upgrading to the shared catalog, deploy the [Firestore indexes](../firestore.indexes.json) and wait for the `receiverHealth` index to be ready. Stop all older receivers before starting the new version: older versions delete incidents when their last page is unlinked.
 
-From the repository root on your development machine:
+From the repository root, pass the target SSH alias explicitly:
 
 ```sh
-bun run server:deploy
+bun run server:deploy subpager-server
 ssh subpager-server
 ```
 
-Deploy uploads the current working tree, installs production dependencies, then replaces the code and restarts the OpenRC service. Reception pauses during the restart. A failed upload or install leaves the running server unchanged. The box keeps its `.env`, `config.json`, credentials, native tools and `data/`. Git pushes and app releases do not deploy the server.
+Deploy checks the code, uploads the working tree, installs dependencies and validates the staged server against the host's `.env`. If any of those steps fails, the running receiver stays online. Reception pauses while the script replaces the code and restarts the service. The host keeps its `.env`, credentials, native tools and `data/`. Git pushes and app releases do not deploy the server.
 
-SSH defaults to the `subpager-server` entry in `~/setup/dotfiles/ssh_config`. Set `SUBPAGER_DEPLOY_HOST` to target another host with the same layout. Press `q` for the shell, then use `logs -f` for live output.
+The example uses `~/setup/dotfiles/ssh_config`. Press `q` for the shell, then use `logs -f` for live output.
 
 ## Multiple receivers
 
-Every receiver connects directly to the same Firestore project; none is primary. Update all of them together, keep their clocks synchronized, and give each its own `receiverId`, radio settings and data directory. Use a unique location ID such as `ljubljana` or `postojna` for the alert title. Run only one process per outbox. Receivers without `OPENAI_API_KEY` leave matching to the others.
+Every receiver connects directly to the same Firestore project; none is primary. Update all of them together, keep their clocks synchronized, and give each its own `RECEIVER_ID` and data directory. Alerts show that ID verbatim. Run only one process per outbox. Receivers with an empty `OPENAI_API_KEY` leave matching to the others.
 
 SPIN-enabled receivers discover incidents through their configured feeds and share them in `spinEvents`, even before a page matches. Each refreshes all shared incidents hourly, so another region's receiver can pick up corrections during an outage. More regions mean more SPIN requests and potentially larger model inputs. Phones only read the copy on each linked page.
 
-Each receiver writes a heartbeat once a minute. Maintainers get an alert after two minutes without radio audio or five minutes offline, and another on recovery. Quiet pager traffic is normal, and a disconnected antenna that still produces audio samples cannot be detected. Another receiver must be online to report one that is offline, so with only one radio, run `bun run start:sync` on a separate always-on machine.
+Each receiver writes a heartbeat once a minute. Maintainers get an alert after two minutes without radio audio or five minutes offline, and another on recovery. Quiet pager traffic is normal, and a disconnected antenna that still produces audio samples cannot be detected. At least one other receiver must be online to report an offline receiver.
 
-To rename a receiver, stop it, set `receiverId` in its local `config.json`, then restart it. Verify the new heartbeat and remove the old `receiverHealth/{oldId}` document before it goes stale. The default ID is `main` if omitted. When retiring a receiver, stop it and remove its health document.
+To rename a receiver, stop it, change `RECEIVER_ID` in its `.env`, then restart it. Verify the new heartbeat and remove the old `receiverHealth/{oldId}` document before it goes stale. When retiring a receiver, stop it and remove its health document.
 
 ## Data and recovery
 

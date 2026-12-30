@@ -4,11 +4,25 @@ import { createInterface } from "node:readline";
 import { pipeline } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 
-import type { Config } from "@/config";
 import { createErrorReporter, errorMessage, logInfo } from "@/log";
 import { PagerLowPass, SAMPLE_RATE } from "@/radio/audio";
 import { parseDecoderLine } from "@/radio/decoder";
 import type { Page } from "@/types/pager/page";
+
+export function readRadioSettings() {
+  const {
+    RECEIVER_ID: receiverId,
+    RTL_FM_PATH: rtlFmPath,
+    MULTIMON_PATH: multimonPath,
+  } = process.env;
+  if (!receiverId || !/^[a-z0-9][a-z0-9_-]{0,62}$/.test(receiverId))
+    throw new Error("Missing or invalid RECEIVER_ID");
+  if (!rtlFmPath || !Bun.which(rtlFmPath))
+    throw new Error("Missing or invalid RTL_FM_PATH");
+  if (!multimonPath || !Bun.which(multimonPath))
+    throw new Error("Missing or invalid MULTIMON_PATH");
+  return { receiverId, rtlFmPath, multimonPath };
+}
 
 // What rtl_fm prints on every normal start.
 const startupLine =
@@ -24,13 +38,13 @@ async function terminate(child: ChildProcessWithoutNullStreams) {
   clearTimeout(timeout);
 }
 
-export function startReceiver(config: Config, onCall: (call: Page) => void) {
-  const { device, frequencyHz, ppm, gain, rtlFmPath, multimonPath } =
-    config.radio;
-  const gainArgs = gain === "auto" ? "" : ` -g ${gain}`;
-  const tuning = `-f ${frequencyHz} -M fm -s ${SAMPLE_RATE} -E dc -p ${ppm}${gainArgs} -`;
-  // A device name can contain spaces.
-  const rtlFmArgs = ["-d", device, ...tuning.split(" ")];
+export function startReceiver(
+  { receiverId, rtlFmPath, multimonPath }: ReturnType<typeof readRadioSettings>,
+  onCall: (call: Page) => void,
+) {
+  // rtl_fm uses automatic gain when -g is omitted.
+  const rtlFmArgs =
+    `-d 0 -f 173250000 -M fm -s ${SAMPLE_RATE} -E dc -p 0 -`.split(" ");
   const multimonArgs =
     "-q -c -a POCSAG1200 -t raw -f alpha -C SI --json -".split(" ");
 
@@ -126,6 +140,7 @@ export function startReceiver(config: Config, onCall: (call: Page) => void) {
 
   const running = supervise();
   return {
+    receiverId,
     lastAudioAt: () => lastAudioAt,
     async stop() {
       shutdown.abort();

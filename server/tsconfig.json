@@ -5,8 +5,7 @@
     "types": ["bun"],
     "paths": {
       "@/*": ["./src/*"],
-      "@shared/*": ["../shared/*"],
-      "@scripts/*": ["./scripts/*"]
+      "@shared/*": ["../shared/*"]
     },
     "strict": true,
     "incremental": true,

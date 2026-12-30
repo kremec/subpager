@@ -12,10 +12,9 @@ import { schedule } from "@/schedule";
 import { syncPath } from "@/storage";
 import type { Page, Reception } from "@/types/pager/page";
 
-export function startOutbox(
-  directory: string,
-  ingest: (page: Reception) => Promise<void>,
-) {
+const directory = "data/outbox";
+
+export function startOutbox(ingest: (page: Reception) => Promise<void>) {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   let empty = false;
   let backlog: string[] = [];

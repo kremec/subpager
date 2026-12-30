@@ -29,7 +29,7 @@ function subscribed(device: Device, alert: PushNotification) {
 
 export type PushSender = ReturnType<typeof startPushSender>;
 
-export function startPushSender(db: Firestore) {
+export function startPushSender(db: Firestore, accessToken: string) {
   const sending = new Set<Promise<void>>();
   const loaded = Promise.withResolvers<void>();
   // Firestore reuses immutable QueryDocumentSnapshot instances for unchanged docs.
@@ -92,7 +92,7 @@ export function startPushSender(db: Firestore) {
         if (current && subscribed(current, alert)) batch.push(current);
       }
       requests.push(
-        sendPush(alert, batch, latest).catch((error) =>
+        sendPush(accessToken, alert, batch, latest).catch((error) =>
           logError("Expo: " + error.message),
         ),
       );

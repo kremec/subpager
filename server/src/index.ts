@@ -1,6 +1,3 @@
-import { dirname, join } from "node:path";
-
-import { loadConfig } from "@/config";
 import { openFirestore } from "@/firestore";
 import { ingest } from "@/firestore/events";
 import { errorMessage, logError, logInfo } from "@/log";
@@ -8,41 +5,51 @@ import { startPushSender } from "@/notifications/push-sender";
 import { startReceptionMonitor } from "@/notifications/reception-monitor";
 import { startEventJobs } from "@/pager/event-jobs";
 import { startOutbox } from "@/pager/outbox";
-import { startReceiver } from "@/radio";
+import { readRadioSettings, startReceiver } from "@/radio";
 import { createSpinSync } from "@/spin/sync";
 import { PageType, type Page } from "@/types/pager/page";
 
-async function main() {
-  const config = await loadConfig();
-  const { receiverId } = config;
-  const {
-    SPIN_RSS_URL = "https://spin3.sos112.si/javno/ODApi/184",
-    SPIN_GROUP_ID = "10015",
-    OPENAI_API_KEY,
-    SUBPAGER_NO_RADIO,
-  } = process.env;
-  const db = openFirestore(config);
-  logInfo(`Starting Subpager receiver ${receiverId}`);
+function readSpinSettings() {
+  const { SPIN_GROUP_ID: id, SPIN_RSS_URL: url } = process.env;
+  const group = Number(id);
+  if (!id || !/^\d+$/.test(id) || !Number.isSafeInteger(group))
+    throw new Error("Missing or invalid SPIN_GROUP_ID");
+  if (group === 0 && url === "") return { url, group };
+  if (!url || !/^https?:\/\/[^/\\\s]\S*$/i.test(url) || !URL.canParse(url))
+    throw new Error("Missing or invalid SPIN_RSS_URL");
+  return { url, group };
+}
 
-  const pushes = startPushSender(db);
-  const outbox = startOutbox(config.outbox, async (page) => {
+function readToken(name: string) {
+  const token = process.env[name];
+  if (token === undefined || /\s/.test(token))
+    throw new Error(`Missing or invalid ${name}`);
+  return token;
+}
+
+async function main() {
+  const [arg, ...extra] = Bun.argv.slice(2);
+  if (extra.length || (arg !== undefined && arg !== "--check-config"))
+    throw new Error("Usage: bun src/index.ts [--check-config]");
+
+  const { url, group } = readSpinSettings();
+  const openAiKey = readToken("OPENAI_API_KEY");
+  const expoToken = readToken("EXPO_ACCESS_TOKEN");
+  const radio = readRadioSettings();
+  const db = openFirestore();
+  if (arg === "--check-config") return db.terminate();
+  logInfo(`Starting Subpager receiver ${radio.receiverId}`);
+
+  const pushes = startPushSender(db, expoToken);
+  const outbox = startOutbox(async (page) => {
     const alert = await ingest(db, page);
     if (alert) pushes.send(alert);
   });
-  const spinCache = join(dirname(config.outbox), "spin-candidates.json");
-  const spin = SPIN_RSS_URL
-    ? createSpinSync(db, SPIN_RSS_URL, spinCache)
-    : undefined;
-  const jobs = startEventJobs(db, spin?.catalog, OPENAI_API_KEY);
-  const stopSpin = spin?.start(Number(SPIN_GROUP_ID), jobs.wake);
-  const receiver =
-    SUBPAGER_NO_RADIO === "1" ? undefined : startReceiver(config, receive);
-  const stopMonitor = startReceptionMonitor(
-    db,
-    pushes,
-    receiverId,
-    receiver?.lastAudioAt,
-  );
+  const spin = url ? createSpinSync(db, url) : undefined;
+  const jobs = startEventJobs(db, openAiKey, spin?.catalog);
+  const stopSpin = spin?.start(group, jobs.wake);
+  const receiver = startReceiver(radio, receive);
+  const stopMonitor = startReceptionMonitor(db, pushes, receiver);
   let stopping = false;
 
   function receive(call: Page) {
@@ -65,7 +72,7 @@ async function main() {
       outbox.stop(),
       jobs.stop(),
       stopSpin?.(),
-      receiver?.stop(),
+      receiver.stop(),
       stopMonitor(),
     ]);
     for (const result of results)
