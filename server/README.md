@@ -39,7 +39,9 @@ Create `server/config.json`, readable only by the server's user. With `/usr/bin/
 { "receiverId": "postojna" }
 ```
 
-By default the receiver uses 173.250 MHz, device `0`, automatic gain and 0 PPM. It reads `./receiver-service-account.json` and queues pages in `./data/outbox`. On hosts with the USB recovery wrapper installed, `SUBPAGER_USB_RECOVERY=1` selects `./bin/rtl_fm-recover`. An explicit `radio.rtlFmPath` takes precedence.
+The radio defaults are `radio.frequencyHz` = `173250000`, `radio.device` = `"0"`, `radio.gain` = `"auto"` and `radio.ppm` = `0`. The receiver reads `./receiver-service-account.json` and queues pages in `./data/outbox` (`outbox`).
+
+On hosts with the USB recovery wrapper installed, `SUBPAGER_USB_RECOVERY=1` selects `./bin/rtl_fm-recover`. An explicit `radio.rtlFmPath` takes precedence.
 
 Override only the fields you need. For example, the Linux build above puts the decoder in `./bin`:
 
