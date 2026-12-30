@@ -16,16 +16,16 @@ const ALERT_TTL_MS = 5 * 60_000;
 
 const alerts = {
   offline: {
-    title: "Subpager receiver offline",
-    body: "No heartbeat for 5 minutes. Check power, internet and the receiver process.",
+    title: "Receiver offline",
+    body: "No heartbeat for 5 min.",
   },
   audio: {
-    title: "Subpager reception is down",
-    body: "No radio audio for at least 2 minutes. The receiver is retrying automatically. Check the USB receiver.",
+    title: "Radio audio down",
+    body: "No audio for 2 min.",
   },
   recovered: {
-    title: "Subpager reception restored",
-    body: "The receiver is online and radio audio has resumed.",
+    title: "Reception restored",
+    body: "Radio audio is back.",
   },
 };
 
@@ -101,9 +101,10 @@ export function startReceptionMonitor(
       const { title, body } = alerts[cause];
       pushes.send({
         kind: PushKind.DOWNTIME,
-        title: `${title}: ${id}`,
+        title: `${id} — ${title}`,
         body,
-        expiresAt: now + ALERT_TTL_MS,
+        // The Pi can sync its clock during the first Firestore transaction.
+        expiresAt: Date.now() + ALERT_TTL_MS,
       });
     }
   }
