@@ -33,27 +33,28 @@ If Linux's DVB driver owns the dongle, follow the [Nooelec Ubuntu guide](https:/
 
 ## Configuration
 
-Create `server/config.json`, readable only by the server's user:
+Create `server/config.json`, readable only by the server's user. With `/usr/bin/rtl_fm` and `/usr/local/bin/multimon-ng-1.6.1` installed, only the receiver ID is needed:
+
+```json
+{ "receiverId": "postojna" }
+```
+
+By default the receiver uses 173.250 MHz, device `0`, automatic gain and 0 PPM. It reads `./receiver-service-account.json` and queues pages in `./data/outbox`. On hosts with the USB recovery wrapper installed, `SUBPAGER_USB_RECOVERY=1` selects `./bin/rtl_fm-recover`. An explicit `radio.rtlFmPath` takes precedence.
+
+Override only the fields you need. For example, the Linux build above puts the decoder in `./bin`:
 
 ```json
 {
   "receiverId": "ljubljana",
   "radio": {
-    "frequencyHz": 173250000,
-    "device": "0",
-    "gain": "auto",
-    "ppm": 0,
-    "rtlFmPath": "rtl_fm",
     "multimonPath": "./bin/multimon-ng-1.6.1"
-  },
-  "outbox": "./data/outbox",
-  "firebase": { "serviceAccountPath": "./receiver-service-account.json" }
+  }
 }
 ```
 
 Set `SUBPAGER_CONFIG` to use another file. Paths are relative to that file, and executable names without a slash use PATH. Restart the server after any change.
 
-1. Download a service account JSON from Firebase project settings and store it outside Git with private file permissions. Set `firebase.serviceAccountPath`.
+1. Download a service account JSON from Firebase project settings and store it outside Git with private file permissions. Set `firebase.serviceAccountPath` if you use a different path.
 2. Enable anonymous Firebase Auth and deploy the Firestore rules and indexes from the repository root. Wait for the `receiverHealth` index to finish building before starting the receiver.
 3. Put `OPENAI_API_KEY` in the ignored `.env` file to extract locations and match SPIN incidents. Reception and alerts work without it.
 4. If enhanced Expo push security is enabled, also set `EXPO_ACCESS_TOKEN`.
@@ -100,7 +101,7 @@ SPIN-enabled receivers discover incidents through their configured feeds and sha
 
 Each receiver writes a heartbeat once a minute. Maintainers get an alert after two minutes without radio audio or five minutes offline, and another on recovery. Quiet pager traffic is normal, and a disconnected antenna that still produces audio samples cannot be detected. Another receiver must be online to report one that is offline, so with only one radio, run `bun run start:sync` on a separate always-on machine.
 
-To rename a receiver, stop it, set `receiverId` in its local `config.json`, then restart it. Verify the new heartbeat and remove the old `receiverHealth/{oldId}` document before it goes stale. The default ID is `main` if omitted. When retiring a receiver, stop it and remove its health document.
+To rename a receiver, stop it, set `receiverId` in its local `config.json`, then restart it. Verify the new heartbeat and remove the old `receiverHealth/{oldId}` document before it goes stale. Legacy full configs without an ID still use `main`. When retiring a receiver, stop it and remove its health document.
 
 ## Data and recovery
 
