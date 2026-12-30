@@ -10,28 +10,36 @@ import { createSpinSync } from "@/spin/sync";
 import { PageType, type Page } from "@/types/pager/page";
 
 async function main() {
+  const args = new Set(Bun.argv.slice(2));
+  const syncOnly = args.delete("--sync-only");
+  const checkConfig = args.delete("--check-config");
+  if (args.size) throw new Error(`Unknown argument: ${[...args].join(" ")}`);
+
   const { SPIN_RSS_URL, SPIN_GROUP_ID, OPENAI_API_KEY, EXPO_ACCESS_TOKEN } =
     process.env;
-  if (
-    SPIN_RSS_URL === undefined ||
-    (SPIN_RSS_URL !== "" && !URL.canParse(SPIN_RSS_URL))
-  )
-    throw new Error("Missing or invalid SPIN_RSS_URL");
+  const spinGroup = Number(SPIN_GROUP_ID);
   if (
     !SPIN_GROUP_ID ||
     !/^\d+$/.test(SPIN_GROUP_ID) ||
-    !Number.isSafeInteger(Number(SPIN_GROUP_ID))
+    !Number.isSafeInteger(spinGroup)
   )
     throw new Error("Missing or invalid SPIN_GROUP_ID");
+  if (SPIN_RSS_URL === "") {
+    if (spinGroup !== 0)
+      throw new Error("A live SPIN group requires SPIN_RSS_URL");
+  } else if (
+    !SPIN_RSS_URL ||
+    !/^https?:\/\//i.test(SPIN_RSS_URL) ||
+    !URL.canParse(SPIN_RSS_URL)
+  )
+    throw new Error("Missing or invalid SPIN_RSS_URL");
   if (OPENAI_API_KEY === undefined) throw new Error("Missing OPENAI_API_KEY");
   if (EXPO_ACCESS_TOKEN === undefined)
     throw new Error("Missing EXPO_ACCESS_TOKEN");
 
-  const radio = process.argv.includes("--sync-only")
-    ? undefined
-    : readRadioSettings();
+  const radio = syncOnly ? undefined : readRadioSettings();
   const db = openFirestore();
-  if (process.argv.includes("--check-config")) {
+  if (checkConfig) {
     await db.terminate();
     return;
   }
@@ -49,8 +57,8 @@ async function main() {
   const spin = SPIN_RSS_URL
     ? createSpinSync(db, SPIN_RSS_URL, "data/spin-candidates.json")
     : undefined;
-  const jobs = startEventJobs(db, spin?.catalog, OPENAI_API_KEY);
-  const stopSpin = spin?.start(Number(SPIN_GROUP_ID), jobs.wake);
+  const jobs = startEventJobs(db, OPENAI_API_KEY, spin?.catalog);
+  const stopSpin = spin?.start(spinGroup, jobs.wake);
   const receiver = radio && startReceiver(radio, receive);
   const stopMonitor = startReceptionMonitor(db, pushes, receiver);
   let stopping = false;

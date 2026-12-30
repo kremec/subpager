@@ -51,7 +51,7 @@ EXPO_ACCESS_TOKEN=
 - Keep existing keys. Leave `OPENAI_API_KEY` empty to skip location extraction and matching. Leave `EXPO_ACCESS_TOKEN` empty unless enhanced Expo push security is enabled.
 - Admin commands need only the Firebase service-account path. `start:sync` skips the first three radio settings. Keep the Firebase credentials and `.env` private and outside Git.
 
-Enable anonymous Firebase Auth and deploy the Firestore rules and indexes from the repository root. Wait for the `receiverHealth` index to finish building. Run `bun src/index.ts --check-config` to validate settings without opening the radio or starting workers.
+Enable anonymous Firebase Auth and deploy the Firestore rules and indexes from the repository root. Wait for the `receiverHealth` index to finish building. Run `bun src/index.ts --check-config` to validate settings without opening the radio or starting workers. For a sync-only host, use `bun src/index.ts --sync-only --check-config`.
 
 ## Commands
 
@@ -78,7 +78,9 @@ If the outbox was elsewhere, drain it before switching to `data/outbox`. With th
 
 For OpenRC, replace `$directory/config.json` in `required_files` with `$directory/.env` if not already listed. Keep the old file for rollback until the new service is healthy. The server no longer reads `config.json` or `SUBPAGER_CONFIG`.
 
-## Deploy to the TV box
+## Deploy to a radio receiver
+
+`server:deploy` requires an OpenRC host with radio settings. It does not deploy sync-only workers.
 
 Before upgrading to the shared catalog, deploy the [Firestore indexes](../firestore.indexes.json) and wait for the `receiverHealth` index to be ready. Stop all older receivers before starting the new version: older versions delete incidents when their last page is unlinked.
 

@@ -29,8 +29,8 @@ type ListedJob = EventJob & { id: string };
 
 export function startEventJobs(
   db: Firestore,
-  catalog: SpinCatalog = { reports: [], revision: "" },
   key: string,
+  catalog: SpinCatalog = { reports: [], revision: "" },
 ) {
   const report = createErrorReporter("Event processing");
   let apiPausedUntil = 0;
