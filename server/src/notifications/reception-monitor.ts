@@ -32,8 +32,7 @@ const alerts = {
 export function startReceptionMonitor(
   db: Firestore,
   pushes: PushSender,
-  receiverId: string,
-  lastAudioAt?: () => number,
+  receiver?: { receiverId: string; lastAudioAt: () => number },
 ) {
   const health = db.collection("receiverHealth");
   let at = 0;
@@ -44,19 +43,23 @@ export function startReceptionMonitor(
     at = now + 60_000;
     // The roster can arrive during the first check. After that, a sync-only
     // receiver has no heartbeat to write and nobody to alert without maintainers.
-    if (!firstCheck && !lastAudioAt && !pushes.hasMaintainers) return;
+    if (!firstCheck && !receiver && !pushes.hasMaintainers) return;
 
     const cutoff = Timestamp.fromMillis(now - OFFLINE_AFTER_MS);
     const notifications = await db.runTransaction(async (tx) => {
       const pending = new Map<string, keyof typeof alerts>();
       // Include this radio so the usual empty peer check costs no extra read.
       const stale = Filter.where("lastSeen", "<=", cutoff);
-      const query = lastAudioAt
-        ? Filter.or(stale, Filter.where("receiverId", "==", receiverId))
+      const query = receiver
+        ? Filter.or(
+            stale,
+            Filter.where("receiverId", "==", receiver.receiverId),
+          )
         : stale;
       const { docs } = await tx.get(health.where(query));
-      if (lastAudioAt) {
-        const audioAt = lastAudioAt();
+      if (receiver) {
+        const { receiverId } = receiver;
+        const audioAt = receiver.lastAudioAt();
         const ref = health.doc(receiverId);
         // Older heartbeats don't have a receiverId yet.
         const previous =
@@ -90,7 +93,7 @@ export function startReceptionMonitor(
 
       if (!pushes.hasMaintainers) return pending;
       for (const peer of docs) {
-        if (lastAudioAt && peer.id === receiverId) continue;
+        if (peer.id === receiver?.receiverId) continue;
         if (peer.get("notified") === "offline") continue;
         tx.update(peer.ref, { notified: "offline" });
         pending.set(peer.id, "offline");

@@ -33,23 +33,25 @@ If Linux's DVB driver owns the dongle, follow the [Nooelec Ubuntu guide](https:/
 
 ## Configuration
 
-Run commands from `server/`. Bun loads the private `.env` file there. Give each radio a unique `RECEIVER_ID` (1–63 lowercase letters, digits, hyphens or underscores, starting with a letter or digit). For example:
+Run from `server/`. Bun loads the private `.env` file there. Specify each setting explicitly. For example, on the Postojna receiver:
 
 ```dotenv
 RECEIVER_ID=postojna
+RTL_FM_PATH=/usr/bin/rtl_fm
+MULTIMON_PATH=/usr/local/bin/multimon-ng-1.6.1
+FIREBASE_SERVICE_ACCOUNT_PATH=./receiver-service-account.json
 SPIN_GROUP_ID=10020
 SPIN_RSS_URL=https://spin3.sos112.si/javno/ODApi/150
+OPENAI_API_KEY=
+EXPO_ACCESS_TOKEN=
 ```
 
-For Ljubljana, `RECEIVER_ID=ljubljana` uses the default feeds. The ID labels the receiver; it doesn't select feeds. Admin commands and `start:sync` don't need a receiver ID or radio tools.
+- Use a unique ID of 1–63 lowercase letters, digits, hyphens or underscores, starting with a letter or digit. Set `RTL_FM_PATH` to the tuner or its local wrapper. For the decoder build above, use `MULTIMON_PATH=./bin/multimon-ng-1.6.1`.
+- The ID does not select the feed. Ljubljana uses group `10015` and `https://spin3.sos112.si/javno/ODApi/184`. Use group `0` for hourly polling only. To disable SPIN, set `SPIN_GROUP_ID=0` and `SPIN_RSS_URL=`.
+- Keep existing keys. Leave `OPENAI_API_KEY` empty to skip location extraction and matching. Leave `EXPO_ACCESS_TOKEN` empty unless enhanced Expo push security is enabled.
+- Admin commands need only the Firebase service-account path. `start:sync` skips the first three radio settings. Keep the Firebase credentials and `.env` private and outside Git.
 
-- Save the Firebase service account as `receiver-service-account.json`, or set `FIREBASE_SERVICE_ACCOUNT_PATH`. Keep both the credentials and `.env` private and outside Git.
-- Use `RTL_FM_PATH` and `MULTIMON_PATH` to override `/usr/bin/rtl_fm` and `/usr/local/bin/multimon-ng-1.6.1`. For the local build above, set `MULTIMON_PATH=./bin/multimon-ng-1.6.1`. On hosts with the USB recovery wrapper, `SUBPAGER_USB_RECOVERY=1` selects `./bin/rtl_fm-recover` unless `RTL_FM_PATH` is set.
-- Set `OPENAI_API_KEY` for location extraction and SPIN matching. Set `EXPO_ACCESS_TOKEN` only if enhanced Expo push security is enabled.
-
-Enable anonymous Firebase Auth and deploy the Firestore rules and indexes from the repository root. Wait for the `receiverHealth` index to finish building. From `server/`, run `bun src/index.ts --check-config` to validate the ID, credentials file and executable paths without opening the radio or starting workers.
-
-SPIN defaults to the Ljubljana region. For another region, set both the live hub's `SPIN_GROUP_ID` and `SPIN_RSS_URL`; the national feed is `https://spin3.sos112.si/javno/ODApi/true`. `SPIN_GROUP_ID=0` polls hourly without live updates, and an empty `SPIN_RSS_URL` disables SPIN.
+Enable anonymous Firebase Auth and deploy the Firestore rules and indexes from the repository root. Wait for the `receiverHealth` index to finish building. Run `bun src/index.ts --check-config` to validate settings without opening the radio or starting workers.
 
 ## Commands
 
@@ -70,7 +72,9 @@ bun run event:delete EVENT_ID         # remove a page from every phone's history
 
 ## Moving from config.json
 
-Before upgrading, add the current receiver ID to the host's `.env` (use `main` if previously omitted). Copy any custom executable and credential paths into the variables above. Relative paths now start at `server/`. The radio uses device 0, 173.250 MHz, automatic gain and 0 PPM. If the old outbox was elsewhere, drain it before switching to `data/outbox`.
+Before upgrading, complete the host's `.env` above. Keep the old ID (`main` if omitted) unless intentionally renaming the receiver. Use `bun run start:sync` instead of setting `SUBPAGER_NO_RADIO`. If a local tuner wrapper needs its own environment variables, keep them. Paths are relative to `server/`. The radio uses device 0, 173.250 MHz, automatic gain and 0 PPM.
+
+If the outbox was elsewhere, drain it before switching to `data/outbox`. With the service stopped, move any adjacent `spin-candidates.json` into `data/` if its directory changed.
 
 For OpenRC, replace `$directory/config.json` in `required_files` with `$directory/.env` if not already listed. Keep the old file for rollback until the new service is healthy. The server no longer reads `config.json` or `SUBPAGER_CONFIG`.
 
@@ -81,17 +85,17 @@ Before upgrading to the shared catalog, deploy the [Firestore indexes](../firest
 From the repository root on your development machine:
 
 ```sh
-bun run server:deploy
+SUBPAGER_DEPLOY_HOST=subpager-server bun run server:deploy
 ssh subpager-server
 ```
 
 Deploy uploads the current working tree, installs production dependencies, checks the staged code against the host's environment, then replaces the code and restarts the OpenRC service. Reception pauses during the restart. A failed upload or install leaves the running server unchanged. The box keeps its `.env`, credentials, native tools and `data/`. Git pushes and app releases do not deploy the server.
 
-SSH defaults to the `subpager-server` entry in `~/setup/dotfiles/ssh_config`. Set `SUBPAGER_DEPLOY_HOST` to target another host with the same layout. Press `q` for the shell, then use `logs -f` for live output.
+Set `SUBPAGER_DEPLOY_HOST` on the deploying computer to an SSH alias for the target host. The example uses `~/setup/dotfiles/ssh_config`. Press `q` for the shell, then use `logs -f` for live output.
 
 ## Multiple receivers
 
-Every receiver connects directly to the same Firestore project; none is primary. Update all of them together, keep their clocks synchronized, and give each its own `RECEIVER_ID` and data directory. Alerts show that ID verbatim. Run only one process per outbox. Receivers without `OPENAI_API_KEY` leave matching to the others.
+Every receiver connects directly to the same Firestore project; none is primary. Update all of them together, keep their clocks synchronized, and give each its own `RECEIVER_ID` and data directory. Alerts show that ID verbatim. Run only one process per outbox. Receivers with an empty `OPENAI_API_KEY` leave matching to the others.
 
 SPIN-enabled receivers discover incidents through their configured feeds and share them in `spinEvents`, even before a page matches. Each refreshes all shared incidents hourly, so another region's receiver can pick up corrections during an outage. More regions mean more SPIN requests and potentially larger model inputs. Phones only read the copy on each linked page.
 

@@ -43,8 +43,8 @@ doas rc-service subpager start
 doas rc-service subpager status
 `;
 
-const host = process.env.SUBPAGER_DEPLOY_HOST ?? "subpager-server";
-if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(host))
+const host = process.env.SUBPAGER_DEPLOY_HOST;
+if (!host || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(host))
   throw new Error("SUBPAGER_DEPLOY_HOST must be an SSH host name or alias");
 console.log(`Deploying server to ${host}...`);
 const archive = await $`tar -czf - -C ${root} ${files}`.arrayBuffer();
