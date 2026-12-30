@@ -37,7 +37,7 @@ Create `server/config.json`, readable only by the server's user:
 
 ```json
 {
-  "receiverId": "main",
+  "receiverId": "ljubljana",
   "radio": {
     "frequencyHz": 173250000,
     "device": "0",
@@ -94,11 +94,13 @@ SSH defaults to the `subpager-server` entry in `~/setup/dotfiles/ssh_config`. Se
 
 ## Multiple receivers
 
-Every receiver connects directly to the same Firestore project; none is primary. Update all of them together, keep their clocks synchronized, and give each its own `receiverId`, radio settings and data directory. Run only one process per outbox. Receivers without `OPENAI_API_KEY` leave matching to the others.
+Every receiver connects directly to the same Firestore project; none is primary. Update all of them together, keep their clocks synchronized, and give each its own `receiverId`, radio settings and data directory. Use a unique location ID such as `ljubljana` or `postojna` for the alert title. Run only one process per outbox. Receivers without `OPENAI_API_KEY` leave matching to the others.
 
 SPIN-enabled receivers discover incidents through their configured feeds and share them in `spinEvents`, even before a page matches. Each refreshes all shared incidents hourly, so another region's receiver can pick up corrections during an outage. More regions mean more SPIN requests and potentially larger model inputs. Phones only read the copy on each linked page.
 
-Each receiver writes a heartbeat once a minute. Maintainers get an alert after two minutes without radio audio or five minutes offline, and another on recovery. Quiet pager traffic is normal, and a disconnected antenna that still produces audio samples cannot be detected. Another receiver must be online to report one that is offline, so with only one radio, run `bun run start:sync` on a separate always-on machine. When retiring or renaming a receiver, stop it and delete its old `receiverHealth` document.
+Each receiver writes a heartbeat once a minute. Maintainers get an alert after two minutes without radio audio or five minutes offline, and another on recovery. Quiet pager traffic is normal, and a disconnected antenna that still produces audio samples cannot be detected. Another receiver must be online to report one that is offline, so with only one radio, run `bun run start:sync` on a separate always-on machine.
+
+To rename a receiver, stop it, set `receiverId` in its local `config.json`, then restart it. Verify the new heartbeat and remove the old `receiverHealth/{oldId}` document before it goes stale. The default ID is `main` if omitted. When retiring a receiver, stop it and remove its health document.
 
 ## Data and recovery
 
