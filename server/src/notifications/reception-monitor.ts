@@ -21,7 +21,7 @@ const alerts = {
   },
   audio: {
     title: "Radio audio down",
-    body: "No audio for 2 min. Retrying.",
+    body: "No audio for 2 min.",
   },
   recovered: {
     title: "Reception restored",
