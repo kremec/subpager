@@ -67,7 +67,7 @@ bun run event:delete EVENT_ID         # remove a page from every phone's history
 
 - Device IDs are shown in the app's settings. Reinstalling or clearing app data can create a new ID. An offline phone keeps cached history until it reconnects and receives a revocation.
 - Set `maintainer: true` on a device's `users/{uid}` document in Firestore to send it receiver status alerts.
-- New receptions use the unit name and region from `ricUnits/{ric}` in Firestore. Mapping changes do not rewrite history.
+- In Firestore, each `ricUnits/{ric}` mapping needs a nonempty `unitName` and a `region`. Use an exact [ReCO name](../shared/event-filters.ts) such as `Ljubljana`, or `unknown`. Changes apply only to new receptions.
 - Never delete `pagerEvents` documents by hand. `event:delete` keeps a marker so that offline phones catch up and echoes stay hidden.
 
 ## Moving from config.json
