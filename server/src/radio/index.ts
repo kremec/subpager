@@ -4,11 +4,24 @@ import { createInterface } from "node:readline";
 import { pipeline } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 
-import type { Config } from "@/config";
 import { createErrorReporter, errorMessage, logInfo } from "@/log";
 import { PagerLowPass, SAMPLE_RATE } from "@/radio/audio";
 import { parseDecoderLine } from "@/radio/decoder";
 import type { Page } from "@/types/pager/page";
+
+const rtlFmPath =
+  process.env.RTL_FM_PATH ??
+  (process.env.SUBPAGER_USB_RECOVERY === "1"
+    ? "./bin/rtl_fm-recover"
+    : "/usr/bin/rtl_fm");
+const multimonPath =
+  process.env.MULTIMON_PATH ?? "/usr/local/bin/multimon-ng-1.6.1";
+
+export function checkRadioTools() {
+  for (const path of [rtlFmPath, multimonPath]) {
+    if (!Bun.which(path)) throw new Error(`Missing radio executable: ${path}`);
+  }
+}
 
 // What rtl_fm prints on every normal start.
 const startupLine =
@@ -24,13 +37,10 @@ async function terminate(child: ChildProcessWithoutNullStreams) {
   clearTimeout(timeout);
 }
 
-export function startReceiver(config: Config, onCall: (call: Page) => void) {
-  const { device, frequencyHz, ppm, gain, rtlFmPath, multimonPath } =
-    config.radio;
-  const gainArgs = gain === "auto" ? "" : ` -g ${gain}`;
-  const tuning = `-f ${frequencyHz} -M fm -s ${SAMPLE_RATE} -E dc -p ${ppm}${gainArgs} -`;
-  // A device name can contain spaces.
-  const rtlFmArgs = ["-d", device, ...tuning.split(" ")];
+export function startReceiver(onCall: (call: Page) => void) {
+  // rtl_fm uses automatic gain when -g is omitted.
+  const rtlFmArgs =
+    `-d 0 -f 173250000 -M fm -s ${SAMPLE_RATE} -E dc -p 0 -`.split(" ");
   const multimonArgs =
     "-q -c -a POCSAG1200 -t raw -f alpha -C SI --json -".split(" ");
 

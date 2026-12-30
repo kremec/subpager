@@ -20,14 +20,15 @@ umask 077
 cd "$HOME/subpager"
 target="$PWD"
 test -d app
-test -f server/config.json
-test -f server/receiver-service-account.json
+test -f server/.env
 stage=$(mktemp -d "$HOME/.subpager-deploy.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 tar -xzf - -C "$stage"
 cd "$stage"
 bun install --filter subpager-server --production --frozen-lockfile --ignore-scripts
 
+# Validate the staged version against the host's .env before interrupting reception.
+(cd "$target/server" && bun "$stage/server/src/index.ts" --check-config)
 doas rc-service subpager stop
 for path in server/src server/scripts server/node_modules node_modules app/patches shared; do
   rm -rf "$target/$path"

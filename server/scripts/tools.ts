@@ -1,5 +1,4 @@
 import { ricUnitSchema } from "@/types/pager/ric-unit";
-import { loadConfig } from "@/config";
 import { openFirestore } from "@/firestore";
 import { deleteEvent, syncRicUnits } from "@scripts/admin";
 import { unlinkSpinEvent } from "@/spin/publish";
@@ -12,7 +11,7 @@ async function readUnits(path: string) {
 }
 
 const [command, arg, label] = Bun.argv.slice(2);
-const db = openFirestore(await loadConfig());
+const db = openFirestore();
 switch (command) {
   case "member:approve":
   case "member:revoke": {

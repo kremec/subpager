@@ -33,33 +33,21 @@ If Linux's DVB driver owns the dongle, follow the [Nooelec Ubuntu guide](https:/
 
 ## Configuration
 
-Create `server/config.json`, readable only by the server's user. With `/usr/bin/rtl_fm` and `/usr/local/bin/multimon-ng-1.6.1` installed, only the receiver ID is needed:
+Run commands from `server/`. Bun loads the private `.env` file there. Give each radio a unique `RECEIVER_ID` (1–63 lowercase letters, digits, hyphens or underscores, starting with a letter or digit). For example:
 
-```json
-{ "receiverId": "postojna" }
+```dotenv
+RECEIVER_ID=postojna
+SPIN_GROUP_ID=10020
+SPIN_RSS_URL=https://spin3.sos112.si/javno/ODApi/150
 ```
 
-The radio defaults are `radio.frequencyHz` = `173250000`, `radio.device` = `"0"`, `radio.gain` = `"auto"` and `radio.ppm` = `0`. The receiver reads `./receiver-service-account.json` and queues pages in `./data/outbox` (`outbox`).
+For Ljubljana, `RECEIVER_ID=ljubljana` uses the default feeds. The ID labels the receiver; it doesn't select feeds. Admin commands and `start:sync` don't need a receiver ID or radio tools.
 
-On hosts with the USB recovery wrapper installed, `SUBPAGER_USB_RECOVERY=1` selects `./bin/rtl_fm-recover`. An explicit `radio.rtlFmPath` takes precedence.
+- Save the Firebase service account as `receiver-service-account.json`, or set `FIREBASE_SERVICE_ACCOUNT_PATH`. Keep both the credentials and `.env` private and outside Git.
+- Use `RTL_FM_PATH` and `MULTIMON_PATH` to override `/usr/bin/rtl_fm` and `/usr/local/bin/multimon-ng-1.6.1`. For the local build above, set `MULTIMON_PATH=./bin/multimon-ng-1.6.1`. On hosts with the USB recovery wrapper, `SUBPAGER_USB_RECOVERY=1` selects `./bin/rtl_fm-recover` unless `RTL_FM_PATH` is set.
+- Set `OPENAI_API_KEY` for location extraction and SPIN matching. Set `EXPO_ACCESS_TOKEN` only if enhanced Expo push security is enabled.
 
-Override only the fields you need. For example, the Linux build above puts the decoder in `./bin`:
-
-```json
-{
-  "receiverId": "ljubljana",
-  "radio": {
-    "multimonPath": "./bin/multimon-ng-1.6.1"
-  }
-}
-```
-
-Set `SUBPAGER_CONFIG` to use another file. Paths are relative to that file, and executable names without a slash use PATH. Restart the server after any change.
-
-1. Download a service account JSON from Firebase project settings and store it outside Git with private file permissions. Set `firebase.serviceAccountPath` if you use a different path.
-2. Enable anonymous Firebase Auth and deploy the Firestore rules and indexes from the repository root. Wait for the `receiverHealth` index to finish building before starting the receiver.
-3. Put `OPENAI_API_KEY` in the ignored `.env` file to extract locations and match SPIN incidents. Reception and alerts work without it.
-4. If enhanced Expo push security is enabled, also set `EXPO_ACCESS_TOKEN`.
+Enable anonymous Firebase Auth and deploy the Firestore rules and indexes from the repository root. Wait for the `receiverHealth` index to finish building. From `server/`, run `bun src/index.ts --check-config` to validate the ID, credentials file and executable paths without opening the radio or starting workers.
 
 SPIN defaults to the Ljubljana region. For another region, set both the live hub's `SPIN_GROUP_ID` and `SPIN_RSS_URL`; the national feed is `https://spin3.sos112.si/javno/ODApi/true`. `SPIN_GROUP_ID=0` polls hourly without live updates, and an empty `SPIN_RSS_URL` disables SPIN.
 
@@ -80,6 +68,12 @@ bun run event:delete EVENT_ID         # remove a page from every phone's history
 - Never delete `pagerEvents` documents by hand. `event:delete` keeps a marker so that offline phones catch up and echoes stay hidden.
 - RIC mappings are a complete JSON array: `[{ "ric": 90473, "unitName": "Unit name", "region": "Ljubljana" }]`. Omitted units are removed. Regions are [ReCO names](../shared/event-filters.ts), or `unknown`. If a sync fails, rerun it, and never run two at once.
 
+## Moving from config.json
+
+Before upgrading, add the current receiver ID to the host's `.env` (use `main` if previously omitted). Copy any custom executable and credential paths into the variables above. Relative paths now start at `server/`. The radio uses device 0, 173.250 MHz, automatic gain and 0 PPM. If the old outbox was elsewhere, drain it before switching to `data/outbox`.
+
+For OpenRC, replace `$directory/config.json` in `required_files` with `$directory/.env` if not already listed. Keep the old file for rollback until the new service is healthy. The server no longer reads `config.json` or `SUBPAGER_CONFIG`.
+
 ## Deploy to the TV box
 
 Before upgrading to the shared catalog, deploy the [Firestore indexes](../firestore.indexes.json) and wait for the `receiverHealth` index to be ready. Stop all older receivers before starting the new version: older versions delete incidents when their last page is unlinked.
@@ -91,19 +85,19 @@ bun run server:deploy
 ssh subpager-server
 ```
 
-Deploy uploads the current working tree, installs production dependencies, then replaces the code and restarts the OpenRC service. Reception pauses during the restart. A failed upload or install leaves the running server unchanged. The box keeps its `.env`, `config.json`, credentials, native tools and `data/`. Git pushes and app releases do not deploy the server.
+Deploy uploads the current working tree, installs production dependencies, checks the staged code against the host's environment, then replaces the code and restarts the OpenRC service. Reception pauses during the restart. A failed upload or install leaves the running server unchanged. The box keeps its `.env`, credentials, native tools and `data/`. Git pushes and app releases do not deploy the server.
 
 SSH defaults to the `subpager-server` entry in `~/setup/dotfiles/ssh_config`. Set `SUBPAGER_DEPLOY_HOST` to target another host with the same layout. Press `q` for the shell, then use `logs -f` for live output.
 
 ## Multiple receivers
 
-Every receiver connects directly to the same Firestore project; none is primary. Update all of them together, keep their clocks synchronized, and give each its own `receiverId`, radio settings and data directory. Use a unique location ID such as `ljubljana` or `postojna` for the alert title. Run only one process per outbox. Receivers without `OPENAI_API_KEY` leave matching to the others.
+Every receiver connects directly to the same Firestore project; none is primary. Update all of them together, keep their clocks synchronized, and give each its own `RECEIVER_ID` and data directory. Alerts show that ID verbatim. Run only one process per outbox. Receivers without `OPENAI_API_KEY` leave matching to the others.
 
 SPIN-enabled receivers discover incidents through their configured feeds and share them in `spinEvents`, even before a page matches. Each refreshes all shared incidents hourly, so another region's receiver can pick up corrections during an outage. More regions mean more SPIN requests and potentially larger model inputs. Phones only read the copy on each linked page.
 
 Each receiver writes a heartbeat once a minute. Maintainers get an alert after two minutes without radio audio or five minutes offline, and another on recovery. Quiet pager traffic is normal, and a disconnected antenna that still produces audio samples cannot be detected. Another receiver must be online to report one that is offline, so with only one radio, run `bun run start:sync` on a separate always-on machine.
 
-To rename a receiver, stop it, set `receiverId` in its local `config.json`, then restart it. Verify the new heartbeat and remove the old `receiverHealth/{oldId}` document before it goes stale. Legacy full configs without an ID still use `main`. When retiring a receiver, stop it and remove its health document.
+To rename a receiver, stop it, change `RECEIVER_ID` in its `.env`, then restart it. Verify the new heartbeat and remove the old `receiverHealth/{oldId}` document before it goes stale. When retiring a receiver, stop it and remove its health document.
 
 ## Data and recovery
 

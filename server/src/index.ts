@@ -1,6 +1,3 @@
-import { dirname, join } from "node:path";
-
-import { loadConfig } from "@/config";
 import { openFirestore } from "@/firestore";
 import { ingest } from "@/firestore/events";
 import { errorMessage, logError, logInfo } from "@/log";
@@ -8,35 +5,41 @@ import { startPushSender } from "@/notifications/push-sender";
 import { startReceptionMonitor } from "@/notifications/reception-monitor";
 import { startEventJobs } from "@/pager/event-jobs";
 import { startOutbox } from "@/pager/outbox";
-import { startReceiver } from "@/radio";
+import { checkRadioTools, startReceiver } from "@/radio";
 import { createSpinSync } from "@/spin/sync";
 import { PageType, type Page } from "@/types/pager/page";
 
 async function main() {
-  const config = await loadConfig();
-  const { receiverId } = config;
   const {
     SPIN_RSS_URL = "https://spin3.sos112.si/javno/ODApi/184",
     SPIN_GROUP_ID = "10015",
     OPENAI_API_KEY,
     SUBPAGER_NO_RADIO,
   } = process.env;
-  const db = openFirestore(config);
+  const syncOnly = SUBPAGER_NO_RADIO === "1";
+  const receiverId = process.env.RECEIVER_ID ?? (syncOnly ? "sync" : undefined);
+  if (!receiverId || !/^[a-z0-9][a-z0-9_-]{0,62}$/.test(receiverId))
+    throw new Error("Missing or invalid RECEIVER_ID");
+
+  const db = openFirestore();
+  if (process.argv[2] === "--check-config") {
+    if (!syncOnly) checkRadioTools();
+    await db.terminate();
+    return;
+  }
   logInfo(`Starting Subpager receiver ${receiverId}`);
 
   const pushes = startPushSender(db);
-  const outbox = startOutbox(config.outbox, async (page) => {
+  const outbox = startOutbox("data/outbox", async (page) => {
     const alert = await ingest(db, page);
     if (alert) pushes.send(alert);
   });
-  const spinCache = join(dirname(config.outbox), "spin-candidates.json");
   const spin = SPIN_RSS_URL
-    ? createSpinSync(db, SPIN_RSS_URL, spinCache)
+    ? createSpinSync(db, SPIN_RSS_URL, "data/spin-candidates.json")
     : undefined;
   const jobs = startEventJobs(db, spin?.catalog, OPENAI_API_KEY);
   const stopSpin = spin?.start(Number(SPIN_GROUP_ID), jobs.wake);
-  const receiver =
-    SUBPAGER_NO_RADIO === "1" ? undefined : startReceiver(config, receive);
+  const receiver = syncOnly ? undefined : startReceiver(receive);
   const stopMonitor = startReceptionMonitor(
     db,
     pushes,
