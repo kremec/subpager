@@ -99,10 +99,9 @@ export function startReceptionMonitor(
     });
     for (const [id, cause] of notifications) {
       const { title, body } = alerts[cause];
-      const name = id.charAt(0).toUpperCase() + id.slice(1);
       pushes.send({
         kind: PushKind.DOWNTIME,
-        title: `${name} — ${title}`,
+        title: `${id} — ${title}`,
         body,
         // The Pi can sync its clock during the first Firestore transaction.
         expiresAt: Date.now() + ALERT_TTL_MS,
