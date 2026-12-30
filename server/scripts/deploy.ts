@@ -43,9 +43,10 @@ doas rc-service subpager start
 doas rc-service subpager status
 `;
 
-const host = process.env.SUBPAGER_DEPLOY_HOST;
-if (!host || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(host))
-  throw new Error("SUBPAGER_DEPLOY_HOST must be an SSH host name or alias");
+const [host, ...extra] = Bun.argv.slice(2);
+if (!host || extra.length || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(host))
+  throw new Error("Usage: bun run server:deploy HOST");
+await $`bun run check`.cwd(resolve(root, "server"));
 console.log(`Deploying server to ${host}...`);
 const archive = await $`tar -czf - -C ${root} ${files}`.arrayBuffer();
 await $`ssh -T -o BatchMode=yes -o ConnectTimeout=10 ${host} ${deploy} < ${archive}`;

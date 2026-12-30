@@ -17,6 +17,7 @@ import {
   type CatalogEntry,
 } from "@/types/spin/catalog";
 
+const cachePath = "data/spin-candidates.json";
 const pollInterval = 3_600_000;
 const retryDelay = 300_000;
 const briefRetries = 2;
@@ -33,7 +34,7 @@ function hash(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
-export function createSpinSync(db: Firestore, url: string, cachePath: string) {
+export function createSpinSync(db: Firestore, url: string) {
   const catalog = { reports: [] as CatalogEntry[], revision: "" };
   // Keep only unread IDs and unpublished observations on disk.
   const unsent = new Map<string, CachedReport>();

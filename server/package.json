@@ -6,7 +6,7 @@
   "scripts": {
     "start": "bun src/index.ts",
     "start:sync": "bun src/index.ts --sync-only",
-    "deploy": "bun run check && bun scripts/deploy.ts",
+    "deploy": "bun scripts/deploy.ts",
     "member:approve": "bun scripts/tools.ts member:approve",
     "member:revoke": "bun scripts/tools.ts member:revoke",
     "member:list": "bun scripts/tools.ts member:list",

@@ -33,12 +33,12 @@ If Linux's DVB driver owns the dongle, follow the [Nooelec Ubuntu guide](https:/
 
 ## Configuration
 
-Run from `server/`. Bun loads the private `.env` file there. Specify each setting explicitly. For example, on the Postojna receiver:
+Run from `server/`. Bun loads the private `.env` there and resolves relative paths from that directory. Example for the Postojna region with the decoder built above:
 
 ```dotenv
 RECEIVER_ID=postojna
 RTL_FM_PATH=/usr/bin/rtl_fm
-MULTIMON_PATH=/usr/local/bin/multimon-ng-1.6.1
+MULTIMON_PATH=./bin/multimon-ng-1.6.1
 FIREBASE_SERVICE_ACCOUNT_PATH=./receiver-service-account.json
 SPIN_GROUP_ID=10020
 SPIN_RSS_URL=https://spin3.sos112.si/javno/ODApi/150
@@ -46,12 +46,14 @@ OPENAI_API_KEY=
 EXPO_ACCESS_TOKEN=
 ```
 
-- Use a unique ID of 1–63 lowercase letters, digits, hyphens or underscores, starting with a letter or digit. Set `RTL_FM_PATH` to the tuner or its local wrapper. For the decoder build above, use `MULTIMON_PATH=./bin/multimon-ng-1.6.1`.
-- The ID does not select the feed. Ljubljana uses group `10015` and `https://spin3.sos112.si/javno/ODApi/184`. Use group `0` for hourly polling only. To disable SPIN, set `SPIN_GROUP_ID=0` and `SPIN_RSS_URL=`.
-- Keep existing keys. Leave `OPENAI_API_KEY` empty to skip location extraction and matching. Leave `EXPO_ACCESS_TOKEN` empty unless enhanced Expo push security is enabled.
-- Admin commands need only the Firebase service-account path. `start:sync` skips the first three radio settings. Keep the Firebase credentials and `.env` private and outside Git.
+All eight settings are required on a radio receiver. Keep `.env` and the Firebase credential file out of Git.
 
-Enable anonymous Firebase Auth and deploy the Firestore rules and indexes from the repository root. Wait for the `receiverHealth` index to finish building. Run `bun src/index.ts --check-config` to validate settings without opening the radio or starting workers. For a sync-only host, use `bun src/index.ts --sync-only --check-config`.
+- Use a unique ID of 1–63 lowercase letters, digits, hyphens or underscores, starting with a letter or digit. Set `RTL_FM_PATH` to the tuner or its local wrapper.
+- Set the SPIN feed independently of the ID. Ljubljana uses group `10015` and `https://spin3.sos112.si/javno/ODApi/184`. Group `0` polls hourly without live updates. To disable SPIN entirely, use group `0` and an empty URL.
+- Leave `OPENAI_API_KEY` empty to skip location extraction and matching. Leave `EXPO_ACCESS_TOKEN` empty unless enhanced Expo push security is enabled.
+- Admin commands need only `FIREBASE_SERVICE_ACCOUNT_PATH`. Sync-only workers can omit `RECEIVER_ID`, `RTL_FM_PATH` and `MULTIMON_PATH`.
+
+Enable anonymous Firebase Auth and deploy the Firestore rules and indexes from the repository root. Wait for the `receiverHealth` index to finish building. Check settings without starting workers or opening the radio with `bun src/index.ts --check-config`. Add `--sync-only` for a sync-only worker.
 
 ## Commands
 
@@ -72,7 +74,7 @@ bun run event:delete EVENT_ID         # remove a page from every phone's history
 
 ## Moving from config.json
 
-Before upgrading, complete the host's `.env` above. Keep the old ID (`main` if omitted) unless intentionally renaming the receiver. Use `bun run start:sync` instead of setting `SUBPAGER_NO_RADIO`. If a local tuner wrapper needs its own environment variables, keep them. Paths are relative to `server/`. The radio uses device 0, 173.250 MHz, automatic gain and 0 PPM.
+Complete the host's `.env` above, preserving its keys and executable paths. Keep the old ID (`main` if omitted) unless intentionally renaming the receiver. Use `bun run start:sync` instead of setting `SUBPAGER_NO_RADIO`. If a local tuner wrapper needs its own environment variables, keep them. The radio uses device 0, 173.250 MHz, automatic gain and 0 PPM.
 
 If the outbox was elsewhere, drain it before switching to `data/outbox`. With the service stopped, move any adjacent `spin-candidates.json` into `data/` if its directory changed.
 
@@ -84,16 +86,16 @@ For OpenRC, replace `$directory/config.json` in `required_files` with `$director
 
 Before upgrading to the shared catalog, deploy the [Firestore indexes](../firestore.indexes.json) and wait for the `receiverHealth` index to be ready. Stop all older receivers before starting the new version: older versions delete incidents when their last page is unlinked.
 
-From the repository root on your development machine:
+From the repository root, pass the target SSH alias explicitly:
 
 ```sh
-SUBPAGER_DEPLOY_HOST=subpager-server bun run server:deploy
+bun run server:deploy subpager-server
 ssh subpager-server
 ```
 
-Deploy uploads the current working tree, installs production dependencies, checks the staged code against the host's environment, then replaces the code and restarts the OpenRC service. Reception pauses during the restart. A failed upload or install leaves the running server unchanged. The box keeps its `.env`, credentials, native tools and `data/`. Git pushes and app releases do not deploy the server.
+Deploy checks the code, uploads the working tree, installs dependencies and validates the staged server against the host's `.env`. If any of those steps fails, the running receiver stays online. Reception pauses while the script replaces the code and restarts the service. The host keeps its `.env`, credentials, native tools and `data/`. Git pushes and app releases do not deploy the server.
 
-Set `SUBPAGER_DEPLOY_HOST` on the deploying computer to an SSH alias for the target host. The example uses `~/setup/dotfiles/ssh_config`. Press `q` for the shell, then use `logs -f` for live output.
+The example uses `~/setup/dotfiles/ssh_config`. Press `q` for the shell, then use `logs -f` for live output.
 
 ## Multiple receivers
 

@@ -22,7 +22,7 @@ Bun workspaces share one lockfile. Dependencies use a hoisted install so native 
 ```sh
 bun run start         # Expo development server
 bun run server:start  # radio receiver and background workers
-SUBPAGER_DEPLOY_HOST=subpager-server bun run server:deploy
+bun run server:deploy subpager-server
 ```
 
 Use one receiver process per local outbox. See [multiple receivers](server/README.md#multiple-receivers) for regional hosts. Server commands run from `server/`, so its ignored `.env`, `bin/` and `data/` remain local to that directory. See the workspace READMEs for configuration and hardware commands.

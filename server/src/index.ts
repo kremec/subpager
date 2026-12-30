@@ -9,56 +9,50 @@ import { readRadioSettings, startReceiver } from "@/radio";
 import { createSpinSync } from "@/spin/sync";
 import { PageType, type Page } from "@/types/pager/page";
 
+function readSpinSettings() {
+  const { SPIN_GROUP_ID: id, SPIN_RSS_URL: url } = process.env;
+  const group = Number(id);
+  if (!id || !/^\d+$/.test(id) || !Number.isSafeInteger(group))
+    throw new Error("Missing or invalid SPIN_GROUP_ID");
+  if (group === 0 && url === "") return { url, group };
+  if (!url || !/^https?:\/\/[^/\\\s]\S*$/i.test(url) || !URL.canParse(url))
+    throw new Error("Missing or invalid SPIN_RSS_URL");
+  return { url, group };
+}
+
+function readToken(name: string) {
+  const token = process.env[name];
+  if (token === undefined || /\s/.test(token))
+    throw new Error(`Missing or invalid ${name}`);
+  return token;
+}
+
 async function main() {
   const args = new Set(Bun.argv.slice(2));
   const syncOnly = args.delete("--sync-only");
   const checkConfig = args.delete("--check-config");
   if (args.size) throw new Error(`Unknown argument: ${[...args].join(" ")}`);
 
-  const { SPIN_RSS_URL, SPIN_GROUP_ID, OPENAI_API_KEY, EXPO_ACCESS_TOKEN } =
-    process.env;
-  const spinGroup = Number(SPIN_GROUP_ID);
-  if (
-    !SPIN_GROUP_ID ||
-    !/^\d+$/.test(SPIN_GROUP_ID) ||
-    !Number.isSafeInteger(spinGroup)
-  )
-    throw new Error("Missing or invalid SPIN_GROUP_ID");
-  if (SPIN_RSS_URL === "") {
-    if (spinGroup !== 0)
-      throw new Error("A live SPIN group requires SPIN_RSS_URL");
-  } else if (
-    !SPIN_RSS_URL ||
-    !/^https?:\/\//i.test(SPIN_RSS_URL) ||
-    !URL.canParse(SPIN_RSS_URL)
-  )
-    throw new Error("Missing or invalid SPIN_RSS_URL");
-  if (OPENAI_API_KEY === undefined) throw new Error("Missing OPENAI_API_KEY");
-  if (EXPO_ACCESS_TOKEN === undefined)
-    throw new Error("Missing EXPO_ACCESS_TOKEN");
-
+  const { url, group } = readSpinSettings();
+  const openAiKey = readToken("OPENAI_API_KEY");
+  const expoToken = readToken("EXPO_ACCESS_TOKEN");
   const radio = syncOnly ? undefined : readRadioSettings();
   const db = openFirestore();
-  if (checkConfig) {
-    await db.terminate();
-    return;
-  }
+  if (checkConfig) return db.terminate();
   logInfo(
     radio
       ? `Starting Subpager receiver ${radio.receiverId}`
       : "Starting Subpager sync",
   );
 
-  const pushes = startPushSender(db);
-  const outbox = startOutbox("data/outbox", async (page) => {
+  const pushes = startPushSender(db, expoToken);
+  const outbox = startOutbox(async (page) => {
     const alert = await ingest(db, page);
     if (alert) pushes.send(alert);
   });
-  const spin = SPIN_RSS_URL
-    ? createSpinSync(db, SPIN_RSS_URL, "data/spin-candidates.json")
-    : undefined;
-  const jobs = startEventJobs(db, OPENAI_API_KEY, spin?.catalog);
-  const stopSpin = spin?.start(spinGroup, jobs.wake);
+  const spin = url ? createSpinSync(db, url) : undefined;
+  const jobs = startEventJobs(db, openAiKey, spin?.catalog);
+  const stopSpin = spin?.start(group, jobs.wake);
   const receiver = radio && startReceiver(radio, receive);
   const stopMonitor = startReceptionMonitor(db, pushes, receiver);
   let stopping = false;
