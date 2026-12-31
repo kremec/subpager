@@ -3,6 +3,7 @@ import { FieldValue, type Firestore } from "firebase-admin/firestore";
 import {
   notificationDeadline,
   pagerNotification,
+  sessionDeadline,
   SessionPosition,
   sessionPosition,
 } from "@/notifications/pager-notification";
@@ -56,7 +57,7 @@ export function ingest(db: Firestore, page: Reception) {
     const metadataRefs = expired || closed ? [jobRef] : [jobRef, sessionRef];
     const [job, session] = event
       ? await tx.getAll(...metadataRefs, {
-          fieldMask: ["state", "expiresAt", "start", "id"],
+          fieldMask: ["state", "expiresAt", "initialDispatch", "start", "id"],
         })
       : [];
 
@@ -85,9 +86,20 @@ export function ingest(db: Firestore, page: Reception) {
       });
     }
 
-    const expiresAt = matchingDeadline(receivedTime);
+    const latest = Date.parse(receptions.at(-1)!.time);
+    const expiresAt = matchingDeadline(latest);
     const locating = job?.get("state") === EventJobState.LOCATION;
-    if (content && position === SessionPosition.NEW && !locating) {
+    // An offline receiver can reveal an earlier session without moving the
+    // latest dispatch. Keep extraction, but discard a stale narrow review.
+    const repeated = latest > sessionDeadline(Date.parse(receptions[0]!.time));
+    if (locating && repeated) {
+      tx.update(jobRef, { expiresAt, initialDispatch: false });
+    } else if (
+      content &&
+      !locating &&
+      (position === SessionPosition.NEW ||
+        (repeated && job?.get("initialDispatch")))
+    ) {
       const state = event ? EventJobState.WAITING : EventJobState.LOCATION;
       tx.set(jobRef, newEventJob(expiresAt, event?.spinEvent?.id, state));
     } else if (job?.exists && expiresAt > job.get("expiresAt")) {

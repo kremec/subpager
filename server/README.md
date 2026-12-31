@@ -33,24 +33,20 @@ If Linux's DVB driver owns the dongle, follow the [Nooelec Ubuntu guide](https:/
 
 ## Configuration
 
-Run from `server/`. Bun loads the private `.env` there and resolves relative paths from that directory. Example for the Postojna region with the decoder built above:
+Run from `server/`. Bun loads the private `.env` there and resolves relative paths from that directory. Example for the Postojna receiver with the decoder built above:
 
 ```dotenv
 RECEIVER_ID=postojna
 RTL_FM_PATH=/usr/bin/rtl_fm
 MULTIMON_PATH=./bin/multimon-ng-1.6.1
 FIREBASE_SERVICE_ACCOUNT_PATH=./receiver-service-account.json
-SPIN_GROUP_ID=10020
-SPIN_RSS_URL=https://spin3.sos112.si/javno/ODApi/150
 OPENAI_API_KEY=
-EXPO_ACCESS_TOKEN=
 ```
 
-All eight settings are required on a radio receiver. Keep `.env` and the Firebase credential file out of Git.
+All settings above are required on a radio receiver. Keep `.env` and the Firebase credential file out of Git.
 
 - Use a unique ID of 1–63 lowercase letters, digits, hyphens or underscores, starting with a letter or digit. Set `RTL_FM_PATH` to the tuner or its local wrapper.
-- Set the SPIN feed independently of the ID. Ljubljana uses group `10015` and `https://spin3.sos112.si/javno/ODApi/184`. Group `0` polls hourly without live updates. To disable SPIN entirely, use group `0` and an empty URL.
-- Leave `OPENAI_API_KEY` empty to skip location extraction and matching. Leave `EXPO_ACCESS_TOKEN` empty unless enhanced Expo push security is enabled.
+- Leave `OPENAI_API_KEY` empty to skip location extraction and matching. Add `EXPO_ACCESS_TOKEN` only if enhanced Expo push security is enabled.
 - Admin commands need only `FIREBASE_SERVICE_ACCOUNT_PATH`.
 
 Enable anonymous Firebase Auth and deploy the Firestore rules and indexes from the repository root. Wait for the `receiverHealth` index to finish building. Check settings without starting workers or opening the radio with `bun src/index.ts --check-config`.
@@ -70,19 +66,9 @@ bun run event:delete EVENT_ID         # remove a page from every phone's history
 - In Firestore, each `ricUnits/{ric}` mapping needs a nonempty `unitName` and a `region`. Use an exact [ReCO name](../shared/event-filters.ts) such as `Ljubljana`, or `unknown`. Changes apply only to new receptions.
 - Never delete `pagerEvents` documents by hand. `event:delete` keeps a marker so that offline phones catch up and echoes stay hidden.
 
-## Moving from config.json
-
-Complete the host's `.env` above, preserving its keys and executable paths. Keep the old ID (`main` if omitted) unless intentionally renaming the receiver. If a local tuner wrapper needs its own environment variables, keep them. The radio uses device 0, 173.250 MHz, automatic gain and 0 PPM.
-
-If the outbox was elsewhere, drain it before switching to `data/outbox`. With the service stopped, move any adjacent `spin-candidates.json` into `data/` if its directory changed.
-
-For OpenRC, replace `$directory/config.json` in `required_files` with `$directory/.env` if not already listed. Keep the old file for rollback until the new service is healthy. The server no longer reads `config.json` or `SUBPAGER_CONFIG`.
-
 ## Deploy to a radio receiver
 
 `server:deploy` requires an OpenRC host with radio settings.
-
-Before upgrading to the shared catalog, deploy the [Firestore indexes](../firestore.indexes.json) and wait for the `receiverHealth` index to be ready. Stop all older receivers before starting the new version: older versions delete incidents when their last page is unlinked.
 
 From the repository root, pass the target SSH alias explicitly:
 
@@ -99,7 +85,7 @@ The example uses `~/setup/dotfiles/ssh_config`. Press `q` for the shell, then us
 
 Every receiver connects directly to the same Firestore project; none is primary. Update all of them together, keep their clocks synchronized, and give each its own `RECEIVER_ID` and data directory. Alerts show that ID verbatim. Run only one process per outbox. Receivers with an empty `OPENAI_API_KEY` leave matching to the others.
 
-SPIN-enabled receivers discover incidents through their configured feeds and share them in `spinEvents`, even before a page matches. Each refreshes all shared incidents hourly, so another region's receiver can pick up corrections during an outage. More regions mean more SPIN requests and potentially larger model inputs. Phones only read the copy on each linked page.
+Each receiver polls the [nationwide SPIN feed](https://spin3.sos112.si/javno/ODApi/true) every minute, fetches details for new and changed entries and shares them in `spinEvents`. One receiver claims the hourly refresh of known reports and expiry cleanup via `spinSync/catalog`. This catches corrections that the feed omits, including changes to coordinates. If that receiver goes offline, any receiver can take the next hour. Phones only read the copy on each linked page.
 
 Each receiver writes a heartbeat once a minute. Maintainers get an alert after two minutes without radio audio or five minutes offline, and another on recovery. Quiet pager traffic is normal, and a disconnected antenna that still produces audio samples cannot be detected. At least one other receiver must be online to report an offline receiver.
 
@@ -116,7 +102,7 @@ To rename a receiver, stop it, change `RECEIVER_ID` in its `.env`, then restart 
 1. **Grouping.** Matching pages share one event per Ljubljana calendar day. Long texts tolerate a few decoding errors, but numbers must match. The same RIC within 60 seconds is an echo.
 2. **Alerts.** Units paged within three minutes of the first share one notification. A later paging alerts again.
 3. **Location.** A model copies the destination from the text. GURS house numbers ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) verify numbered addresses.
-4. **SPIN.** A model compares the page with public incidents within 30 minutes, or earlier written reports for follow-ups. With a verified address, the incident must be within 300 metres, or 2 km once it has a written report. Links without a written report are reviewed again when SPIN changes, for up to three days. Rejected links are never reused.
+4. **SPIN.** Clear first dispatches use public incidents within 30 minutes in either direction, nationwide. Location extraction also flags possible follow-ups and uncertain cases for comparison with earlier written reports. An existing link is always considered for review. With a verified address, the incident must be within 300 metres, or 2 km once it has a written report. Links without a written report are reviewed again when SPIN changes, for up to three days. Rejected links are never reused.
 
 `function` is the transmitted two-bit value, 0–3. It is not a known priority or unit label.
 

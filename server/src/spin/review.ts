@@ -49,7 +49,7 @@ function* candidateReports(
     if (
       event.id === reviewEventId ||
       withinWindow(eventAt, dispatch) ||
-      (event.description && eventAt <= dispatch)
+      (!job.initialDispatch && event.description && eventAt <= dispatch)
     )
       yield entry;
   }

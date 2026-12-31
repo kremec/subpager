@@ -9,19 +9,8 @@ import { readRadioSettings, startReceiver } from "@/radio";
 import { createSpinSync } from "@/spin/sync";
 import { PageType, type Page } from "@/types/pager/page";
 
-function readSpinSettings() {
-  const { SPIN_GROUP_ID: id, SPIN_RSS_URL: url } = process.env;
-  const group = Number(id);
-  if (!id || !/^\d+$/.test(id) || !Number.isSafeInteger(group))
-    throw new Error("Missing or invalid SPIN_GROUP_ID");
-  if (group === 0 && url === "") return { url, group };
-  if (!url || !/^https?:\/\/[^/\\\s]\S*$/i.test(url) || !URL.canParse(url))
-    throw new Error("Missing or invalid SPIN_RSS_URL");
-  return { url, group };
-}
-
-function readToken(name: string) {
-  const token = process.env[name];
+function readToken(name: string, fallback?: string) {
+  const token = process.env[name] ?? fallback;
   if (token === undefined || /\s/.test(token))
     throw new Error(`Missing or invalid ${name}`);
   return token;
@@ -32,9 +21,8 @@ async function main() {
   if (extra.length || (arg !== undefined && arg !== "--check-config"))
     throw new Error("Usage: bun src/index.ts [--check-config]");
 
-  const { url, group } = readSpinSettings();
   const openAiKey = readToken("OPENAI_API_KEY");
-  const expoToken = readToken("EXPO_ACCESS_TOKEN");
+  const expoToken = readToken("EXPO_ACCESS_TOKEN", "");
   const radio = readRadioSettings();
   const db = openFirestore();
   if (arg === "--check-config") return db.terminate();
@@ -45,9 +33,9 @@ async function main() {
     const alert = await ingest(db, page);
     if (alert) pushes.send(alert);
   });
-  const spin = url ? createSpinSync(db, url) : undefined;
-  const jobs = startEventJobs(db, openAiKey, spin?.catalog);
-  const stopSpin = spin?.start(group, jobs.wake);
+  const spin = createSpinSync(db);
+  const jobs = startEventJobs(db, openAiKey, spin.catalog);
+  const stopSpin = spin.start(jobs.wake);
   const receiver = startReceiver(radio, receive);
   const stopMonitor = startReceptionMonitor(db, pushes, receiver);
   let stopping = false;
@@ -71,7 +59,7 @@ async function main() {
     const results = await Promise.allSettled([
       outbox.stop(),
       jobs.stop(),
-      stopSpin?.(),
+      stopSpin(),
       receiver.stop(),
       stopMonitor(),
     ]);

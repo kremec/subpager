@@ -9,7 +9,7 @@ import { regionOf } from "@shared/event-filters";
 const sessionWindowMs = 3 * 60_000;
 const notificationTtlMs = 5 * 60_000;
 
-function sessionDeadline(start: number) {
+export function sessionDeadline(start: number) {
   return start + sessionWindowMs;
 }
 

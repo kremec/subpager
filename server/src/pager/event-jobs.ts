@@ -30,7 +30,7 @@ type ListedJob = EventJob & { id: string };
 export function startEventJobs(
   db: Firestore,
   key: string,
-  catalog: SpinCatalog = { reports: [], revision: "" },
+  catalog: SpinCatalog,
 ) {
   const report = createErrorReporter("Event processing");
   let apiPausedUntil = 0;
@@ -164,7 +164,7 @@ export function startEventJobs(
     const ref = db.collection("eventJobs").doc(job.id);
     await db.runTransaction(async (tx) => {
       const [current] = await tx.getAll(ref, {
-        fieldMask: ["claimId", "expiresAt"],
+        fieldMask: ["claimId", "expiresAt", "initialDispatch"],
       });
       // Another receiver, a manual edit or a deletion can invalidate the claim.
       if (current!.get("claimId") !== job.claimId) return;
@@ -178,8 +178,17 @@ export function startEventJobs(
       let next: EventJob | undefined;
       if ("location" in result) {
         const updatedAt = FieldValue.serverTimestamp();
-        if (result.location) tx.update(job.eventRef, { ...result, updatedAt });
-        if (expiresAt > Date.now()) next = newEventJob(expiresAt);
+        if (result.location)
+          tx.update(job.eventRef, { location: result.location, updatedAt });
+        if (expiresAt > Date.now()) {
+          next = newEventJob(expiresAt);
+          // A repeat may have arrived while extraction was in flight.
+          if (
+            result.initialDispatch &&
+            current!.get("initialDispatch") !== false
+          )
+            next.initialDispatch = true;
+        }
       } else {
         const review = revalidateReview(job, catalog, result, expiresAt);
         if (!review) {
