@@ -40,15 +40,13 @@ RECEIVER_ID=postojna
 RTL_FM_PATH=/usr/bin/rtl_fm
 MULTIMON_PATH=./bin/multimon-ng-1.6.1
 FIREBASE_SERVICE_ACCOUNT_PATH=./receiver-service-account.json
-SPIN_ENABLED=true
 OPENAI_API_KEY=
 EXPO_ACCESS_TOKEN=
 ```
 
-All seven settings are required on a radio receiver. Keep `.env` and the Firebase credential file out of Git.
+All settings above are required on a radio receiver. Keep `.env` and the Firebase credential file out of Git.
 
 - Use a unique ID of 1–63 lowercase letters, digits, hyphens or underscores, starting with a letter or digit. Set `RTL_FM_PATH` to the tuner or its local wrapper.
-- Set `SPIN_ENABLED=true` to poll the [nationwide SPIN feed](https://spin3.sos112.si/javno/ODApi/true) every minute, or `false` to disable SPIN.
 - Leave `OPENAI_API_KEY` empty to skip location extraction and matching. Leave `EXPO_ACCESS_TOKEN` empty unless enhanced Expo push security is enabled.
 - Admin commands need only `FIREBASE_SERVICE_ACCOUNT_PATH`.
 
@@ -88,7 +86,7 @@ The example uses `~/setup/dotfiles/ssh_config`. Press `q` for the shell, then us
 
 Every receiver connects directly to the same Firestore project; none is primary. Update all of them together, keep their clocks synchronized, and give each its own `RECEIVER_ID` and data directory. Alerts show that ID verbatim. Run only one process per outbox. Receivers with an empty `OPENAI_API_KEY` leave matching to the others.
 
-SPIN-enabled receivers fetch details for new and changed RSS entries and share them in `spinEvents`. One receiver claims the hourly refresh of known reports and expiry cleanup via `spinSync/catalog`. This catches corrections that the feed omits, including changes to coordinates. If that receiver goes offline, any receiver can take the next hour. Phones only read the copy on each linked page.
+Each receiver polls the [nationwide SPIN feed](https://spin3.sos112.si/javno/ODApi/true) every minute, fetches details for new and changed entries and shares them in `spinEvents`. One receiver claims the hourly refresh of known reports and expiry cleanup via `spinSync/catalog`. This catches corrections that the feed omits, including changes to coordinates. If that receiver goes offline, any receiver can take the next hour. Phones only read the copy on each linked page.
 
 Each receiver writes a heartbeat once a minute. Maintainers get an alert after two minutes without radio audio or five minutes offline, and another on recovery. Quiet pager traffic is normal, and a disconnected antenna that still produces audio samples cannot be detected. At least one other receiver must be online to report an offline receiver.
 

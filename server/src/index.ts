@@ -21,9 +21,6 @@ async function main() {
   if (extra.length || (arg !== undefined && arg !== "--check-config"))
     throw new Error("Usage: bun src/index.ts [--check-config]");
 
-  const spinEnabled = process.env.SPIN_ENABLED;
-  if (spinEnabled !== "true" && spinEnabled !== "false")
-    throw new Error("Missing or invalid SPIN_ENABLED");
   const openAiKey = readToken("OPENAI_API_KEY");
   const expoToken = readToken("EXPO_ACCESS_TOKEN");
   const radio = readRadioSettings();
@@ -36,9 +33,9 @@ async function main() {
     const alert = await ingest(db, page);
     if (alert) pushes.send(alert);
   });
-  const spin = spinEnabled === "true" ? createSpinSync(db) : undefined;
-  const jobs = startEventJobs(db, openAiKey, spin?.catalog);
-  const stopSpin = spin?.start(jobs.wake);
+  const spin = createSpinSync(db);
+  const jobs = startEventJobs(db, openAiKey, spin.catalog);
+  const stopSpin = spin.start(jobs.wake);
   const receiver = startReceiver(radio, receive);
   const stopMonitor = startReceptionMonitor(db, pushes, receiver);
   let stopping = false;
@@ -62,7 +59,7 @@ async function main() {
     const results = await Promise.allSettled([
       outbox.stop(),
       jobs.stop(),
-      stopSpin?.(),
+      stopSpin(),
       receiver.stop(),
       stopMonitor(),
     ]);
