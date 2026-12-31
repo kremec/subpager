@@ -47,7 +47,10 @@ export function createSpinSync(db: Firestore, url: string) {
   }
 
   const abort = new AbortController();
-  let pollAt = 0;
+  // Give the initial snapshot a chance to identify known feed IDs. Still
+  // capture new IDs locally when Firestore is unavailable.
+  let pollAt = Date.now() + 5000;
+  let refreshAt = Infinity;
   let readSinceReconnect: Set<string> | undefined;
   const events = db.collection("spinEvents");
 
@@ -55,20 +58,20 @@ export function createSpinSync(db: Firestore, url: string) {
     // Retry a failed publication.
     if (unsent.size) return { at: 0 };
     const due = [...pending.values()].map((read) => read.due);
-    return { at: Math.min(pollAt, ...due) };
+    return { at: Math.min(pollAt, refreshAt, ...due) };
   }
 
-  function start(group: number, onChange: () => void) {
+  function start(groups: number[], onChange: () => void) {
     const timer = schedule("SPIN sync", next, run);
     const unsubscribe = watchQuery(
       "SPIN catalog",
       events.where("eventAt", ">=", spinCutoff()),
       (docs) => {
         const since = spinCutoff();
-        // The first snapshot can arrive after the initial RSS poll.
+        // Only compete for the hourly refresh once we have the whole catalog.
         if (!catalog.revision) {
-          for (const doc of docs) queue(doc.id);
-          timer.wake();
+          refreshAt = 0;
+          pollAt = 0;
         }
         const reports = docs
           .flatMap((doc) => {
@@ -81,13 +84,22 @@ export function createSpinSync(db: Firestore, url: string) {
           hash: hash(event),
         }));
         catalog.revision = hash(reports);
+        timer.wake();
         onChange();
       },
     );
     timer.wake();
 
+    let connected = false;
     function recover() {
-      readSinceReconnect = new Set();
+      // The initial poll already covers the first connection. On reconnect
+      // also catch up on corrections that the live channel may have missed.
+      if (!connected) {
+        connected = true;
+        if (!catalog.revision) return;
+      } else {
+        readSinceReconnect = new Set();
+      }
       pollAt = 0;
       timer.wake();
     }
@@ -99,14 +111,30 @@ export function createSpinSync(db: Firestore, url: string) {
       timer.wake();
     }
 
-    const disconnect =
-      group !== 0 ? watchSpin(group, { recover, notify }) : undefined;
+    const disconnect = groups.length
+      ? watchSpin(groups, { recover, notify })
+      : undefined;
     return () => {
       unsubscribe();
       disconnect?.();
       abort.abort();
       return timer.stop();
     };
+  }
+
+  // Share the expensive detail sweep, not the live channel or RSS discovery.
+  // No permanent owner: any receiver can claim the next hour.
+  async function claimRefresh() {
+    const ref = db.collection("spinSync").doc("catalog");
+    return db.runTransaction(async (tx) => {
+      const current = await tx.get(ref);
+      const now = Date.now();
+      const next = current.get("nextRefresh");
+      if (next > now) return { at: next, claimed: false };
+      const at = now + pollInterval;
+      tx.set(ref, { nextRefresh: at });
+      return { at, claimed: true };
+    });
   }
 
   function save() {
@@ -122,19 +150,32 @@ export function createSpinSync(db: Firestore, url: string) {
   async function run() {
     const started = Date.now();
     let failure: unknown;
-    const polling = pollAt <= started;
-    if (polling) {
+    let claimed = false;
+    if (refreshAt <= started) {
+      try {
+        const result = await claimRefresh();
+        refreshAt = result.at;
+        claimed = result.claimed;
+        if (claimed) {
+          const since = spinCutoff();
+          for (const { event } of catalog.reports)
+            if (event.eventAt >= since) queue(event.id);
+          save();
+        }
+      } catch (error) {
+        failure = error;
+        refreshAt = Date.now() + retryDelay;
+      }
+    }
+    if (pollAt <= started) {
       pollAt = started + pollInterval;
       const recent = readSinceReconnect;
       readSinceReconnect = undefined;
-      function queueMissing(id: string) {
-        if (!recent?.has(id)) queue(id);
-      }
-      const since = spinCutoff();
-      for (const { event } of catalog.reports)
-        if (event.eventAt >= since) queueMissing(event.id);
       try {
-        (await fetchIncidentIds(url, abort.signal)).forEach(queueMissing);
+        const ids = await fetchIncidentIds(url, abort.signal);
+        const known = new Set(catalog.reports.map(({ event }) => event.id));
+        for (const id of ids)
+          if (recent ? !recent.has(id) : !known.has(id)) queue(id);
         save();
       } catch (error) {
         failure = error;
@@ -152,7 +193,7 @@ export function createSpinSync(db: Firestore, url: string) {
       unsent.clear();
       save();
     }
-    if (polling) {
+    if (claimed) {
       await db.runTransaction(async (tx) => {
         const expired = await tx.get(
           events.where("eventAt", "<", spinCutoff()).limit(100).select(),

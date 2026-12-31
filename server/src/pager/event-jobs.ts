@@ -178,8 +178,13 @@ export function startEventJobs(
       let next: EventJob | undefined;
       if ("location" in result) {
         const updatedAt = FieldValue.serverTimestamp();
-        if (result.location) tx.update(job.eventRef, { ...result, updatedAt });
-        if (expiresAt > Date.now()) next = newEventJob(expiresAt);
+        if (result.location)
+          tx.update(job.eventRef, { location: result.location, updatedAt });
+        if (expiresAt > Date.now()) {
+          next = newEventJob(expiresAt);
+          if (result.initialDispatch && expiresAt === job.expiresAt)
+            next.initialDispatch = true;
+        }
       } else {
         const review = revalidateReview(job, catalog, result, expiresAt);
         if (!review) {

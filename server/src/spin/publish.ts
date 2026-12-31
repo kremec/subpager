@@ -22,6 +22,7 @@ export async function publishSpinMatch(
   expiresAt: number,
 ) {
   let link = job.reviewEventId;
+  const dispatch = job.initialDispatch ? { initialDispatch: true } : {};
   const report = result.match;
   if (report || result.invalid) {
     const { eventRef } = job;
@@ -41,6 +42,7 @@ export async function publishSpinMatch(
       )
         return {
           ...newEventJob(expiresAt, link),
+          ...dispatch,
           checkedRevision: result.revision,
         };
     }
@@ -52,6 +54,7 @@ export async function publishSpinMatch(
 
   return {
     ...newEventJob(expiresAt, link),
+    ...dispatch,
     checkedReports: result.checkedReports,
   };
 }

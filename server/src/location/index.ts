@@ -25,7 +25,10 @@ function locationSchema(content: string) {
       (text) => text.length > 0 && containsLocation(content, text),
       "Expected a complete location from the page",
     );
-  return z.object({ location: location.nullable() });
+  return z.object({
+    location: location.nullable(),
+    initialDispatch: z.boolean(),
+  });
 }
 
 export function extractLocation(content: string, key: string) {

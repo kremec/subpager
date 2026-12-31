@@ -9,12 +9,13 @@ const separator = "\x1e";
 
 interface HubMessage {
   type?: number;
+  invocationId?: string;
   error?: string;
   arguments?: { lokacijaId?: number }[];
 }
 
 export function watchSpin(
-  groupId: number,
+  groups: number[],
   sync: { notify(id: string): void; recover(): void },
 ) {
   const report = createErrorReporter("SPIN live");
@@ -22,7 +23,7 @@ export function watchSpin(
   let ping: ReturnType<typeof setInterval> | undefined;
   let watchdog: ReturnType<typeof setTimeout>;
   let reconnect: ReturnType<typeof setTimeout>;
-  let subscribed = false;
+  const pending = new Set<string>();
 
   function send(message: object) {
     socket.send(JSON.stringify(message) + separator);
@@ -30,10 +31,14 @@ export function watchSpin(
 
   function receive(message: HubMessage) {
     if (message.error) throw new Error(message.error);
-    if (message.type === COMPLETION) {
-      subscribed = true;
+    if (
+      message.type === COMPLETION &&
+      message.invocationId &&
+      pending.delete(message.invocationId) &&
+      !pending.size
+    ) {
       report(null);
-      logInfo(`SPIN live subscribed to public group ${groupId}`);
+      logInfo(`SPIN live subscribed to public groups ${groups.join(", ")}`);
       // Catch up on reports that arrived while disconnected.
       sync.recover();
     }
@@ -57,18 +62,20 @@ export function watchSpin(
   }
 
   function connect() {
-    subscribed = false;
+    pending.clear();
+    for (const id of groups) pending.add(String(id));
     socket = new WebSocket("wss://spin3.sos112.si/api/hub/lokacija");
     watchdog = setTimeout(disconnect, 45_000, "Server stopped responding");
     socket.onclose = () => disconnect("Connection closed");
     socket.onopen = () => {
       send({ protocol: "json", version: 1 });
-      send({
-        type: INVOCATION,
-        invocationId: "join",
-        target: "AddToGroup",
-        arguments: [groupId],
-      });
+      for (const id of groups)
+        send({
+          type: INVOCATION,
+          invocationId: String(id),
+          target: "AddToGroup",
+          arguments: [id],
+        });
       ping = setInterval(send, 15_000, { type: PING });
     };
     socket.onmessage = ({ data }) => {
@@ -76,7 +83,7 @@ export function watchSpin(
         for (const frame of String(data).split(separator))
           if (frame) receive(JSON.parse(frame));
         // Reconnect if the server never confirms the subscription.
-        if (subscribed) watchdog.refresh();
+        if (!pending.size) watchdog.refresh();
       } catch (error) {
         disconnect(errorMessage(error));
       }
