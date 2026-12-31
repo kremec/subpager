@@ -101,10 +101,18 @@ export async function publishReports(db: Firestore, reports: CachedReport[]) {
       if (isDeepStrictEqual(pager.get("spinEvent"), report)) continue;
       tx.update(pager.ref, { spinEvent: report, updatedAt });
       const expiresAt = reviewDeadline(pager);
+      // Keep the dispatch classification without reading the job. A changed
+      // report invalidates both the in-flight claim and all previous evidence.
       if (expiresAt > Date.now())
         tx.set(
           db.collection("eventJobs").doc(pager.id),
-          newEventJob(expiresAt, report.id),
+          {
+            ...newEventJob(expiresAt, report.id),
+            claimId: FieldValue.delete(),
+            checkedReports: FieldValue.delete(),
+            checkedRevision: FieldValue.delete(),
+          },
+          { merge: true },
         );
     }
   });

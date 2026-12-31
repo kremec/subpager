@@ -40,17 +40,15 @@ RECEIVER_ID=postojna
 RTL_FM_PATH=/usr/bin/rtl_fm
 MULTIMON_PATH=./bin/multimon-ng-1.6.1
 FIREBASE_SERVICE_ACCOUNT_PATH=./receiver-service-account.json
-SPIN_GROUP_IDS=10015,10020,10013,10014,10018
-SPIN_RSS_URL=https://spin3.sos112.si/javno/ODApi/true
+SPIN_ENABLED=true
 OPENAI_API_KEY=
 EXPO_ACCESS_TOKEN=
 ```
 
-All eight settings are required on a radio receiver. Keep `.env` and the Firebase credential file out of Git.
+All seven settings are required on a radio receiver. Keep `.env` and the Firebase credential file out of Git.
 
 - Use a unique ID of 1–63 lowercase letters, digits, hyphens or underscores, starting with a letter or digit. Set `RTL_FM_PATH` to the tuner or its local wrapper.
-- The nationwide RSS feed covers all regions hourly. The live groups above are Ljubljana, Postojna, Kranj, Brežice and Nova Gorica. To add another live region, append its [SPIN area ID](https://spin3.sos112.si/api/javno/odObmocje) to the comma-separated list. Use `0` alone to poll without live updates, or `0` and an empty URL to disable SPIN.
-- With the old `SPIN_GROUP_ID`, the Ljubljana (10015, feed 184) and Postojna (10020, feed 150) configurations automatically use the nationwide settings above. Other legacy settings keep their feed and group. When switching to `SPIN_GROUP_IDS`, set the nationwide URL too: the explicit list uses the configured URL as written.
+- Set `SPIN_ENABLED=true` to poll the [nationwide SPIN feed](https://spin3.sos112.si/javno/ODApi/true) every minute, or `false` to disable SPIN.
 - Leave `OPENAI_API_KEY` empty to skip location extraction and matching. Leave `EXPO_ACCESS_TOKEN` empty unless enhanced Expo push security is enabled.
 - Admin commands need only `FIREBASE_SERVICE_ACCOUNT_PATH`.
 
@@ -71,19 +69,9 @@ bun run event:delete EVENT_ID         # remove a page from every phone's history
 - In Firestore, each `ricUnits/{ric}` mapping needs a nonempty `unitName` and a `region`. Use an exact [ReCO name](../shared/event-filters.ts) such as `Ljubljana`, or `unknown`. Changes apply only to new receptions.
 - Never delete `pagerEvents` documents by hand. `event:delete` keeps a marker so that offline phones catch up and echoes stay hidden.
 
-## Moving from config.json
-
-Complete the host's `.env` above, preserving its keys and executable paths. Keep the old ID (`main` if omitted) unless intentionally renaming the receiver. If a local tuner wrapper needs its own environment variables, keep them. The radio uses device 0, 173.250 MHz, automatic gain and 0 PPM.
-
-If the outbox was elsewhere, drain it before switching to `data/outbox`. With the service stopped, move any adjacent `spin-candidates.json` into `data/` if its directory changed.
-
-For OpenRC, replace `$directory/config.json` in `required_files` with `$directory/.env` if not already listed. Keep the old file for rollback until the new service is healthy. The server no longer reads `config.json` or `SUBPAGER_CONFIG`.
-
 ## Deploy to a radio receiver
 
 `server:deploy` requires an OpenRC host with radio settings.
-
-Before upgrading to the shared catalog, deploy the [Firestore indexes](../firestore.indexes.json) and wait for the `receiverHealth` index to be ready. Stop all older receivers before starting the new version: older versions delete incidents when their last page is unlinked.
 
 From the repository root, pass the target SSH alias explicitly:
 
@@ -100,7 +88,7 @@ The example uses `~/setup/dotfiles/ssh_config`. Press `q` for the shell, then us
 
 Every receiver connects directly to the same Firestore project; none is primary. Update all of them together, keep their clocks synchronized, and give each its own `RECEIVER_ID` and data directory. Alerts show that ID verbatim. Run only one process per outbox. Receivers with an empty `OPENAI_API_KEY` leave matching to the others.
 
-SPIN-enabled receivers independently discover incidents through RSS and live updates and share them in `spinEvents`. One receiver claims the hourly refresh of known reports and expiry cleanup via `spinSync/catalog`. If it goes offline, any receiver can take the next hour. Phones only read the copy on each linked page.
+SPIN-enabled receivers fetch details for new and changed RSS entries and share them in `spinEvents`. One receiver claims the hourly refresh of known reports and expiry cleanup via `spinSync/catalog`. This catches corrections that the feed omits, including changes to coordinates. If that receiver goes offline, any receiver can take the next hour. Phones only read the copy on each linked page.
 
 Each receiver writes a heartbeat once a minute. Maintainers get an alert after two minutes without radio audio or five minutes offline, and another on recovery. Quiet pager traffic is normal, and a disconnected antenna that still produces audio samples cannot be detected. At least one other receiver must be online to report an offline receiver.
 

@@ -30,11 +30,17 @@ async function get(url: string, signal: AbortSignal) {
   return response;
 }
 
-// Details contain everything in the feed, so it only needs to supply IDs.
-export async function fetchIncidentIds(url: string, signal: AbortSignal) {
+// Compare the raw items for changes. Only the detail API supplies coordinates.
+export async function fetchFeed(signal: AbortSignal) {
+  const url = "https://spin3.sos112.si/javno/ODApi/true";
   const xml = await (await get(url, signal)).text();
   if (!xml.includes("<rss")) throw new Error("Invalid SPIN RSS");
-  return new Set([...xml.matchAll(/zemljevid\/(\d+)/g)].map(([, id]) => id!));
+  const items = new Map<string, string>();
+  for (const [item] of xml.matchAll(/<item\b[^>]*>.*?<\/item>/gs)) {
+    const id = /zemljevid\/(\d+)/.exec(item)?.[1];
+    if (id) items.set(id, item);
+  }
+  return items;
 }
 
 // SPIN's local times use the later occurrence when the autumn hour repeats.

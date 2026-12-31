@@ -9,36 +9,6 @@ import { readRadioSettings, startReceiver } from "@/radio";
 import { createSpinSync } from "@/spin/sync";
 import { PageType, type Page } from "@/types/pager/page";
 
-function readSpinSettings() {
-  const {
-    SPIN_GROUP_ID: legacy,
-    SPIN_GROUP_IDS: ids,
-    SPIN_RSS_URL: url,
-  } = process.env;
-  // Upgrade the two deployed regional configurations together. An explicit
-  // list always wins, including for receivers that only poll (0).
-  const feeds = "https://spin3.sos112.si/javno/ODApi/";
-  if (
-    ids === undefined &&
-    ((legacy === "10015" && url === feeds + "184") ||
-      (legacy === "10020" && url === feeds + "150"))
-  )
-    return { groups: [10015, 10020, 10013, 10014, 10018], url: feeds + "true" };
-
-  const raw = ids ?? legacy;
-  const groups = raw === "0" ? [] : [...new Set(raw?.split(",").map(Number))];
-  if (
-    !raw ||
-    !/^\d+(,\d+)*$/.test(raw) ||
-    groups.some((id) => !Number.isSafeInteger(id) || id === 0)
-  )
-    throw new Error("Missing or invalid SPIN_GROUP_IDS");
-  if (!groups.length && url === "") return { url, groups };
-  if (!url || !/^https?:\/\/[^/\\\s]\S*$/i.test(url) || !URL.canParse(url))
-    throw new Error("Missing or invalid SPIN_RSS_URL");
-  return { url, groups };
-}
-
 function readToken(name: string) {
   const token = process.env[name];
   if (token === undefined || /\s/.test(token))
@@ -51,7 +21,9 @@ async function main() {
   if (extra.length || (arg !== undefined && arg !== "--check-config"))
     throw new Error("Usage: bun src/index.ts [--check-config]");
 
-  const { url, groups } = readSpinSettings();
+  const spinEnabled = process.env.SPIN_ENABLED;
+  if (spinEnabled !== "true" && spinEnabled !== "false")
+    throw new Error("Missing or invalid SPIN_ENABLED");
   const openAiKey = readToken("OPENAI_API_KEY");
   const expoToken = readToken("EXPO_ACCESS_TOKEN");
   const radio = readRadioSettings();
@@ -64,9 +36,9 @@ async function main() {
     const alert = await ingest(db, page);
     if (alert) pushes.send(alert);
   });
-  const spin = url ? createSpinSync(db, url) : undefined;
+  const spin = spinEnabled === "true" ? createSpinSync(db) : undefined;
   const jobs = startEventJobs(db, openAiKey, spin?.catalog);
-  const stopSpin = spin?.start(groups, jobs.wake);
+  const stopSpin = spin?.start(jobs.wake);
   const receiver = startReceiver(radio, receive);
   const stopMonitor = startReceptionMonitor(db, pushes, receiver);
   let stopping = false;

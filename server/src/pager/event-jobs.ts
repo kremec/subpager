@@ -9,8 +9,9 @@ import {
 import { watchQuery } from "@/firestore/watch-query";
 import { extractLocation } from "@/location";
 import { createErrorReporter, errorMessage } from "@/log";
+import { sessionDeadline } from "@/notifications/pager-notification";
 import { OpenAIError } from "@/openai";
-import { newEventJob } from "@/pager/event-job";
+import { matchingDeadline, newEventJob } from "@/pager/event-job";
 import { schedule } from "@/schedule";
 import { GeocodeError } from "@/spin/geocode";
 import { publishSpinMatch } from "@/spin/publish";
@@ -182,7 +183,13 @@ export function startEventJobs(
           tx.update(job.eventRef, { location: result.location, updatedAt });
         if (expiresAt > Date.now()) {
           next = newEventJob(expiresAt);
-          if (result.initialDispatch && expiresAt === job.expiresAt)
+          // Other units can join the first dispatch before or during extraction.
+          // A later paging session may need the original written report.
+          const first = Date.parse(job.receptions[0]!.time);
+          if (
+            result.initialDispatch &&
+            expiresAt <= matchingDeadline(sessionDeadline(first))
+          )
             next.initialDispatch = true;
         }
       } else {

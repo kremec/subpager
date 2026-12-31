@@ -6,8 +6,7 @@ import { z } from "zod";
 import { watchQuery } from "@/firestore/watch-query";
 import { spinCutoff } from "@/pager/event-job";
 import { schedule } from "@/schedule";
-import { fetchIncidentIds, fetchReport } from "@/spin/client";
-import { watchSpin } from "@/spin/live";
+import { fetchFeed, fetchReport } from "@/spin/client";
 import { publishReports } from "@/spin/publish";
 import { readCache, writeJson } from "@/storage";
 import {
@@ -18,14 +17,13 @@ import {
 } from "@/types/spin/catalog";
 
 const cachePath = "data/spin-candidates.json";
-const pollInterval = 3_600_000;
+const pollInterval = 60_000;
+const refreshInterval = 3_600_000;
 const retryDelay = 300_000;
-const briefRetries = 2;
-// About a day. The feed and catalog queue their reports again every hour.
+// Retry failed detail requests for about a day.
 const maxRetries = 300;
 
 interface PendingRead {
-  id: string;
   due: number;
   attempts: number;
 }
@@ -34,7 +32,7 @@ function hash(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
-export function createSpinSync(db: Firestore, url: string) {
+export function createSpinSync(db: Firestore) {
   const catalog = { reports: [] as CatalogEntry[], revision: "" };
   // Keep only unread IDs and unpublished observations on disk.
   const unsent = new Map<string, CachedReport>();
@@ -51,7 +49,7 @@ export function createSpinSync(db: Firestore, url: string) {
   // capture new IDs locally when Firestore is unavailable.
   let pollAt = Date.now() + 5000;
   let refreshAt = Infinity;
-  let readSinceReconnect: Set<string> | undefined;
+  let feed: Map<string, string> | undefined;
   const events = db.collection("spinEvents");
 
   function next() {
@@ -61,7 +59,7 @@ export function createSpinSync(db: Firestore, url: string) {
     return { at: Math.min(pollAt, refreshAt, ...due) };
   }
 
-  function start(groups: number[], onChange: () => void) {
+  function start(onChange: () => void) {
     const timer = schedule("SPIN sync", next, run);
     const unsubscribe = watchQuery(
       "SPIN catalog",
@@ -90,39 +88,14 @@ export function createSpinSync(db: Firestore, url: string) {
     );
     timer.wake();
 
-    let connected = false;
-    function recover() {
-      // The initial poll already covers the first connection. On reconnect
-      // also catch up on corrections that the live channel may have missed.
-      if (!connected) {
-        connected = true;
-        if (!catalog.revision) return;
-      } else {
-        readSinceReconnect = new Set();
-      }
-      pollAt = 0;
-      timer.wake();
-    }
-
-    function notify(id: string) {
-      // Group repeated notices for the same incident.
-      pending.set(id, { id, due: Date.now() + 1000, attempts: 0 });
-      save();
-      timer.wake();
-    }
-
-    const disconnect = groups.length
-      ? watchSpin(groups, { recover, notify })
-      : undefined;
     return () => {
       unsubscribe();
-      disconnect?.();
       abort.abort();
       return timer.stop();
     };
   }
 
-  // Share the expensive detail sweep, not the live channel or RSS discovery.
+  // Share the expensive detail sweep, not RSS discovery.
   // No permanent owner: any receiver can claim the next hour.
   async function claimRefresh() {
     const ref = db.collection("spinSync").doc("catalog");
@@ -131,7 +104,7 @@ export function createSpinSync(db: Firestore, url: string) {
       const now = Date.now();
       const next = current.get("nextRefresh");
       if (next > now) return { at: next, claimed: false };
-      const at = now + pollInterval;
+      const at = now + refreshInterval;
       tx.set(ref, { nextRefresh: at });
       return { at, claimed: true };
     });
@@ -150,6 +123,25 @@ export function createSpinSync(db: Firestore, url: string) {
   async function run() {
     const started = Date.now();
     let failure: unknown;
+    if (pollAt <= started) {
+      pollAt = started + pollInterval;
+      try {
+        const items = await fetchFeed(abort.signal);
+        // On startup the shared catalog already covers known IDs. Subsequent
+        // changes include the first written report for a provisional incident.
+        for (const [id, item] of items) {
+          const changed = feed
+            ? feed.get(id) !== item
+            : !catalog.reports.some(({ event }) => event.id === id);
+          if (changed) queue(id);
+        }
+        save();
+        feed = items;
+      } catch (error) {
+        abort.signal.throwIfAborted();
+        failure = error;
+      }
+    }
     let claimed = false;
     if (refreshAt <= started) {
       try {
@@ -165,21 +157,6 @@ export function createSpinSync(db: Firestore, url: string) {
       } catch (error) {
         failure = error;
         refreshAt = Date.now() + retryDelay;
-      }
-    }
-    if (pollAt <= started) {
-      pollAt = started + pollInterval;
-      const recent = readSinceReconnect;
-      readSinceReconnect = undefined;
-      try {
-        const ids = await fetchIncidentIds(url, abort.signal);
-        const known = new Set(catalog.reports.map(({ event }) => event.id));
-        for (const id of ids)
-          if (recent ? !recent.has(id) : !known.has(id)) queue(id);
-        save();
-      } catch (error) {
-        failure = error;
-        pollAt = Math.min(pollAt, Date.now() + retryDelay);
       }
     }
     failure = await refresh(started, failure);
@@ -204,60 +181,40 @@ export function createSpinSync(db: Firestore, url: string) {
     if (failure) throw failure;
   }
 
-  // Publish progress during a slow refresh instead of waiting for every region.
+  // Publish in batches so a slow sweep cannot hold up discovery indefinitely.
   async function refresh(started: number, failure: unknown) {
-    // Let background reads progress during a publication outage.
-    const retryingPublish = unsent.size > 0;
-    let liveChanged = false;
-    for (let read = nextRead(started); read; read = nextRead(started)) {
-      const { id, attempts } = read;
-      // Publish ready notices together. On error, keep reading before backoff
-      // so repeated failures can't starve retries and hourly reads.
-      if (liveChanged && attempts && !failure && !retryingPublish) break;
-      const brief = attempts < briefRetries;
+    for (const [id, read] of pending) {
+      if (read.due > started) continue;
       const observedAt = Date.now();
-      // Only requests started after the latest reconnect cover its catch-up poll.
-      const recent = readSinceReconnect;
-      let report;
-      let retry;
+      let retry = false;
       try {
-        report = await fetchReport(id, abort.signal);
-        retry = !report && brief;
+        const report = await fetchReport(id, abort.signal);
+        if (report) {
+          const published = catalog.reports.find(
+            ({ event }) => event.id === id,
+          );
+          if (!isDeepStrictEqual(published?.event, report))
+            unsent.set(id, { ...report, observedAt });
+          else unsent.delete(id);
+        } else {
+          // A new feed entry can precede its public details.
+          retry = !!feed?.has(id);
+        }
       } catch (error) {
         abort.signal.throwIfAborted();
-        failure = error ?? failure;
-        retry = attempts < maxRetries;
+        failure = error;
+        retry = true;
       }
-      // A newer notice arrived during the request. Read the report again.
-      if (pending.get(id) !== read) continue;
-      if (report) {
-        recent?.add(id);
-        const published = catalog.reports.find(({ event }) => event.id === id);
-        if (!isDeepStrictEqual(published?.event, report)) {
-          unsent.set(id, { ...report, observedAt });
-          if (!attempts) liveChanged = true;
-        } else unsent.delete(id);
-      }
-      const due = Date.now() + (brief ? 5000 : retryDelay);
-      if (retry) pending.set(id, { id, due, attempts: attempts + 1 });
+      if (retry && ++read.attempts < maxRetries)
+        read.due = Date.now() + retryDelay;
       else pending.delete(id);
       if (Date.now() - started >= 30_000) break;
     }
     return failure;
   }
 
-  // Live notices don't wait for a full refresh. Failed reads wait for the next
-  // run, so an outage can't hold up matching.
-  function nextRead(started: number) {
-    const due = [...pending.values()].filter(
-      (read) => read.due <= (read.attempts ? started : Date.now()),
-    );
-    return due.find((read) => !read.attempts) ?? due[0];
-  }
-
   function queue(id: string) {
-    if (!pending.has(id))
-      pending.set(id, { id, due: 0, attempts: briefRetries });
+    if (!pending.has(id)) pending.set(id, { due: 0, attempts: 0 });
   }
 
   return { catalog, start };
