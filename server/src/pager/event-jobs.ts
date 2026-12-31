@@ -9,9 +9,8 @@ import {
 import { watchQuery } from "@/firestore/watch-query";
 import { extractLocation } from "@/location";
 import { createErrorReporter, errorMessage } from "@/log";
-import { sessionDeadline } from "@/notifications/pager-notification";
 import { OpenAIError } from "@/openai";
-import { matchingDeadline, newEventJob } from "@/pager/event-job";
+import { newEventJob } from "@/pager/event-job";
 import { schedule } from "@/schedule";
 import { GeocodeError } from "@/spin/geocode";
 import { publishSpinMatch } from "@/spin/publish";
@@ -165,7 +164,7 @@ export function startEventJobs(
     const ref = db.collection("eventJobs").doc(job.id);
     await db.runTransaction(async (tx) => {
       const [current] = await tx.getAll(ref, {
-        fieldMask: ["claimId", "expiresAt"],
+        fieldMask: ["claimId", "expiresAt", "initialDispatch"],
       });
       // Another receiver, a manual edit or a deletion can invalidate the claim.
       if (current!.get("claimId") !== job.claimId) return;
@@ -183,12 +182,10 @@ export function startEventJobs(
           tx.update(job.eventRef, { location: result.location, updatedAt });
         if (expiresAt > Date.now()) {
           next = newEventJob(expiresAt);
-          // Other units can join the first dispatch before or during extraction.
-          // A later paging session may need the original written report.
-          const first = Date.parse(job.receptions[0]!.time);
+          // A repeat may have arrived while extraction was in flight.
           if (
             result.initialDispatch &&
-            expiresAt <= matchingDeadline(sessionDeadline(first))
+            current!.get("initialDispatch") !== false
           )
             next.initialDispatch = true;
         }

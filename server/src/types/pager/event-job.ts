@@ -16,6 +16,7 @@ export interface EventJob {
   nextAttempt: number;
   leaseUntil: number; // Zero when unclaimed.
   failures: number; // Counted on claim, so a crashed worker counts too.
+  // True narrows matching; false vetoes that classification during extraction.
   initialDispatch?: boolean;
   reviewEventId?: string;
   checkedRevision?: string; // Outdated catalog that must not trigger a review.
