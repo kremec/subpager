@@ -9,8 +9,8 @@ import { readRadioSettings, startReceiver } from "@/radio";
 import { createSpinSync } from "@/spin/sync";
 import { PageType, type Page } from "@/types/pager/page";
 
-function readToken(name: string) {
-  const token = process.env[name];
+function readToken(name: string, fallback?: string) {
+  const token = process.env[name] ?? fallback;
   if (token === undefined || /\s/.test(token))
     throw new Error(`Missing or invalid ${name}`);
   return token;
@@ -22,7 +22,7 @@ async function main() {
     throw new Error("Usage: bun src/index.ts [--check-config]");
 
   const openAiKey = readToken("OPENAI_API_KEY");
-  const expoToken = readToken("EXPO_ACCESS_TOKEN");
+  const expoToken = readToken("EXPO_ACCESS_TOKEN", "");
   const radio = readRadioSettings();
   const db = openFirestore();
   if (arg === "--check-config") return db.terminate();

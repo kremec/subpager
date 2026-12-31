@@ -41,13 +41,12 @@ RTL_FM_PATH=/usr/bin/rtl_fm
 MULTIMON_PATH=./bin/multimon-ng-1.6.1
 FIREBASE_SERVICE_ACCOUNT_PATH=./receiver-service-account.json
 OPENAI_API_KEY=
-EXPO_ACCESS_TOKEN=
 ```
 
 All settings above are required on a radio receiver. Keep `.env` and the Firebase credential file out of Git.
 
 - Use a unique ID of 1–63 lowercase letters, digits, hyphens or underscores, starting with a letter or digit. Set `RTL_FM_PATH` to the tuner or its local wrapper.
-- Leave `OPENAI_API_KEY` empty to skip location extraction and matching. Leave `EXPO_ACCESS_TOKEN` empty unless enhanced Expo push security is enabled.
+- Leave `OPENAI_API_KEY` empty to skip location extraction and matching. Add `EXPO_ACCESS_TOKEN` only if enhanced Expo push security is enabled.
 - Admin commands need only `FIREBASE_SERVICE_ACCOUNT_PATH`.
 
 Enable anonymous Firebase Auth and deploy the Firestore rules and indexes from the repository root. Wait for the `receiverHealth` index to finish building. Check settings without starting workers or opening the radio with `bun src/index.ts --check-config`.
