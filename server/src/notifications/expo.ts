@@ -41,7 +41,7 @@ function message(
   let session = alert.session;
   let rows = original;
   if (latest?.id === session.id) {
-    // A late repeat can change the first call's mapping without adding a unit.
+    // Keep the original alert if a later revision hides every unit for this device.
     const updated = visible(latest);
     if (latest.rows.length > session.rows.length && updated.length) {
       session = latest;
