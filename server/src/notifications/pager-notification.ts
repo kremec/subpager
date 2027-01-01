@@ -87,39 +87,42 @@ export function pagerNotification(stored: StoredReception) {
     start,
     ...(earlier && { correctedStarts: { [current.id]: start } }),
   };
-  // A repeated unit can still shorten the session without another alert.
-  if (
-    receptions.some(
-      (call) =>
-        call !== reception &&
-        call.ric === reception.ric &&
-        Date.parse(call.time) >= start &&
-        Date.parse(call.time) <= end,
-    )
-  )
-    return earlier ? { timing } : undefined;
+  const firstCalls = new Map<number, PagerReception>();
+  for (const call of receptions) {
+    const at = Date.parse(call.time);
+    if (at < start || at > end) continue;
+    // A repeat can shorten the session but must not change its queued rows.
+    if (firstCalls.has(call.ric)) {
+      if (call.ric === reception.ric) return earlier ? { timing } : undefined;
+      continue;
+    }
+    firstCalls.set(call.ric, call);
+  }
 
+  const calls = [...firstCalls.values()];
   const alert = {
     kind: PushKind.PAGER,
     eventId: stored.eventId,
     region: regionOf(reception),
     body: stored.content,
-    session: { ...timing, rows: sessionRows(receptions, start) },
+    session: { ...timing, rows: calls.map(notificationRow) },
     expiresAt,
   } satisfies PushNotification;
-  return { timing, alert };
+  return { timing: { ...timing, calls: calls.map(callKey) }, alert };
 }
 
-// Rebuild the same rows for queued updates without storing a second copy.
-export function sessionRows(receptions: PagerReception[], start: number) {
-  const end = sessionDeadline(start);
-  const seen = new Set<number>();
-  const rows = [];
-  for (const call of receptions) {
-    const at = Date.parse(call.time);
-    if (at < start || at > end || seen.has(call.ric)) continue;
-    seen.add(call.ric);
-    rows.push({ title: notificationTitle(call), region: regionOf(call) });
-  }
-  return rows;
+function callKey(call: PagerReception) {
+  return `${call.ric}:${Date.parse(call.time)}`;
+}
+
+function notificationRow(call: PagerReception) {
+  return { title: notificationTitle(call), region: regionOf(call) };
+}
+
+// Late arrivals can reorder receptions. Keep the calls selected for this revision.
+export function sessionRows(receptions: PagerReception[], calls: string[]) {
+  const selected = new Set(calls);
+  return receptions
+    .filter((call) => selected.has(callKey(call)))
+    .map(notificationRow);
 }

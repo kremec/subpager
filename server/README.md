@@ -110,7 +110,7 @@ To rename a receiver, stop it, change `RECEIVER_ID` in its `.env`, then restart 
 ## How pages are processed
 
 1. **Grouping.** Tone calls are ignored. Receivers derive the same event ID from the Ljubljana calendar day, function and normalized text. Matching ignores case, accents, extra whitespace, commas before whitespace, standalone hyphens and a final period. Everything else must match exactly. The first message keeps its original punctuation. A matching page for the same RIC within 60 seconds is an echo.
-2. **Alerts.** Units paged within three minutes of the first share one notification. A later paging alerts again. Only session timing and identity are stored with the event. The receiver builds the notification rows from its receptions.
+2. **Alerts.** Units paged within three minutes of the first share one notification. A later paging alerts again. The event stores the session ID, timing and which receptions to display. A delayed repeat cannot change an already queued revision.
 3. **Location.** A model copies the destination from the text. GURS house numbers ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) verify numbered addresses.
 4. **SPIN.** Clear first dispatches use public incidents within 30 minutes in either direction, nationwide. Location extraction also flags possible follow-ups and uncertain cases for comparison with earlier written reports. An existing link is always considered for review. With a verified address, the incident must be within 300 metres, or 2 km once it has a written report. Links without a written report are reviewed again when SPIN changes, for up to three days. Rejected links are never reused.
 

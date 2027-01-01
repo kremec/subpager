@@ -76,7 +76,7 @@ export function startPushSender(db: Firestore, accessToken: string) {
       if (!event?.session) return;
       latest = {
         ...event.session,
-        rows: sessionRows(event.receptions, event.session.start),
+        rows: sessionRows(event.receptions, event.session.calls),
       };
       const start =
         latest.id === alert.session.id

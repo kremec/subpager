@@ -17,6 +17,6 @@ export interface Reception extends Page {
 
 export interface PagerEvent extends PageBody {
   receptions: PagerReception[];
-  session?: SessionTiming;
+  session?: SessionTiming & { calls: string[] };
   spinEvent?: SpinEvent;
 }
