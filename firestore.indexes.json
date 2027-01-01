@@ -10,19 +10,23 @@
     }
   ],
   "fieldOverrides": [
-    { "collectionGroup": "pagerDays", "fieldPath": "*", "indexes": [] },
-    { "collectionGroup": "pushSessions", "fieldPath": "*", "indexes": [] },
     { "collectionGroup": "eventJobs", "fieldPath": "*", "indexes": [] },
+    { "collectionGroup": "spinEvents", "fieldPath": "*", "indexes": [] },
     {
-      "collectionGroup": "eventJobs",
-      "fieldPath": "active",
+      "collectionGroup": "spinEvents",
+      "fieldPath": "eventAt",
       "indexes": [{ "order": "ASCENDING", "queryScope": "COLLECTION" }]
     },
-    { "collectionGroup": "spinEvents", "fieldPath": "description", "indexes": [] },
-    { "collectionGroup": "pagerEvents", "fieldPath": "spinEvent.description", "indexes": [] },
-    { "collectionGroup": "pagerEvents", "fieldPath": "receptions", "indexes": [] },
-    { "collectionGroup": "pagerEvents", "fieldPath": "spinRejectedEventIds", "indexes": [] },
-    { "collectionGroup": "pagerEvents", "fieldPath": "content", "indexes": [] },
-    { "collectionGroup": "pagerEvents", "fieldPath": "location", "indexes": [] }
+    { "collectionGroup": "pagerEvents", "fieldPath": "*", "indexes": [] },
+    {
+      "collectionGroup": "pagerEvents",
+      "fieldPath": "updatedAt",
+      "indexes": [{ "order": "ASCENDING", "queryScope": "COLLECTION" }]
+    },
+    {
+      "collectionGroup": "pagerEvents",
+      "fieldPath": "spinEvent.id",
+      "indexes": [{ "order": "ASCENDING", "queryScope": "COLLECTION" }]
+    }
   ]
 }

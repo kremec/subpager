@@ -11,7 +11,7 @@ import { matchingDeadline, newEventJob, spinCutoff } from "@/pager/event-job";
 import { type EventClaim, type SpinMatch } from "@/types/pager/event-job";
 import {
   spinReport,
-  type CachedReport,
+  type ObservedReport,
   type SpinReport,
 } from "@/types/spin/catalog";
 
@@ -64,7 +64,7 @@ function reviewDeadline(pager: DocumentSnapshot) {
 }
 
 // Update the catalog, phone copies and review jobs in the same transaction.
-export async function publishReports(db: Firestore, reports: CachedReport[]) {
+export async function publishReports(db: Firestore, reports: ObservedReport[]) {
   const events = db.collection("spinEvents");
   await db.runTransaction(async (tx) => {
     const current = await tx.getAll(...reports.map(({ id }) => events.doc(id)));
@@ -72,7 +72,7 @@ export async function publishReports(db: Firestore, reports: CachedReport[]) {
     for (const [i, doc] of current.entries()) {
       // A receiver can upload an old observation after reconnecting.
       const local = reports[i]!;
-      const previous = doc.get("observedAt") ?? doc.updateTime?.toMillis();
+      const previous = doc.get("observedAt");
       if (previous >= local.observedAt) continue;
       const report = spinReport.parse(local);
       if (!isDeepStrictEqual(spinReport.safeParse(doc.data()).data, report))
@@ -94,8 +94,7 @@ export async function publishReports(db: Firestore, reports: CachedReport[]) {
 
     const updatedAt = FieldValue.serverTimestamp();
     for (const report of reports)
-      if (changes.has(report.id))
-        tx.set(events.doc(report.id), { ...report, updatedAt });
+      if (changes.has(report.id)) tx.set(events.doc(report.id), report);
     for (const pager of pages) {
       const report = changes.get(pager.get("spinEvent.id"))!;
       if (isDeepStrictEqual(pager.get("spinEvent"), report)) continue;

@@ -17,8 +17,7 @@ export const spinReport = z.object({
 
 export type SpinReport = z.infer<typeof spinReport>;
 
-export const cachedReport = spinReport.extend({ observedAt: z.number() });
-export type CachedReport = z.infer<typeof cachedReport>;
+export type ObservedReport = SpinReport & { observedAt: number };
 
 export interface CatalogEntry {
   event: SpinReport;
@@ -26,6 +25,6 @@ export interface CatalogEntry {
 }
 
 export interface SpinCatalog {
-  readonly reports: readonly CatalogEntry[];
+  readonly reports: ReadonlyMap<string, CatalogEntry>;
   readonly revision: string;
 }

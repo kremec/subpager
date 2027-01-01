@@ -31,17 +31,14 @@ function* candidateReports(
   // The listener's query cutoff is fixed, even while the clock advances.
   const since = spinCutoff();
   // Never replace a link without comparing it to the alternatives.
-  if (
-    reviewEventId &&
-    !catalog.reports.some(
-      ({ event }) => event.id === reviewEventId && event.eventAt >= since,
-    )
-  )
-    return;
+  if (reviewEventId) {
+    const linked = catalog.reports.get(reviewEventId);
+    if (!linked || linked.event.eventAt < since) return;
+  }
 
   // Recover the reception time that set this job's deadline.
   const dispatch = job.expiresAt - SPIN_MATCHING_HORIZON;
-  for (const entry of catalog.reports) {
+  for (const entry of catalog.reports.values()) {
     const { event, hash } = entry;
     if (skip?.has(hash) || event.eventAt < since) continue;
     const eventAt = Date.parse(event.eventAt);

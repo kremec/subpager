@@ -1,18 +1,31 @@
 import {
+  closeSync,
+  fsyncSync,
+  openSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   renameSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 
 import { errorMessage, logError } from "@/log";
 import { schedule } from "@/schedule";
-import { syncPath } from "@/storage";
 import type { Page, Reception } from "@/types/pager/page";
 
 const directory = "data/outbox";
+
+function syncPath(path: string, content?: string) {
+  const descriptor = openSync(path, content === undefined ? "r" : "w", 0o600);
+  try {
+    if (content !== undefined) writeFileSync(descriptor, content);
+    fsyncSync(descriptor);
+  } finally {
+    closeSync(descriptor);
+  }
+}
 
 export function startOutbox(ingest: (page: Reception) => Promise<void>) {
   mkdirSync(directory, { recursive: true, mode: 0o700 });

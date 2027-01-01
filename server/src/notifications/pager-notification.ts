@@ -1,7 +1,7 @@
 import {
   PushKind,
   type PushNotification,
-  type PushSession,
+  type SessionTiming,
 } from "@/types/notifications/push-notification";
 import type { PagerReception } from "@shared/events";
 import { regionOf } from "@shared/event-filters";
@@ -29,23 +29,14 @@ export function sessionPosition(
   receivedAt: number,
 ) {
   let start = -Infinity;
-  let latest = -Infinity;
   for (const { time } of receptions) {
     const at = Date.parse(time);
-    if (at > receivedAt)
-      return { position: SessionPosition.EARLIER, closed: false };
-    latest = Math.max(latest, at);
+    if (at > receivedAt) return SessionPosition.EARLIER;
     if (at <= sessionDeadline(start)) continue;
     start = at;
-    if (receivedAt <= sessionDeadline(start))
-      return { position: SessionPosition.EXISTING, closed: false };
+    if (receivedAt <= sessionDeadline(start)) return SessionPosition.EXISTING;
   }
-  // A stored push session can start later than this grouping, but never
-  // later than the latest reception. Invalid times keep the read.
-  return {
-    position: SessionPosition.NEW,
-    closed: receivedAt > sessionDeadline(latest),
-  };
+  return SessionPosition.NEW;
 }
 
 const receivedAtFormatter = new Intl.DateTimeFormat("en-GB", {
@@ -68,7 +59,7 @@ interface StoredReception {
   reception: PagerReception;
   receptions: PagerReception[]; // All of the event's receptions, by time.
   position: SessionPosition;
-  previous?: Pick<PushSession, "start" | "id">;
+  previous?: SessionTiming;
 }
 
 export function pagerNotification(stored: StoredReception) {
@@ -91,34 +82,47 @@ export function pagerNotification(stored: StoredReception) {
     if (position !== SessionPosition.EARLIER) return;
     if (Date.parse(receptions.at(-1)!.time) > end) return;
   }
-  const timing = earlier
-    ? { start, correctedStarts: { [current.id]: start } }
-    : { start };
-
-  // Keep the first call of each unit. A repeated call does not alert again.
+  const timing = {
+    id: current?.id ?? stored.sourceId,
+    start,
+    ...(earlier && { correctedStarts: { [current.id]: start } }),
+  };
   const firstCalls = new Map<number, PagerReception>();
   for (const call of receptions) {
     const at = Date.parse(call.time);
     if (at < start || at > end) continue;
-    if (!firstCalls.has(call.ric)) firstCalls.set(call.ric, call);
-    else if (call.ric === reception.ric) {
-      // A repeated unit can still shorten the session without another alert.
-      return earlier ? timing : undefined;
+    // A repeat can shorten the session but must not change its queued rows.
+    if (firstCalls.has(call.ric)) {
+      if (call.ric === reception.ric) return earlier ? { timing } : undefined;
+      continue;
     }
+    firstCalls.set(call.ric, call);
   }
-  const rows = [...firstCalls.values()];
-  return {
+
+  const calls = [...firstCalls.values()];
+  const alert = {
     kind: PushKind.PAGER,
     eventId: stored.eventId,
     region: regionOf(reception),
     body: stored.content,
-    session: {
-      id: current?.id ?? stored.sourceId,
-      ...timing,
-      title: rows.map(notificationTitle).join("\n"),
-      rowRegions: rows.map(regionOf),
-      revision: rows.length,
-    },
+    session: { ...timing, rows: calls.map(notificationRow) },
     expiresAt,
   } satisfies PushNotification;
+  return { timing: { ...timing, calls: calls.map(callKey) }, alert };
+}
+
+function callKey(call: PagerReception) {
+  return `${call.ric}:${Date.parse(call.time)}`;
+}
+
+function notificationRow(call: PagerReception) {
+  return { title: notificationTitle(call), region: regionOf(call) };
+}
+
+// Late arrivals can reorder receptions. Keep the calls selected for this revision.
+export function sessionRows(receptions: PagerReception[], calls: string[]) {
+  const selected = new Set(calls);
+  return receptions
+    .filter((call) => selected.has(callKey(call)))
+    .map(notificationRow);
 }
