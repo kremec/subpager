@@ -60,9 +60,6 @@ async function deleteEvent(eventId: string) {
       // Retain only the fields needed to identify echoes.
       const event = snapshot.data()!;
       transaction.set(snapshot.ref, {
-        type: event.type,
-        function: event.function,
-        content: event.content,
         receptions: (event.receptions as PagerReception[]).map(
           ({ ric, time }) => ({ ric, time }),
         ),
@@ -71,6 +68,5 @@ async function deleteEvent(eventId: string) {
       });
     }
     transaction.delete(db.collection("eventJobs").doc(eventId));
-    transaction.delete(db.collection("pushSessions").doc(eventId));
   });
 }

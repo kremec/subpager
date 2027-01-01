@@ -40,12 +40,11 @@ export function startEventJobs(
   // The claim transaction rechecks this deadline against the latest job.
   function dueAt(job: EventJob) {
     const locating = job.state === EventJobState.LOCATION;
-    const canProcess = key && (locating || hasNewReports(job, catalog));
+    const canProcess = locating || hasNewReports(job, catalog);
     const attempt = canProcess
       ? Math.max(apiPausedUntil, job.nextAttempt)
       : Infinity;
 
-    // Even receivers without an API key can remove expired matching jobs.
     const due = locating ? attempt : Math.min(attempt, job.expiresAt);
     return Math.max(job.leaseUntil, due);
   }
@@ -100,9 +99,7 @@ export function startEventJobs(
       // The corrected page and job can arrive before the catalog snapshot.
       // Don't let a stale review permanently reject the corrected incident.
       if (job.reviewEventId) {
-        const linked = catalog.reports.find(
-          ({ event }) => event.id === job.reviewEventId,
-        );
+        const linked = catalog.reports.get(job.reviewEventId);
         if (
           !isDeepStrictEqual(
             linked?.event,
@@ -215,7 +212,7 @@ export function startEventJobs(
   }
 
   const timer = schedule("eventJobs", next, run);
-  const query = db.collection("eventJobs").where("active", "==", true);
+  const query = db.collection("eventJobs");
   // Firestore reuses immutable snapshots for unchanged documents.
   const decoded = new WeakMap<QueryDocumentSnapshot, ListedJob>();
   function decodeJob(doc: QueryDocumentSnapshot) {

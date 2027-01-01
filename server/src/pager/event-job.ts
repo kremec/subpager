@@ -13,7 +13,6 @@ export function newEventJob(
   state = EventJobState.WAITING,
 ): EventJob {
   return {
-    active: true,
     state,
     expiresAt,
     nextAttempt: Date.now(),

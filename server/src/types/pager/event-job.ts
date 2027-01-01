@@ -10,7 +10,6 @@ export enum EventJobState {
 }
 
 export interface EventJob {
-  active: true; // Read by the worker query.
   state: EventJobState;
   expiresAt: number;
   nextAttempt: number;

@@ -79,7 +79,7 @@ The original Firebase checkpoints are app `1cac205` and receiver `39829c3`. The 
 
 On 2026-10-09, all 22 events, 14 completed locations, original Firebase approvals and device tokens were imported into Firestore and checked against the migration archive. No notification or model jobs were created. Server SQLite remains removed. The receiver outbox holds only unacknowledged receptions and removes them after Firestore confirms ingestion.
 
-A subsequent atomic migration restored the original event IDs `1–22` and remapped duplicate references while preserving all event fields and locations. New events and push jobs now use Firestore automatic document IDs without counters; location jobs reuse event IDs. The Convex project and temporary migration archives have been deleted. The two original device labels were recovered from thread history and restored. Approval and token records were then merged into `users/{uid}`, and the deployed rules now use that collection. Older app bundles that read `members` and `devices` require an update.
+A subsequent atomic migration restored the original event IDs `1–22` and remapped duplicate references while preserving all event fields and locations. The receiver now derives new event IDs from the local day, function and normalized message. Processing jobs reuse event IDs. The Convex project and temporary migration archives have been deleted. The two original device labels were recovered from thread history and restored. Approval and token records were then merged into `users/{uid}`, and the deployed rules now use that collection. Older app bundles that read `members` and `devices` require an update.
 
 ## Internal releases
 

@@ -6,13 +6,17 @@ import type {
 import { watchQuery } from "@/firestore/watch-query";
 import { logError } from "@/log";
 import { sendPush } from "@/notifications/expo";
-import { notificationDeadline } from "@/notifications/pager-notification";
+import {
+  notificationDeadline,
+  sessionRows,
+} from "@/notifications/pager-notification";
 import { deviceSchema, type Device } from "@/types/notifications/device";
 import {
   PushKind,
   type PushNotification,
   type PushSession,
 } from "@/types/notifications/push-notification";
+import type { PagerEvent } from "@/types/pager/page";
 import { showsContent } from "@shared/event-filters";
 
 // Expo accepts 100 messages per request and 600 per second.
@@ -64,12 +68,16 @@ export function startPushSender(db: Firestore, accessToken: string) {
 
     let latest: PushSession | undefined;
     // Give Android time to display the first card before later revisions.
-    if (alert.kind === PushKind.PAGER && alert.session.revision > 1) {
+    if (alert.kind === PushKind.PAGER && alert.session.rows.length > 1) {
       await Bun.sleep(2000);
       if (Date.now() >= alert.expiresAt) return;
-      const ref = db.collection("pushSessions").doc(alert.eventId);
-      latest = (await ref.get()).data() as PushSession | undefined;
-      if (!latest) return;
+      const ref = db.collection("pagerEvents").doc(alert.eventId);
+      const event = (await ref.get()).data() as PagerEvent | undefined;
+      if (!event?.session) return;
+      latest = {
+        ...event.session,
+        rows: sessionRows(event.receptions, event.session.start),
+      };
       const start =
         latest.id === alert.session.id
           ? latest.start

@@ -30,27 +30,31 @@ function message(
     relevanceScore: 1,
   };
   if (alert.kind === PushKind.DOWNTIME)
-    return { ...notification, title: alert.title, data: { kind: alert.kind } };
+    return { ...notification, title: alert.title };
 
   const { disabledRegions, androidPagerRows } = device;
-  const visibleUnits = alert.session.rowRegions.filter(
-    (region) => !disabledRegions.includes(region),
-  ).length;
+  const visible = (session: PushSession) =>
+    session.rows.filter(({ region }) => !disabledRegions.includes(region));
+  const original = visible(alert.session);
+  if (!original.length) return;
   // A newer session supersedes updates, but not this device's first alert.
   let session = alert.session;
-  if (latest?.id === session.id) session = latest;
-  else if (latest && visibleUnits !== 1) return;
+  let rows = original;
+  if (latest?.id === session.id) {
+    // A late repeat can change the first call's mapping without adding a unit.
+    const updated = visible(latest);
+    if (latest.rows.length > session.rows.length && updated.length) {
+      session = latest;
+      rows = updated;
+    }
+  } else if (latest && original.length !== 1) return;
 
-  const title = session.title
-    .split("\n")
-    .filter((_, i) => !disabledRegions.includes(session.rowRegions[i]!))
-    .join("\n");
+  const title = rows.map((row) => row.title).join("\n");
   const data = {
-    eventId: alert.eventId,
     pagerSessionId: session.id,
-    pagerRevision: session.revision,
+    pagerRevision: session.rows.length,
   };
-  if (androidPagerRows && visibleUnits > 1)
+  if (androidPagerRows && original.length > 1)
     return { ...base, data: { ...data, pagerTitle: title, pagerBody: body } };
 
   return {

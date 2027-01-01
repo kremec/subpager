@@ -5,14 +5,14 @@ export enum PushKind {
   DOWNTIME = "downtime",
 }
 
-export interface PushSession {
+export interface SessionTiming {
   id: string;
   start: number;
   correctedStarts?: Record<string, number>;
-  title: string;
-  // Each region belongs to the title line at the same index.
-  rowRegions: Region[];
-  revision: number;
+}
+
+export interface PushSession extends SessionTiming {
+  rows: { title: string; region: Region }[];
 }
 
 export type PushNotification = {

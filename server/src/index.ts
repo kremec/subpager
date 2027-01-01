@@ -7,7 +7,7 @@ import { startEventJobs } from "@/pager/event-jobs";
 import { startOutbox } from "@/pager/outbox";
 import { readRadioSettings, startReceiver } from "@/radio";
 import { createSpinSync } from "@/spin/sync";
-import { PageType, type Page } from "@/types/pager/page";
+import type { Page } from "@/types/pager/page";
 
 function readToken(name: string, fallback?: string) {
   const token = process.env[name] ?? fallback;
@@ -34,16 +34,18 @@ async function main() {
     if (alert) pushes.send(alert);
   });
   const spin = createSpinSync(db);
-  const jobs = startEventJobs(db, openAiKey, spin.catalog);
-  const stopSpin = spin.start(jobs.wake);
+  const jobs = openAiKey
+    ? startEventJobs(db, openAiKey, spin.catalog)
+    : undefined;
+  const stopSpin = spin.start(jobs?.wake);
   const receiver = startReceiver(radio, receive);
   const stopMonitor = startReceptionMonitor(db, pushes, receiver);
   let stopping = false;
 
   function receive(call: Page) {
     try {
-      const sourceId = db.collection("pagerEvents").doc().id;
-      if (call.type !== PageType.TONE) outbox.save(call, sourceId);
+      const sourceId = crypto.randomUUID();
+      outbox.save(call, sourceId);
       logInfo(`Received call ${sourceId}: ${JSON.stringify(call)}`);
     } catch (error) {
       logError(`Reception storage failed: ${errorMessage(error)}`);
@@ -58,7 +60,7 @@ async function main() {
     // In-flight uploads and health checks can still send alerts.
     const results = await Promise.allSettled([
       outbox.stop(),
-      jobs.stop(),
+      jobs?.stop(),
       stopSpin(),
       receiver.stop(),
       stopMonitor(),

@@ -52,10 +52,8 @@ export function startReceptionMonitor(
       const { docs } = await tx.get(health.where(query));
       const audioAt = lastAudioAt();
       const ref = health.doc(receiverId);
-      // Older heartbeats don't have a receiverId yet.
-      const previous =
-        docs.find((doc) => doc.id === receiverId) ?? (await tx.get(ref));
-      const notified = previous.get("notified");
+      const previous = docs.find((doc) => doc.id === receiverId);
+      const notified = previous?.get("notified");
       const heartbeat = {
         receiverId,
         lastSeen: FieldValue.serverTimestamp(),
@@ -70,7 +68,7 @@ export function startReceptionMonitor(
         tx.set(ref, { ...heartbeat, notified: false });
         if (notified) pending.set(receiverId, "recovered");
       } else {
-        const outageSince: number = previous.get("outageSince") ?? now;
+        const outageSince: number = previous?.get("outageSince") ?? now;
         const notify =
           now - outageSince >= AUDIO_ALERT_AFTER_MS && pushes.hasMaintainers;
         tx.set(ref, {

@@ -1,12 +1,7 @@
+import type { SessionTiming } from "@/types/notifications/push-notification";
 import type { PagerReception, SpinEvent } from "@shared/events";
 
-export enum PageType {
-  ALPHA = "alpha",
-  TONE = "tone",
-}
-
-export interface PageBody {
-  type: PageType;
+interface PageBody {
   function: number;
   content: string;
 }
@@ -22,6 +17,6 @@ export interface Reception extends Page {
 
 export interface PagerEvent extends PageBody {
   receptions: PagerReception[];
+  session?: SessionTiming;
   spinEvent?: SpinEvent;
-  deleted?: true;
 }
