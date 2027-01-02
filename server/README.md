@@ -103,6 +103,7 @@ To rename a receiver, stop it, change `RECEIVER_ID` in its `.env`, then restart 
 
 ## Data and recovery
 
+- **Audio:** Each receiver keeps 48 hours of unfiltered `rtl_fm` audio (~7.62 GB) in five-minute files at `data/recordings/<start Unix ms>.raw` (22,050 Hz mono signed 16-bit little-endian PCM). Start times are approximate. Check adjacent files for gaps after restarts, stalls or storage errors. Recording pauses if less than 1 GiB is free.
 - **Outbox:** each page is written to `data/outbox` before upload, and deleted once Firestore confirms it. Uploads resume after an outage or restart. Files cut short by a crash are kept with a `.rejected` suffix and logged. Copy pending files when moving to another computer.
 - **SPIN:** pending requests and unpublished reports stay in memory. After a restart the feed supplies new incidents and the hourly sweep refreshes known ones. Receivers remove reports older than three days from Firestore during hourly refreshes. This leaves phone history intact. An incident missed by all receivers can be lost when it drops out of the feed.
 - **Alerts:** there is no push queue. An alert is lost if Expo rejects it or the process crashes after storing the page, but the page stays in the feed. Alerts expire after five minutes.

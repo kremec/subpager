@@ -7,6 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createErrorReporter, errorMessage, logInfo } from "@/log";
 import { PagerLowPass, SAMPLE_RATE } from "@/radio/audio";
 import { parseDecoderLine } from "@/radio/decoder";
+import { startRecorder } from "@/radio/recordings";
 import type { Page } from "@/types/pager/page";
 
 export function readRadioSettings() {
@@ -48,6 +49,7 @@ export function startReceiver(
   const multimonArgs =
     "-q -c -a POCSAG1200 -t raw -f alpha -C SI --json -".split(" ");
 
+  const recorder = startRecorder();
   const shutdown = new AbortController();
   const report = createErrorReporter("Receiver");
   const diagnostic = createErrorReporter("Radio diagnostic");
@@ -91,7 +93,7 @@ export function startReceiver(
         fail(tunerExit ?? `multimon-ng exited (${code ?? exitSignal})`),
       );
       await Promise.all([once(decoder, "spawn"), once(tuner, "spawn")]);
-      const audio = new PagerLowPass();
+      const audio = new PagerLowPass(recorder.newSession());
       audio.on("data", () => {
         if (signal.aborted) return;
         watchdog.refresh();
@@ -145,6 +147,7 @@ export function startReceiver(
     async stop() {
       shutdown.abort();
       await running;
+      await recorder.stop();
     },
   };
 }
