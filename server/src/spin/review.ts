@@ -146,6 +146,9 @@ export async function reviewReports(
   // A proven distance conflict permits replacing the current link.
   const linked = events.find((event) => event.id === reviewEventId);
   const conflict = !!linked && !candidates.includes(linked);
+  // Without a distance conflict, wait for the linked report's own narrative.
+  if (linked && !conflict && !linked.description)
+    return { ...review, invalid: false };
   const currentLinkId = conflict ? undefined : reviewEventId;
 
   // Previously declined reports are for comparison only.
@@ -187,10 +190,7 @@ export async function reviewReports(
     },
   });
 
-  // A model verdict alone must not permanently exclude a provisional link.
-  const invalid =
-    conflict ||
-    (!!linked?.description && proposal.currentLinkStatus === "invalid");
+  const invalid = conflict || proposal.currentLinkStatus === "invalid";
 
   function validateChoice() {
     const chosen = selectable.find((event) => event.id === proposal.incidentId);
