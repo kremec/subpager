@@ -19,11 +19,11 @@ for (const [i, middle] of files.entries()) {
   const after = files[i + 1];
   if (!before || !after || middle.start + chunkMs < from || before.start >= to)
     continue;
-  if (middle.start + chunkMs <= after.start) continue;
+  // Ordinary clock drift on the next file isn't evidence of a late start.
+  if (middle.start + chunkMs <= after.start + maxSkewMs) continue;
   const samples = Math.floor(Bun.file(before.path).size / 2);
   const boundary = before.start + (samples * 1000) / SAMPLE_RATE;
   if (
-    middle.start - Math.min(boundary, after.start - chunkMs) > maxSkewMs &&
     Bun.file(middle.path).size === chunkBytes &&
     Math.abs(after.start - boundary - chunkMs) <= maxSkewMs
   )
@@ -46,6 +46,10 @@ for (const [i, { start, path }] of files.entries()) {
       ? next
       : start + (samples * 1000) / SAMPLE_RATE;
   if (until <= from) continue;
+  if (next !== undefined && next < until && next < to)
+    throw new Error(
+      `Overlapping recordings at ${new Date(next).toISOString()}`,
+    );
   const offset = (time: number) =>
     2 * Math.round((samples * (time - start)) / (until - start));
   parts.push(file.slice(offset(from), offset(Math.min(to, until))));
