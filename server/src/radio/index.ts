@@ -6,7 +6,8 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { createErrorReporter, errorMessage, logInfo } from "@/log";
 import { PagerLowPass, SAMPLE_RATE } from "@/radio/audio";
-import { parseDecoderLine } from "@/radio/decoder";
+import { decoderArgs, parseDecoderLine } from "@/radio/decoder";
+import { startRecorder } from "@/radio/recordings";
 import type { Page } from "@/types/pager/page";
 
 export function readRadioSettings() {
@@ -45,8 +46,7 @@ export function startReceiver(
   // rtl_fm uses automatic gain when -g is omitted.
   const rtlFmArgs =
     `-d 0 -f 173250000 -M fm -s ${SAMPLE_RATE} -E dc -p 0 -`.split(" ");
-  const multimonArgs =
-    "-q -c -a POCSAG1200 -t raw -f alpha -C SI --json -".split(" ");
+  const recorder = startRecorder();
 
   const shutdown = new AbortController();
   const report = createErrorReporter("Receiver");
@@ -77,7 +77,7 @@ export function startReceiver(
     }
 
     try {
-      const decoder = start("multimon-ng", multimonPath, multimonArgs);
+      const decoder = start("multimon-ng", multimonPath, decoderArgs);
       const tuner = start("rtl_fm", rtlFmPath, rtlFmArgs);
       let tunerExit: string | undefined;
       tuner.once("close", (code, exitSignal) => {
@@ -91,7 +91,7 @@ export function startReceiver(
         fail(tunerExit ?? `multimon-ng exited (${code ?? exitSignal})`),
       );
       await Promise.all([once(decoder, "spawn"), once(tuner, "spawn")]);
-      const audio = new PagerLowPass();
+      const audio = new PagerLowPass(recorder.newSession());
       audio.on("data", () => {
         if (signal.aborted) return;
         watchdog.refresh();
@@ -145,6 +145,7 @@ export function startReceiver(
     async stop() {
       shutdown.abort();
       await running;
+      await recorder.stop();
     },
   };
 }

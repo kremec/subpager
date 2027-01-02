@@ -6,6 +6,7 @@
   "scripts": {
     "start": "bun src/index.ts",
     "deploy": "bun scripts/deploy.ts",
+    "replay": "bun scripts/replay.ts",
     "member:approve": "bun scripts/tools.ts member:approve",
     "member:revoke": "bun scripts/tools.ts member:revoke",
     "member:list": "bun scripts/tools.ts member:list",

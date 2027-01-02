@@ -8,6 +8,10 @@ const POCSAG_LOW_PASS_HZ = 1_200;
 const butterworthQ = [0.541196100146197, 1.306562964876377];
 
 export class PagerLowPass extends Transform {
+  constructor(private readonly record?: (samples: Buffer) => void) {
+    super();
+  }
+
   private tail = Buffer.alloc(0);
   private readonly stages = butterworthQ.map((q) => ({
     coefficients: lowpass(POCSAG_LOW_PASS_HZ, q, SAMPLE_RATE),
@@ -23,6 +27,7 @@ export class PagerLowPass extends Transform {
     const pcm = Buffer.concat([this.tail, chunk]);
     const length = pcm.length - (pcm.length % 2);
     this.tail = pcm.subarray(length);
+    this.record?.(pcm.subarray(0, length));
     for (let offset = 0; offset < length; offset += 2) {
       let sample = pcm.readInt16LE(offset);
       for (const stage of this.stages)
