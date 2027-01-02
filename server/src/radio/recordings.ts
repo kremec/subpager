@@ -1,38 +1,19 @@
-import {
-  mkdir,
-  open,
-  readdir,
-  statfs,
-  unlink,
-  type FileHandle,
-} from "node:fs/promises";
+import * as fs from "node:fs/promises";
 
 import { createErrorReporter, errorMessage } from "@/log";
 import { SAMPLE_RATE } from "@/radio/audio";
 
 const directory = "data/recordings";
-export const chunkMs = 5 * 60_000;
-export const maxSkewMs = 2000;
+const chunkMs = 5 * 60_000;
 const retentionMs = 48 * 60 * 60_000;
 const bytesPerSecond = SAMPLE_RATE * 2;
-export const chunkBytes = (bytesPerSecond * chunkMs) / 1000;
-
-export async function recordings() {
-  const entries = await readdir(directory, { withFileTypes: true });
-  return entries
-    .filter((entry) => entry.isFile() && /^\d{13}\.raw$/.test(entry.name))
-    .map((entry) => ({
-      start: Number.parseInt(entry.name, 10),
-      path: `${directory}/${entry.name}`,
-    }))
-    .sort((a, b) => a.start - b.start);
-}
+const chunkBytes = (bytesPerSecond * chunkMs) / 1000;
 
 export function startRecorder() {
   const report = createErrorReporter("Audio recording");
   const cleanup = createErrorReporter("Audio expiry");
-  let file: FileHandle | undefined;
-  let size = 0;
+  let file: fs.FileHandle | undefined;
+  let remaining = 0;
   let pending = Promise.resolve();
   let queued = 0;
   let retryAt = 0;
@@ -42,11 +23,13 @@ export function startRecorder() {
   async function prune() {
     let failure: string | null = null;
     try {
-      await mkdir(directory, { recursive: true, mode: 0o700 });
-      const cutoff = Date.now() - retentionMs;
-      for (const entry of await recordings()) {
-        if (entry.start + chunkMs > cutoff) break;
-        await unlink(entry.path).catch((error) => {
+      await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+      const cutoff = Date.now() - retentionMs - chunkMs;
+      const entries = await fs.readdir(directory, { withFileTypes: true });
+      for (const entry of entries) {
+        if (!entry.isFile() || !/^\d{13}\.raw$/.test(entry.name)) continue;
+        if (Number.parseInt(entry.name, 10) > cutoff) continue;
+        await fs.unlink(`${directory}/${entry.name}`).catch((error) => {
           failure = errorMessage(error);
         });
       }
@@ -58,29 +41,23 @@ export function startRecorder() {
   void prune();
   const timer = setInterval(prune, chunkMs);
 
-  async function close() {
-    const previous = file;
-    file = undefined;
-    await previous?.close();
-  }
-
   async function write(pcm: Buffer, time: number, reset: boolean) {
+    if (reset) remaining = 0;
     while (pcm.length) {
-      if (reset || !file || size === chunkBytes) {
-        reset = false;
+      if (!file || !remaining) {
         // Timestamp each file independently so tuner drift doesn't accumulate.
         const start = time - Math.round((pcm.length * 1000) / bytesPerSecond);
-        await close();
-        size = 0;
-        await mkdir(directory, { recursive: true, mode: 0o700 });
-        const { bavail, bsize } = await statfs(directory);
+        await file?.close();
+        await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+        const { bavail, bsize } = await fs.statfs(directory);
         // Leave space for the outbox and the operating system.
         if (bavail * bsize < 1024 ** 3) throw new Error("Less than 1 GiB free");
-        file = await open(`${directory}/${start}.raw`, "wx", 0o600);
+        file = await fs.open(`${directory}/${start}.raw`, "wx", 0o600);
+        remaining = chunkBytes;
       }
-      const part = pcm.subarray(0, chunkBytes - size);
+      const part = pcm.subarray(0, remaining);
       await file.writeFile(part);
-      size += part.length;
+      remaining -= part.length;
       pcm = pcm.subarray(part.length);
     }
   }
@@ -99,7 +76,7 @@ export function startRecorder() {
     const reset =
       overloaded ||
       elapsed < 0 ||
-      elapsed > maxSkewMs + (samples.length * 1000) / bytesPerSecond;
+      elapsed > 2000 + (samples.length * 1000) / bytesPerSecond;
     lastSampleAt = time;
     overloaded = false;
     const pcm = Buffer.from(samples);
@@ -112,7 +89,8 @@ export function startRecorder() {
       } catch (error) {
         retryAt = Date.now() + 30_000;
         report(errorMessage(error));
-        await close().catch(() => {});
+        await file?.close().catch(() => {});
+        file = undefined;
       } finally {
         queued -= pcm.length;
       }
@@ -127,7 +105,7 @@ export function startRecorder() {
     async stop() {
       clearInterval(timer);
       await pending;
-      await close();
+      await file?.close();
     },
   };
 }
