@@ -40,22 +40,20 @@ export function startRecorder() {
   let lastSampleAt = 0;
 
   async function prune() {
+    let failure: string | null = null;
     try {
       await mkdir(directory, { recursive: true, mode: 0o700 });
       const cutoff = Date.now() - retentionMs;
-      let failure: string | null = null;
       for (const entry of await recordings()) {
         if (entry.start + chunkMs > cutoff) break;
-        try {
-          await unlink(entry.path);
-        } catch (error) {
+        await unlink(entry.path).catch((error) => {
           failure = errorMessage(error);
-        }
+        });
       }
-      cleanup(failure);
     } catch (error) {
-      cleanup(errorMessage(error));
+      failure = errorMessage(error);
     }
+    cleanup(failure);
   }
   void prune();
   const timer = setInterval(prune, chunkMs);
@@ -67,9 +65,9 @@ export function startRecorder() {
   }
 
   async function write(pcm: Buffer, time: number, reset: boolean) {
-    if (reset) await close();
     while (pcm.length) {
-      if (!file || size === chunkBytes) {
+      if (reset || !file || size === chunkBytes) {
+        reset = false;
         // Timestamp each file independently so tuner drift doesn't accumulate.
         const start = time - Math.round((pcm.length * 1000) / bytesPerSecond);
         await close();

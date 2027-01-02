@@ -12,6 +12,24 @@ const to = Temporal.Instant.from(end).epochMilliseconds;
 if (to <= from) throw new Error("TO must be after FROM");
 
 const files = await recordings();
+// A buffered burst can timestamp a rollover late. Only move it back when
+// the audio on both sides accounts for the entire interval.
+for (const [i, middle] of files.entries()) {
+  const before = files[i - 1];
+  const after = files[i + 1];
+  if (!before || !after || middle.start + chunkMs < from || before.start >= to)
+    continue;
+  if (middle.start + chunkMs <= after.start) continue;
+  const samples = Math.floor(Bun.file(before.path).size / 2);
+  const boundary = before.start + (samples * 1000) / SAMPLE_RATE;
+  if (
+    middle.start - Math.min(boundary, after.start - chunkMs) > maxSkewMs &&
+    Bun.file(middle.path).size === chunkBytes &&
+    Math.abs(after.start - boundary - chunkMs) <= maxSkewMs
+  )
+    middle.start = boundary;
+}
+
 const parts = [];
 for (const [i, { start, path }] of files.entries()) {
   if (start > from) break;
