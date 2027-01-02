@@ -66,33 +66,6 @@ bun run event:delete EVENT_ID         # remove a page from every phone's history
 - In Firestore, each `ricUnits/{ric}` mapping needs a nonempty `unitName` and a `region`. Use an exact [ReCO name](../shared/event-filters.ts) such as `Ljubljana`, or `unknown`. Changes apply only to new receptions.
 - Never delete `pagerEvents` documents by hand. `event:delete` keeps a marker so that offline phones catch up and echoes stay hidden.
 
-## Replay receiver audio
-
-Each receiver keeps 48 hours of continuous audio in private five-minute files
-under `server/data/recordings/` (about 7.62 GB). These are the samples from
-`rtl_fm` **before** the pager filter, including periods with no decodes.
-Audio stays on the receiver. Files expire on startup and every five minutes
-once the entire file is older than 48 hours.
-
-Run from `server/` on the receiver. Use ISO timestamps with a UTC offset or
-`Z`. Include a few seconds on either side of the suspected transmission.
-
-```sh
-bun run replay 2027-01-02T08:22:30+01:00 2027-01-02T08:23:15+01:00
-bun run replay 2027-01-02T07:22:30Z 2027-01-02T07:23:15Z --raw > data/sample.raw
-```
-
-Replay joins the requested interval across files and runs the normal filter
-and `MULTIMON_PATH` decoder once, printing its JSON without starting the
-radio, writing to Firestore or sending alerts. Missing audio fails the
-command. `--raw` exports the unfiltered 22,050 Hz mono signed 16-bit
-little-endian PCM for testing other filters or decoders. It cannot change
-tuner gain or redo FM demodulation. Manually exported files don't expire.
-
-Recording logs and skips audio if storage falls behind or fails, without
-blocking live decoding. The receiver checks for at least 1 GiB free before
-starting each file and retries storage errors after 30 seconds.
-
 ## Deploy to a radio receiver
 
 `server:deploy` requires an OpenRC host with radio settings.
@@ -130,6 +103,7 @@ To rename a receiver, stop it, change `RECEIVER_ID` in its `.env`, then restart 
 
 ## Data and recovery
 
+- **Audio:** Each receiver keeps the last 48 hours of unfiltered `rtl_fm` audio locally in five-minute files under `data/recordings/` (~7.62 GB). Recording skips audio if storage falls behind, fails or has less than 1 GiB free. For offline analysis, `bun scripts/replay.ts FROM TO` joins a time range (ISO timestamps with offsets) to stdout as 22,050 Hz mono signed 16-bit little-endian PCM. Include a few seconds of margin.
 - **Outbox:** each page is written to `data/outbox` before upload, and deleted once Firestore confirms it. Uploads resume after an outage or restart. Files cut short by a crash are kept with a `.rejected` suffix and logged. Copy pending files when moving to another computer.
 - **SPIN:** pending requests and unpublished reports stay in memory. After a restart the feed supplies new incidents and the hourly sweep refreshes known ones. Receivers remove reports older than three days from Firestore during hourly refreshes. This leaves phone history intact. An incident missed by all receivers can be lost when it drops out of the feed.
 - **Alerts:** there is no push queue. An alert is lost if Expo rejects it or the process crashes after storing the page, but the page stays in the feed. Alerts expire after five minutes.

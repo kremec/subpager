@@ -12,9 +12,10 @@ import { SAMPLE_RATE } from "@/radio/audio";
 
 const directory = "data/recordings";
 export const chunkMs = 5 * 60_000;
+export const maxSkewMs = 2000;
 const retentionMs = 48 * 60 * 60_000;
 const bytesPerSecond = SAMPLE_RATE * 2;
-const chunkBytes = (bytesPerSecond * chunkMs) / 1000;
+export const chunkBytes = (bytesPerSecond * chunkMs) / 1000;
 
 export async function recordings() {
   const entries = await readdir(directory, { withFileTypes: true });
@@ -31,21 +32,27 @@ export function startRecorder() {
   const report = createErrorReporter("Audio recording");
   const cleanup = createErrorReporter("Audio expiry");
   let file: FileHandle | undefined;
-  let start = 0;
   let size = 0;
   let pending = Promise.resolve();
   let queued = 0;
   let retryAt = 0;
-  let discontinuity = true;
+  let overloaded = false;
+  let lastSampleAt = 0;
 
   async function prune() {
     try {
       await mkdir(directory, { recursive: true, mode: 0o700 });
       const cutoff = Date.now() - retentionMs;
+      let failure: string | null = null;
       for (const entry of await recordings()) {
-        if (entry.start + chunkMs <= cutoff) await unlink(entry.path);
+        if (entry.start + chunkMs > cutoff) break;
+        try {
+          await unlink(entry.path);
+        } catch (error) {
+          failure = errorMessage(error);
+        }
       }
-      cleanup(null);
+      cleanup(failure);
     } catch (error) {
       cleanup(errorMessage(error));
     }
@@ -60,25 +67,13 @@ export function startRecorder() {
   }
 
   async function write(pcm: Buffer, time: number, reset: boolean) {
-    // Use sample counts across file boundaries. Re-anchor after audio stalls
-    // or clock changes so that a gap isn't mistaken for a quiet radio.
-    const first = time - Math.round((pcm.length * 1000) / bytesPerSecond);
-    if (
-      reset ||
-      !file ||
-      Math.abs(first - start - (size * 1000) / bytesPerSecond) > 1000
-    ) {
-      await close();
-      start = first;
-      size = 0;
-    }
+    if (reset) await close();
     while (pcm.length) {
-      if (size === chunkBytes) {
+      if (!file || size === chunkBytes) {
+        // Timestamp each file independently so tuner drift doesn't accumulate.
+        const start = time - Math.round((pcm.length * 1000) / bytesPerSecond);
         await close();
-        start += chunkMs;
         size = 0;
-      }
-      if (!file) {
         await mkdir(directory, { recursive: true, mode: 0o700 });
         const { bavail, bsize } = await statfs(directory);
         // Leave space for the outbox and the operating system.
@@ -96,21 +91,26 @@ export function startRecorder() {
   // samples on overload and start a new file once storage recovers.
   function record(samples: Buffer) {
     const time = Date.now();
-    if (time < retryAt || !samples.length) return;
+    if (time < retryAt || !samples.length || (overloaded && queued)) return;
     if (queued + samples.length > 10 * bytesPerSecond) {
-      discontinuity = true;
+      overloaded = true;
       report("Disk writer fell behind");
       return;
     }
-    const reset = discontinuity;
-    discontinuity = false;
+    const elapsed = time - lastSampleAt;
+    const reset =
+      overloaded ||
+      elapsed < 0 ||
+      elapsed > maxSkewMs + (samples.length * 1000) / bytesPerSecond;
+    lastSampleAt = time;
+    overloaded = false;
     const pcm = Buffer.from(samples);
     queued += pcm.length;
     pending = pending.then(async () => {
       try {
         if (time < retryAt) return;
         await write(pcm, time, reset);
-        report(null);
+        if (!overloaded) report(null);
       } catch (error) {
         retryAt = Date.now() + 30_000;
         report(errorMessage(error));
@@ -123,7 +123,7 @@ export function startRecorder() {
 
   return {
     newSession() {
-      discontinuity = true;
+      lastSampleAt = 0;
       return record;
     },
     async stop() {
