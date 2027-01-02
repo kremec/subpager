@@ -7,7 +7,7 @@
     },
     "app": {
       "name": "subpager-app",
-      "version": "0.1.4",
+      "version": "0.1.5",
       "dependencies": {
         "@expo/ui": "58.2.1",
         "@legendapp/list": "3.10.0",

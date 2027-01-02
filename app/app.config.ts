@@ -41,7 +41,7 @@ const firebase =
 export default {
   name: IS_DEV ? "subpager (DEV)" : "subpager",
   slug: "subpager",
-  version: "0.1.4",
+  version: "0.1.5",
   orientation: "portrait",
   icon: "./assets/icon.png",
   scheme: "subpager",
